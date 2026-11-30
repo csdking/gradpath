@@ -1,0 +1,306 @@
+{
+  "schema": "gradpath-bank-v1",
+  "exportedAt": "2026-11-30T00:00:00.000Z",
+  "pack": {
+    "id": "pool-english-full",
+    "title": "英语 · 熟词僻义阅读长难句与写作精练",
+    "subjectCategory": "英语",
+    "description": "精选考研阅读高频熟词僻义、让步转折定位法则、例证题技巧、虚拟倒装长难句及大小作文规范。",
+    "origin": "remote",
+    "author": "GradPath 原创教研",
+    "version": "1.0.0",
+    "tags": [
+      "熟词僻义",
+      "阅读逻辑",
+      "长难句",
+      "写作"
+    ],
+    "remoteId": "pool-english-full",
+    "createdAt": "2026-11-30",
+    "updatedAt": "2026-11-30",
+    "questions": [
+      {
+        "id": "kp-21",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "熟词僻义 · 动词",
+        "stem": "在句式 “Effective measures must be taken to check the rapid spread of misinformation.” 中，check 的最精准含义是：",
+        "options": [
+          "A. 核对账单",
+          "B. 遏制、控制",
+          "C. 在方框打钩",
+          "D. 托运行李"
+        ],
+        "answer": "B",
+        "analysis": "check 作名词可考“支票；检查”，作及物动词在社会问题类考研阅读中高频考“遏制、阻止、控制”。",
+        "difficulty": "easy",
+        "tags": [
+          "熟词僻义",
+          "高频动词"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 熟词僻义 · 动词"
+      },
+      {
+        "id": "kp-22",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "熟词僻义 · 形容词与名词",
+        "stem": "在 “The researchers proposed a novel approach that rests on sound empirical evidence.” 中，novel 与 sound 分别表示：",
+        "options": [
+          "A. 小说 / 声音",
+          "B. 新颖的 / 合理可靠的",
+          "C. 古老的 / 响亮的",
+          "D. 琐碎的 / 悦耳的"
+        ],
+        "answer": "B",
+        "analysis": "考研阅读高频黄金组合：novel 作形容词意为“新颖的、创新的”；sound 作形容词意为“合理的、可靠的、健全的”。",
+        "difficulty": "easy",
+        "tags": [
+          "熟词僻义",
+          "形容词"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 熟词僻义 · 形容词与名词"
+      },
+      {
+        "id": "kp-23",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "熟词僻义 · 动词",
+        "stem": "在 “Ignoring privacy safeguards could compromise public trust in digital platforms.” 中，compromise 表达的是：",
+        "options": [
+          "A. 双方达成圆满和解",
+          "B. 损害、危及、削弱",
+          "C. 全面推广普及",
+          "D. 仔细甄别筛选"
+        ],
+        "answer": "B",
+        "analysis": "compromise 除“妥协让步”外，在及物动词接安全/信任/声誉等宾语时常考“危害、损害、削弱”。",
+        "difficulty": "medium",
+        "tags": [
+          "熟词僻义",
+          "高频词"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 熟词僻义 · 动词"
+      },
+      {
+        "id": "kp-24",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "熟词僻义 · 词义辨析",
+        "stem": "句子 “Small businesses struggled to weather the prolonged economic downturn.” 中，weather 的词性及意思是：",
+        "options": [
+          "A. 名词，天气气候",
+          "B. 动词，经受住、安全度过（困难）",
+          "C. 动词，风化侵蚀",
+          "D. 名词，预警信号"
+        ],
+        "answer": "B",
+        "analysis": "weather the storm / downturn 为考研真题固定高频表达，意为“渡过难关、经受住冲击”。",
+        "difficulty": "easy",
+        "tags": [
+          "熟词僻义",
+          "词义辨析"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 熟词僻义 · 词义辨析"
+      },
+      {
+        "id": "kp-25",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "阅读理解 · 逻辑信号",
+        "stem": "在考研英语阅读中，当句首出现 “While / Although + 观点A, 观点B” 时，作者真正想要强调或支持的重心通常是：",
+        "options": [
+          "A. 从句中的观点A",
+          "B. 主句中的观点B",
+          "C. A与B的折中平均值",
+          "D. 两者均完全否定"
+        ],
+        "answer": "B",
+        "analysis": "While / Although 引导让步状语从句时，让步部分（从句A）往往是背景或被修正对象，主句（B）才是作者真正要突出的论点。",
+        "difficulty": "easy",
+        "tags": [
+          "让步转折",
+          "阅读策略"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 阅读理解 · 逻辑信号"
+      },
+      {
+        "id": "kp-26",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "阅读理解 · 例证题",
+        "stem": "做考研英语阅读“例证题”（询问作者引用某案例或某人话语的目的）时，最核心的解题定位法则是什么？",
+        "options": [
+          "A. 死抠例子内部的细枝末节数字",
+          "B. 返回例子所在段落紧邻的前句或后句寻找总括性论点",
+          "C. 直接选含例子专有名词最多的选项",
+          "D. 优先看全文最后一段总结"
+        ],
+        "answer": "B",
+        "analysis": "例子永远为论点服务。解题金律：90% 以上的例证题答案位于例子前紧邻的主旨句或紧随其后的阐释句，切忌就事论事。",
+        "difficulty": "easy",
+        "tags": [
+          "例证题",
+          "阅读技巧"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 阅读理解 · 例证题"
+      },
+      {
+        "id": "kp-27",
+        "type": "multiple",
+        "subjectCategory": "英语",
+        "chapter": "阅读理解 · 干扰项识别",
+        "stem": "做阅读“全文最佳标题 / 主旨题”时，下列选项通常可优先排除作为干扰项的有：",
+        "options": [
+          "A. 仅涵盖某一段局部细节的概念（以偏概全）",
+          "B. 脱离文章主题过度拔高的宏大空泛表述",
+          "C. 串线阅读各段首句后提炼出的高频核心词组合",
+          "D. 与转折词之后作者核心结论正好相反的旧观点"
+        ],
+        "answer": "ABD",
+        "analysis": "串线各段首尾句并抓取高频核心主题词（C）是锁定主旨题正确答案的正道；A、B、D 均属常见干扰陷阱。",
+        "difficulty": "medium",
+        "tags": [
+          "主旨题",
+          "阅读技巧"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 阅读理解 · 干扰项识别"
+      },
+      {
+        "id": "kp-28",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "语法长难句 · 虚拟语气",
+        "stem": "下列虚拟语气句式“Had they acted earlier, the crisis could have been largely avoided.” 还原为常规条件句应是：",
+        "options": [
+          "A. When they acted earlier...",
+          "B. If they had acted earlier...",
+          "C. Since they had acted earlier...",
+          "D. Unless they had acted earlier..."
+        ],
+        "answer": "B",
+        "analysis": "含有 had / were / should 的虚拟条件句省略 if 后，将 had/were/should 提至主语前构成倒装，即 Had they... = If they had...（对过去事实的虚拟）。",
+        "difficulty": "medium",
+        "tags": [
+          "虚拟倒装",
+          "长难句"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 语法长难句 · 虚拟语气"
+      },
+      {
+        "id": "kp-29",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "语法长难句 · 否定转移与双否",
+        "stem": "翻译句子 “It is not until genuine incentives align with regulations that lasting reform takes root.” 的准确结构理解是：",
+        "options": [
+          "A. 直到改革扎根才制定激励措施",
+          "B. 直到真正的激励措施与规章制度相协调时，持久的改革才会扎根",
+          "C. 只要没有规章制度改革就能扎根",
+          "D. 这项改革根本不可能扎根"
+        ],
+        "answer": "B",
+        "analysis": "It is not until ... that ... 为强调句型，表达“直到……才……”，注意不要漏译或反译前后逻辑顺序。",
+        "difficulty": "medium",
+        "tags": [
+          "强调句",
+          "长难句"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 语法长难句 · 否定转移与双否"
+      },
+      {
+        "id": "kp-30",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "语法长难句 · 定语从句",
+        "stem": "区分下列两句中 which 的指代对象：“He ignored the warning, which ultimately cost him the opportunity.” 这里 which 指代：",
+        "options": [
+          "A. 仅指前面的名词 warning",
+          "B. 指代前面整个主句“他忽视了警告”这一事实",
+          "C. 指代后面的 opportunity",
+          "D. 作形式主语无实义"
+        ],
+        "answer": "B",
+        "analysis": "非限制性定语从句由逗号隔开、which 置于其后时，常指代前面整个句子的事实或状态（译为“这一点 / 这件事”）。",
+        "difficulty": "easy",
+        "tags": [
+          "定语从句",
+          "语法"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 语法长难句 · 定语从句"
+      },
+      {
+        "id": "kp-31",
+        "type": "multiple",
+        "subjectCategory": "英语",
+        "chapter": "完形与新题型 · 逻辑衔接",
+        "stem": "做新题型（七选五 / 排序题）时，用于快速锁定相邻段落衔接关系的强线索词包括：",
+        "options": [
+          "A. 复现的原词或上义/下义同义替换词组",
+          "B. 专指人称/指示代词（this / such / these trends / they）",
+          "C. 显性逻辑连词（however / consequently / by contrast / in addition）",
+          "D. 仅凭感觉猜测文章长度均等"
+        ],
+        "answer": "ABC",
+        "analysis": "新题型做题依靠“复现词 + 指代关系 + 逻辑关系词”三重锁链，严禁盲目通读全文死扣生词。",
+        "difficulty": "easy",
+        "tags": [
+          "新题型",
+          "完形填空"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 完形与新题型 · 逻辑衔接"
+      },
+      {
+        "id": "kp-32",
+        "type": "short",
+        "subjectCategory": "英语",
+        "chapter": "翻译 · 英译汉",
+        "stem": "简述考研英语翻译中处理长定语从句和英文被动语态的两个核心转换技巧。",
+        "answer": "1. 长定语从句拆分：英文定语后置，较短的定语可前置于“的”字之前；超过 8~10 词的长定语应果断“断句顺译”，或用“这 / 该……”另起分句。\n2. 被动语态汉化：避免生硬堆砌“被……”，可根据语境转为无主句（“人们认为/应当指出……”）、主动句或用“由/受到/得以”灵活转换。",
+        "analysis": "英译汉得分核心在于“语法切分准确 + 中文表达自然通顺”。",
+        "difficulty": "medium",
+        "tags": [
+          "英译汉",
+          "翻译技巧"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 翻译 · 英译汉"
+      },
+      {
+        "id": "kp-33",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "写作 · 小作文",
+        "stem": "考研英语（一/二）应用文小作文中，若收信人不明确或写给某委员会/杂志编辑部，最规范得体的开头称呼与结尾落款组合是：",
+        "options": [
+          "A. Dear Friend, ... Yours truly, Li Ming",
+          "B. Dear Sir or Madam, / To Whom It May Concern, ... Yours sincerely, Li Ming",
+          "C. Hello Everyone, ... Best, Zhang Wei",
+          "D. Mr. Editor, ... Bye, Li Ming"
+        ],
+        "answer": "B",
+        "analysis": "公务/陌生收信人优先使用 Dear Sir or Madam, 或 Dear Committee Members,，落款使用 Yours sincerely / Yours faithfully, 署名统一按照题目要求（通常用 Li Ming）。",
+        "difficulty": "easy",
+        "tags": [
+          "小作文",
+          "书信规范"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 写作 · 小作文"
+      },
+      {
+        "id": "kp-34",
+        "type": "short",
+        "subjectCategory": "英语",
+        "chapter": "写作 · 图表/图画大作文",
+        "stem": "写出一句可用于考研大作文首段“描述曲线增长或显著对比”的万能高分英语过渡句。",
+        "answer": "As is vividly illustrated in the bar/line chart, the proportion of ... experienced a dramatic surge from ... in 2020 to ... in 2025, whereas ... remained comparatively modest.",
+        "analysis": "首段用 2~3 句简练精准概述图表趋势或图画寓意即可，把主要篇幅与亮点词汇留给第二段的原因分析与意义论证。",
+        "difficulty": "medium",
+        "tags": [
+          "大作文",
+          "高分句型"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 写作 · 图表/图画大作文"
+      }
+    ]
+  }
+}

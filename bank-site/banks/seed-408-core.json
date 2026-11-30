@@ -1,0 +1,158 @@
+{
+  "schema": "gradpath-bank-v1",
+  "exportedAt": "2026-11-30T00:00:00.000Z",
+  "pack": {
+    "id": "seed-408-core",
+    "title": "408 专业课 · 数据结构、计组与操作系统核心自测",
+    "subjectCategory": "专业课",
+    "description": "覆盖 408 高频难点：排序复杂度、Cache 地址拆分、PV 同步死锁与 TCP 拥塞控制。",
+    "origin": "remote",
+    "author": "GradPath 原创教研示范",
+    "version": "1.0.0",
+    "tags": [
+      "408",
+      "计组",
+      "OS",
+      "精选示范"
+    ],
+    "remoteId": "seed-408-core",
+    "createdAt": "2026-11-30",
+    "updatedAt": "2026-11-30",
+    "questions": [
+      {
+        "id": "q-408-1",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 排序算法",
+        "stem": "在以下内部排序算法中，平均时间复杂度为 O(n log n) 且属于稳定排序算法的是：",
+        "options": [
+          "A. 快速排序",
+          "B. 堆排序",
+          "C. 二路归并排序",
+          "D. 希尔排序"
+        ],
+        "answer": "C",
+        "analysis": "经典口诀“快些选堆不稳定”：快速排序、希尔排序、简单选择排序、堆排序均不稳定；二路归并排序平均与最坏均为 O(n log n) 且稳定（空间 O(n)）。",
+        "difficulty": "easy",
+        "tags": [
+          "数据结构",
+          "排序稳定性"
+        ]
+      },
+      {
+        "id": "q-408-2",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "计算机组成原理 · 存储系统",
+        "stem": "某 32 位按字节编址的机器，配置 4 路组相联 Cache，共 64 行，主存块大小为 64B，则主存物理地址中 Tag（标记）字段占多少位？",
+        "options": [
+          "A. 20 位",
+          "B. 22 位",
+          "C. 24 位",
+          "D. 26 位"
+        ],
+        "answer": "B",
+        "analysis": "块大小 64B = 2^6 B ⇒ 块内地址 Offset = 6 位；4 路组相联共 64 / 4 = 16 组 = 2^4 ⇒ 组号 Index = 4 位；剩余 Tag = 32 - 6 - 4 = 22 位。",
+        "difficulty": "medium",
+        "tags": [
+          "Cache映射",
+          "地址拆分"
+        ]
+      },
+      {
+        "id": "q-408-3",
+        "type": "multiple",
+        "subjectCategory": "专业课",
+        "chapter": "操作系统 · 死锁条件",
+        "stem": "操作系统中产生死锁必须同时具备的四个必要条件包括：",
+        "options": [
+          "A. 互斥条件",
+          "B. 不剥夺条件（不可抢占）",
+          "C. 请求并保持条件",
+          "D. 循环等待条件"
+        ],
+        "answer": "ABCD",
+        "analysis": "死锁四大必要条件缺一不可：互斥、不剥夺、请求并保持、循环等待。银行家算法用于死锁避免而非死锁预防。",
+        "difficulty": "easy",
+        "tags": [
+          "OS",
+          "死锁"
+        ]
+      },
+      {
+        "id": "q-408-4",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "操作系统 · 页面置换",
+        "stem": "在请求分页虚拟存储管理中，哪种页面置换算法随着分配给进程的物理块数量增加，反而可能出现缺页次数增多的 Belady 异常现象？",
+        "options": [
+          "A. OPT（最佳置换算法）",
+          "B. LRU（最近最久未使用算法）",
+          "C. FIFO（先进先出置换算法）",
+          "D. 以上三种均可能产生"
+        ],
+        "answer": "C",
+        "analysis": "OPT 与 LRU 属于栈式算法，严格保证物理块增加时缺页率单调不增；仅 FIFO（先进先出）等非栈式算法可能出现 Belady 异常。",
+        "difficulty": "easy",
+        "tags": [
+          "页面置换",
+          "Belady异常"
+        ]
+      },
+      {
+        "id": "q-408-5",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "计算机网络 · 传输层 TCP",
+        "stem": "在 TCP 拥塞控制中，当发送方连续收到 3 个冗余（重复）ACK 确认报文段时，执行“快重传与快恢复”后的拥塞窗口 cwnd 通常调整为：",
+        "options": [
+          "A. 立刻重置为 1 MSS 并进入慢开始",
+          "B. ssthresh = cwnd / 2，随后 cwnd 置为新 ssthresh 并进入拥塞避免",
+          "C. 保持原 cwnd 翻倍继续增长",
+          "D. 直接关闭连接重新三次握手"
+        ],
+        "answer": "B",
+        "analysis": "超时重传才将 ssthresh 减半、cwnd 置 1 重新慢开始；连续收到 3 个重复 ACK 触发快重传与快恢复（TCP Reno），ssthresh 设为当前 cwnd 一半，cwnd 直接置为新 ssthresh（或略加3）进入线性增长。",
+        "difficulty": "medium",
+        "tags": [
+          "计网",
+          "拥塞控制"
+        ]
+      },
+      {
+        "id": "q-408-6",
+        "type": "multiple",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 二叉树与图",
+        "stem": "关于二叉树遍历与图算法，下列叙述正确的有：",
+        "options": [
+          "A. 仅知一棵二叉树的前序序列和后序序列可以唯一确定该二叉树",
+          "B. 二叉搜索树（BST）的中序遍历序列必然是有序递增序列",
+          "C. Dijkstra 单源最短路径算法要求图中边权不可为负数",
+          "D. 拓扑排序只能用于有向无环图（DAG）"
+        ],
+        "answer": "BCD",
+        "analysis": "前序+中序 或 后序+中序 可唯一确定二叉树；仅前序+后序无法确定单个孩子的左右之分（A 错）。B、C、D 均为 408 必考正确结论。",
+        "difficulty": "medium",
+        "tags": [
+          "二叉树",
+          "图论"
+        ]
+      },
+      {
+        "id": "q-408-7",
+        "type": "short",
+        "subjectCategory": "专业课",
+        "chapter": "操作系统 · PV 信号量经典题",
+        "stem": "在生产者-消费者问题中，为什么在生产者进程内部必须先执行 P(empty) 再执行 P(mutex)，而不能反过来？",
+        "answer": "若先 P(mutex) 占用缓冲区互斥锁再 P(empty)，当缓冲区已满（empty=0）时生产者将在持有 mutex 锁的情况下阻塞等待；此时消费者进程想进入缓冲区取走产品以释放 empty 时，会在 P(mutex) 处被阻塞，导致双方互相等待进而发生死锁。\n黄金法则：资源信号量 P 操作必须在互斥信号量 P(mutex) 之前，V 操作顺序可互换。",
+        "analysis": "408 OS 综合大题核心易错点：多个 P 操作嵌套时，先申请资源计数信号量，后申请互斥信号量。",
+        "difficulty": "medium",
+        "tags": [
+          "PV操作",
+          "同步互斥"
+        ]
+      }
+    ]
+  }
+}

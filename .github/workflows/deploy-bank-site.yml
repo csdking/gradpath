@@ -1,0 +1,42 @@
+name: Deploy Open Question Bank Site
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "bank-site/**"
+      - "scripts/build-bank-site.mjs"
+      - ".github/workflows/deploy-bank-site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages-bank-site"
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Bank Site Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: bank-site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,158 @@
+{
+  "schema": "gradpath-bank-v1",
+  "exportedAt": "2026-11-30T00:00:00.000Z",
+  "pack": {
+    "id": "seed-math-core",
+    "title": "考研数学 · 高数微积分与线代核心辨析",
+    "subjectCategory": "数学",
+    "description": "精炼极限存在条件、中值定理构造、定积分对称性与矩阵秩等价核心陷阱。",
+    "origin": "remote",
+    "author": "GradPath 原创教研示范",
+    "version": "1.0.0",
+    "tags": [
+      "高数",
+      "线代",
+      "概念辨析",
+      "精选示范"
+    ],
+    "remoteId": "seed-math-core",
+    "createdAt": "2026-11-30",
+    "updatedAt": "2026-11-30",
+    "questions": [
+      {
+        "id": "q-math-1",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "极限与连续",
+        "stem": "设函数 f(x) 在 x=0 的某去心邻域内有定义，下列哪个条件能保证 f(x) 在 x=0 处连续？",
+        "options": [
+          "A. lim(x→0) f(x) 存在",
+          "B. f(0) 有定义，且左右极限都存在",
+          "C. f(0) 有定义，且 lim(x→0) f(x) = f(0)",
+          "D. f(x) 在 x=0 的某邻域内单调有界"
+        ],
+        "answer": "C",
+        "analysis": "函数在一点连续的充要条件是：在该点有定义、极限存在（左右极限存在且相等），且极限值等于该点函数值 f(0)。B项缺少“左右极限相等且等于f(0)”。",
+        "difficulty": "easy",
+        "tags": [
+          "连续性定义",
+          "基本概念"
+        ]
+      },
+      {
+        "id": "q-math-2",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "一元微分学 · 极值与拐点",
+        "stem": "若函数 f(x) 二阶可导，则在点 x₀ 处 f''(x₀) = 0 是 (x₀, f(x₀)) 为曲线拐点的：",
+        "options": [
+          "A. 充分必要条件",
+          "B. 充分非必要条件",
+          "C. 必要非充分条件",
+          "D. 既非充分也非必要条件"
+        ],
+        "answer": "C",
+        "analysis": "二阶可导函数的拐点必定满足 f''(x₀)=0（必要条件）；但仅凭 f''(x₀)=0 不能判定是拐点（反例 f(x)=x⁴ 在 x=0 处二阶导为0但不是拐点，需两侧 f''(x) 变号）。",
+        "difficulty": "easy",
+        "tags": [
+          "拐点",
+          "充要条件"
+        ]
+      },
+      {
+        "id": "q-math-3",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "中值定理 · 辅助函数构造",
+        "stem": "欲证明存在 ξ ∈ (a, b) 使得 f'(ξ) + 2ξ·f(ξ) = 0，通常构造的辅助函数 F(x) 应为：",
+        "options": [
+          "A. F(x) = e^{2x} · f(x)",
+          "B. F(x) = e^{x²} · f(x)",
+          "C. F(x) = x² · f(x)",
+          "D. F(x) = ln|f(x)| + x²"
+        ],
+        "answer": "B",
+        "analysis": "一阶线性形如 f'(x)+p(x)f(x)=0 的构造积分因子为 e^{∫p(x)dx}。这里 p(x)=2x，其原函数为 x²，故 F(x) = e^{x²}f(x)，求导得 e^{x²}(f'(x)+2xf(x))。",
+        "difficulty": "medium",
+        "tags": [
+          "中值定理",
+          "辅助函数"
+        ]
+      },
+      {
+        "id": "q-math-4",
+        "type": "multiple",
+        "subjectCategory": "数学",
+        "chapter": "一元积分学 · 反常积分与对称性",
+        "stem": "关于定积分与反常积分，下列结论正确的有：",
+        "options": [
+          "A. 若 f(x) 是 [-a, a] 上的连续奇函数，则 ∫_{-a}^{a} f(x) dx = 0",
+          "B. 若 ∫_{-∞}^{+∞} f(x) dx 收敛且 f(x) 为奇函数，则该积分值为 0",
+          "C. 反常积分 ∫_{1}^{+∞} (1 / x^p) dx 收敛的充要条件是 p > 1",
+          "D. 若 ∫_{a}^{b} f(x) dx = 0，则在 [a, b] 上必有 f(x) ≡ 0"
+        ],
+        "answer": "ABC",
+        "analysis": "A、B、C 为积分计算与判敛高频基础结论；注意 B 项强调前提是“收敛”，不可忽略。D 项显然错误（奇函数积分也可为 0 而函数不为零）。",
+        "difficulty": "medium",
+        "tags": [
+          "对称性",
+          "p积分判敛"
+        ]
+      },
+      {
+        "id": "q-math-5",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "线性代数 · 矩阵秩与方程组",
+        "stem": "设 A 为 m×n 矩阵，若齐次线性方程组 Ax = 0 仅有零解，则必有：",
+        "options": [
+          "A. A 的行向量组线性无关，且 m = n",
+          "B. A 的列向量组线性无关，且 r(A) = n",
+          "C. 对任意 b，非齐次方程组 Ax = b 均有唯一解",
+          "D. AᵀA 一定不可逆"
+        ],
+        "answer": "B",
+        "analysis": "Ax=0 只有零解 ⇔ r(A)=n（列满秩）⇔ A 的列向量组线性无关。注意此时不要求 m=n（可 m>n），且非齐次 Ax=b 可能无解（A错、C错）；AᵀA 为 n阶可逆对称阵（D错）。",
+        "difficulty": "medium",
+        "tags": [
+          "线性无关",
+          "矩阵秩"
+        ]
+      },
+      {
+        "id": "q-math-6",
+        "type": "multiple",
+        "subjectCategory": "数学",
+        "chapter": "线性代数 · 相似与实对称矩阵",
+        "stem": "设 A 为 n 阶实对称矩阵，则下列说法必成立的有：",
+        "options": [
+          "A. A 的全部特征值均为实数",
+          "B. A 属于不同特征值的特征向量必彼此正交",
+          "C. A 必可通过正交矩阵正交相似于对角矩阵",
+          "D. A 一定是正定矩阵"
+        ],
+        "answer": "ABC",
+        "analysis": "实对称矩阵具备三大黄金性质：特征值必为实数（A）、不同特征值特征向量正交（B）、必然正交相似于对角阵（C）。正定还需全部特征值严格大于 0（D错）。",
+        "difficulty": "easy",
+        "tags": [
+          "实对称矩阵",
+          "特征值"
+        ]
+      },
+      {
+        "id": "q-math-7",
+        "type": "short",
+        "subjectCategory": "数学",
+        "chapter": "多元微分学 · 二重积分",
+        "stem": "计算二重积分时，什么情况下优先考虑交换直角坐标积分次序？什么情况下优先转换为极坐标？",
+        "answer": "1. 交换积分次序：被积函数对当前内层变量原函数无法用初等函数表示（如 e^{-y²}、sinx/x）；或当前积分域被分段划分，换序后可用单个表达式直接写出。\n2. 转换极坐标：积分域为圆、圆环、扇形或与 x²+y² 有关的边界；或被积函数形如 f(x²+y²)、f(y/x) 等极角/极径可分离形式。",
+        "analysis": "二重积分提速关键在先画区域草图：看到原函数不可积果断换序，看到圆域或 x²+y² 优先转极坐标。",
+        "difficulty": "medium",
+        "tags": [
+          "二重积分",
+          "解题策略"
+        ]
+      }
+    ]
+  }
+}

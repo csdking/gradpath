@@ -1,0 +1,522 @@
+{
+  "schema": "gradpath-bank-v1",
+  "exportedAt": "2026-11-30T00:00:00.000Z",
+  "pack": {
+    "id": "pool-math-full",
+    "title": "数学 · 高数线代概率全科高频精练",
+    "subjectCategory": "数学",
+    "description": "全面涵盖极限与泰勒展开、中值定理、变限积分、微分方程、矩阵相似正定与三大抽样分布。",
+    "origin": "remote",
+    "author": "GradPath 原创教研",
+    "version": "1.0.0",
+    "tags": [
+      "高数",
+      "线代",
+      "概率论",
+      "全科精练"
+    ],
+    "remoteId": "pool-math-full",
+    "createdAt": "2026-11-30",
+    "updatedAt": "2026-11-30",
+    "questions": [
+      {
+        "id": "kp-35",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 极限与无穷小",
+        "stem": "当 x → 0 时，函数 f(x) = x - sin x 与 xᵏ 为同阶无穷小，则阶数 k 等于：",
+        "options": [
+          "A. 1",
+          "B. 2",
+          "C. 3",
+          "D. 4"
+        ],
+        "answer": "C",
+        "analysis": "由泰勒展开 sin x = x - x³/6 + o(x³)，得 x - sin x = x³/6 + o(x³)，故与 x³ 为同阶无穷小，k=3。记住常用三阶等价系列：x-sinx ~ x³/6，tanx-x ~ x³/3，x-ln(1+x) ~ x²/2。",
+        "difficulty": "easy",
+        "tags": [
+          "泰勒展开",
+          "无穷小阶"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 极限与无穷小"
+      },
+      {
+        "id": "kp-36",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 极限计算",
+        "stem": "求解 1^∞ 型未定式极限 lim [1 + α(x)]^{β(x)}（其中 α(x)→0, β(x)→∞）时，最稳妥通用的标准化公式是：",
+        "options": [
+          "A. 直接等于 e",
+          "B. 转化为 e^{lim α(x)·β(x)}",
+          "C. 先求导再用洛必达",
+          "D. 直接忽略 α(x) 得 1"
+        ],
+        "answer": "B",
+        "analysis": "1^∞ 型极限秒杀模板：若 lim u(x)=1, lim v(x)=∞，则原式 = exp(lim [u(x)-1]·v(x))，一步化为乘积极限，结合等价无穷小和泰勒极快。",
+        "difficulty": "easy",
+        "tags": [
+          "重要极限",
+          "1的无穷次方"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 极限计算"
+      },
+      {
+        "id": "kp-37",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 连续与间断点",
+        "stem": "函数 f(x) = (x² - 1) / |x - 1| 在 x = 1 处属于哪一类间断点？",
+        "options": [
+          "A. 可去间断点",
+          "B. 跳跃间断点",
+          "C. 无穷间断点",
+          "D. 振荡间断点"
+        ],
+        "answer": "B",
+        "analysis": "x→1⁺ 时 f(x) = x+1 → 2；x→1⁻ 时 f(x) = -(x+1) → -2。左右极限都存在但不相等，故为第一类中的跳跃间断点。",
+        "difficulty": "easy",
+        "tags": [
+          "间断点",
+          "极限"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 连续与间断点"
+      },
+      {
+        "id": "kp-38",
+        "type": "multiple",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 导数与可微",
+        "stem": "关于一元函数在点 x₀ 处的连续性、可导性与可微性，下列结论必成立的有：",
+        "options": [
+          "A. 可导 ⇔ 可微，且 dy = f'(x₀) dx",
+          "B. 可导 ⇒ 连续，但连续不一定可导（如 y=|x| 在 x=0）",
+          "C. 若 f(x) 在 x₀ 处不可导，则曲线在该点必不存在切线",
+          "D. 若 f(x) 在 x₀ 处有切线且切线垂直于 x 轴，则 f(x) 在该点不可导"
+        ],
+        "answer": "ABD",
+        "analysis": "注意反例：y = x^{1/3} 在 x=0 处不可导（导数为∞），但存在铅垂切线 x=0（故 C 错）。",
+        "difficulty": "medium",
+        "tags": [
+          "可导与连续",
+          "基本概念"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 导数与可微"
+      },
+      {
+        "id": "kp-39",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 中值定理",
+        "stem": "欲证明含两个不同函数 f(x)、g(x) 导数之比的中值等式 [f(b)-f(a)] / [g(b)-g(a)] = f'(ξ) / g'(ξ)，应优先调用哪个定理？",
+        "options": [
+          "A. 费马引理",
+          "B. 柯西中值定理",
+          "C. 积分中值定理",
+          "D. 达布定理"
+        ],
+        "answer": "B",
+        "analysis": "看到两函数增量之比等于其同一点 ξ 处导数之比，即柯西中值定理的标准形式（要求 g'(x)≠0）。",
+        "difficulty": "easy",
+        "tags": [
+          "柯西中值定理",
+          "中值定理"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 中值定理"
+      },
+      {
+        "id": "kp-40",
+        "type": "multiple",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 极值与单调性",
+        "stem": "若函数 f(x) 在区间内存在极值点 x₀，则下列哪些情况均有可能发生？",
+        "options": [
+          "A. f'(x₀) = 0 且 x₀ 是可导驻点",
+          "B. f(x) 在 x₀ 处不可导（尖点，如 |x| 在 x=0）",
+          "C. f'(x₀) = 0 且 f''(x₀) < 0（取得极大值）",
+          "D. f''(x₀) = 0 也有可能取得极值（如 y = x⁴ 在 x=0）"
+        ],
+        "answer": "ABCD",
+        "analysis": "极值点既可以是导数为 0 的驻点，也可以是不可导点；二阶导为 0 时不可直接否定极值，例如 x⁴ 在 0 取极小值。",
+        "difficulty": "medium",
+        "tags": [
+          "极值判定",
+          "导数应用"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 极值与单调性"
+      },
+      {
+        "id": "kp-41",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 不定积分与换元",
+        "stem": "使用分部积分法 ∫ u dv = uv - ∫ v du 时，选取函数 u 与 dv 顺序（谁先凑进 d 后面）的经典口诀“反对幂指三”中，最优先留在外面作 u、最优先凑入微分的是：",
+        "options": [
+          "A. 三角函数优先作 u，反三角最先凑微分",
+          "B. 反三角/对数函数优先作 u，指数/三角函数优先凑入 dv",
+          "C. 幂函数永远不能作 u",
+          "D. 只适用于定积分不适用于不定积分"
+        ],
+        "answer": "B",
+        "analysis": "“反对幂指三”排在越前面求导越简单（反三角、对数），优先作为 u 保留；排在越后面越容易积分（指数、三角），优先凑入 dv。",
+        "difficulty": "easy",
+        "tags": [
+          "分部积分",
+          "不定积分"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 不定积分与换元"
+      },
+      {
+        "id": "kp-42",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 定积分性质",
+        "stem": "设 f(x) 连续，且 F(x) = ∫_{0}^{x²} f(t) dt，则 F'(x) 等于：",
+        "options": [
+          "A. f(x²)",
+          "B. 2x · f(x²)",
+          "C. x² · f(x)",
+          "D. f'(x²) · 2x"
+        ],
+        "answer": "B",
+        "analysis": "变上限积分求导链式法则：先将上限替换被积函数中的变量，再乘以上限函数的导数，即 f(x²) · (x²)' = 2x · f(x²)。",
+        "difficulty": "easy",
+        "tags": [
+          "变限积分",
+          "链式法则"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 定积分性质"
+      },
+      {
+        "id": "kp-43",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 反常积分",
+        "stem": "关于无穷区间反常积分 ∫_{1}^{+∞} 1/(x · ln^p x) dx 收敛的充要条件是：",
+        "options": [
+          "A. p > 0",
+          "B. p ≥ 1",
+          "C. p > 1",
+          "D. 任意实数 p"
+        ],
+        "answer": "C",
+        "analysis": "令 t = ln x，积分化为 ∫_{0}^{+∞} 或 ∫_{1}^{+∞} 1/t^p dt 形式（结合下限分界点 x=e 处收敛性），与 p-积分同理，当且仅当 p > 1 时收敛。",
+        "difficulty": "medium",
+        "tags": [
+          "反常积分",
+          "收敛性"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 反常积分"
+      },
+      {
+        "id": "kp-44",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 微分方程",
+        "stem": "二阶常系数非齐次线性微分方程 y'' - 3y' + 2y = e^{x} 设特解形式时，由于 λ=1 是特征方程的单根，特解 y* 应设为：",
+        "options": [
+          "A. A · e^{x}",
+          "B. A · x · e^{x}",
+          "C. A · x² · e^{x}",
+          "D. (Ax + B) · e^{x}"
+        ],
+        "answer": "B",
+        "analysis": "特征方程 r² - 3r + 2 = 0 的根为 r₁=1, r₂=2。自由项指数 α=1 恰为单特征根，故 k=1，特解须乘以 x¹，即 A·x·e^{x}。",
+        "difficulty": "medium",
+        "tags": [
+          "微分方程",
+          "特解设法"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 微分方程"
+      },
+      {
+        "id": "kp-45",
+        "type": "multiple",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 多元微积分",
+        "stem": "对于二元函数 z = f(x, y) 在点 (x₀, y₀) 处的关系，下列命题正确的有：",
+        "options": [
+          "A. 函数在该点偏导数连续 ⇒ 函数在该点可微",
+          "B. 函数在该点可微 ⇒ 函数在该点连续且两偏导数均存在",
+          "C. 函数在该点连续且两偏导数都存在 ⇒ 函数必在该点可微",
+          "D. 偏导数存在但函数不一定在该点连续"
+        ],
+        "answer": "ABD",
+        "analysis": "一元与二元的核心差异：二元中“连续 + 偏导存在”仍推不出可微，必须偏导连续或直接验证 Δz - (fxΔx + fyΔy) = o(ρ)（C错）。",
+        "difficulty": "medium",
+        "tags": [
+          "多元微分",
+          "可微条件"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 多元微积分"
+      },
+      {
+        "id": "kp-46",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 二重积分",
+        "stem": "设区域 D = {(x, y) | x² + y² ≤ 4, x ≥ 0, y ≥ 0}，利用极坐标计算 ∬_D (x² + y²) dxdy 时，化为累次积分正确的是：",
+        "options": [
+          "A. ∫_{0}^{π/2} dθ ∫_{0}^{2} r² dr",
+          "B. ∫_{0}^{π/2} dθ ∫_{0}^{2} r³ dr",
+          "C. ∫_{0}^{2π} dθ ∫_{0}^{2} r³ dr",
+          "D. ∫_{0}^{π/2} dθ ∫_{0}^{4} r³ dr"
+        ],
+        "answer": "B",
+        "analysis": "面积元素 dxdy = r drdθ，千万不可忘记雅可比行列式因子 r！被积函数 x²+y²=r² 再乘以 r 得 r³；第一象限 θ∈[0, π/2]，半径上限为 √4 = 2。",
+        "difficulty": "easy",
+        "tags": [
+          "二重积分",
+          "极坐标"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 二重积分"
+      },
+      {
+        "id": "kp-47",
+        "type": "multiple",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 无穷级数（数一/数三）",
+        "stem": "关于常数项级数的绝对收敛与条件收敛，下列说法正确的有：",
+        "options": [
+          "A. 绝对收敛的级数必定收敛，且改变项的顺序不改变其和",
+          "B. 交错级数 ∑(-1)^{n-1} uₙ（uₙ≥0）若 uₙ 单调递减且 lim uₙ = 0，则必定收敛",
+          "C. 若 ∑|aₙ| 发散，则 ∑aₙ 一定发散",
+          "D. ∑(-1)^{n}/n 属于条件收敛级数"
+        ],
+        "answer": "ABD",
+        "analysis": "∑|aₙ| 发散时 ∑aₙ 仍可能条件收敛（例如交错调和级数 D，故 C 错）。",
+        "difficulty": "medium",
+        "tags": [
+          "级数",
+          "条件收敛"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 无穷级数（数一/数三）"
+      },
+      {
+        "id": "kp-48",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "高数 · 曲线曲面积分（数一）",
+        "stem": "使用格林公式 ∮_L Pdx + Qdy = ∬_D (∂Q/∂x - ∂P/∂y) dxdy 时，若所围区域 D 内存在使 P 或 Q 偏导无定义的奇点（如原点 (0,0)），标准的正确处理策略是：",
+        "options": [
+          "A. 忽视奇点直接套用面积分",
+          "B. 作小圆周挖去奇点组成复连通区域，再对环形域应用格林公式",
+          "C. 直接判定积分为 0",
+          "D. 改用定积分对称性"
+        ],
+        "answer": "B",
+        "analysis": "格林公式要求闭区域内一阶偏导连续。遇奇点时必须挖洞（作正向/负向小圆周 L_r 围出不含奇点的复连通区域），然后计算内外边界差。",
+        "difficulty": "hard",
+        "tags": [
+          "格林公式",
+          "数一专项"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 高数 · 曲线曲面积分（数一）"
+      },
+      {
+        "id": "kp-49",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "线代 · 行列式与矩阵",
+        "stem": "设 A 为 n 阶可逆矩阵（n ≥ 2），|A| = 3，则其伴随矩阵的行列式 |A*| 等于：",
+        "options": [
+          "A. 3",
+          "B. 3^{n-1}",
+          "C. 3^n",
+          "D. 1/3"
+        ],
+        "answer": "B",
+        "analysis": "由核心公式 A·A* = |A|E 两边取行列式得 |A|·|A*| = |A|^n，故 |A*| = |A|^{n-1} = 3^{n-1}。",
+        "difficulty": "easy",
+        "tags": [
+          "伴随矩阵",
+          "行列式"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 线代 · 行列式与矩阵"
+      },
+      {
+        "id": "kp-50",
+        "type": "multiple",
+        "subjectCategory": "数学",
+        "chapter": "线代 · 向量线性相关性",
+        "stem": "设向量组 α₁, α₂, α₃ 线性无关，则下列向量组中同样线性无关的包括：",
+        "options": [
+          "A. α₁ + α₂, α₂ + α₃, α₃ + α₁",
+          "B. α₁ - α₂, α₂ - α₃, α₃ - α₁",
+          "C. α₁, α₁ + α₂, α₁ + α₂ + α₃",
+          "D. α₁ + 2α₂, α₂ + 2α₃, α₃"
+        ],
+        "answer": "ACD",
+        "analysis": "将新向量组写成原向量组右乘系数矩阵 K：B 中三向量相加恰好为零向量，故 |K|=0 必线性相关；A 的行列式为 2≠0，C 和 D 的三角行列式为 1≠0，均线性无关。",
+        "difficulty": "medium",
+        "tags": [
+          "线性无关",
+          "过渡矩阵"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 线代 · 向量线性相关性"
+      },
+      {
+        "id": "kp-51",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "线代 · 线性方程组",
+        "stem": "设 n 元齐次线性方程组 Ax = 0 的系数矩阵秩为 r（r < n），则该方程组基础解系所含线性无关解向量的个数是：",
+        "options": [
+          "A. r",
+          "B. n - r",
+          "C. n",
+          "D. m - r"
+        ],
+        "answer": "B",
+        "analysis": "自由未知量个数等于未知数总数减去系数矩阵的秩，即基础解系所含向量个数始终为 n - r(A)。",
+        "difficulty": "easy",
+        "tags": [
+          "基础解系",
+          "方程组"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 线代 · 线性方程组"
+      },
+      {
+        "id": "kp-52",
+        "type": "multiple",
+        "subjectCategory": "数学",
+        "chapter": "线代 · 特征值与相似",
+        "stem": "若 n 阶矩阵 A 与 B 相似（P⁻¹AP = B），则 A 与 B 必然相同的数字特征或性质包括：",
+        "options": [
+          "A. 特征多项式与全部特征值",
+          "B. 行列式值 |A|=|B| 与矩阵的迹 tr(A)=tr(B)",
+          "C. 矩阵的秩 r(A)=r(B)",
+          "D. 属于同一特征值的特征向量也完全相同"
+        ],
+        "answer": "ABC",
+        "analysis": "相似矩阵具有相同的秩、行列式、迹和特征值（“两同两不”），但特征向量通常不相等（相差一个可逆阵 P 变换，故 D 错）。",
+        "difficulty": "easy",
+        "tags": [
+          "相似矩阵",
+          "特征值"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 线代 · 特征值与相似"
+      },
+      {
+        "id": "kp-53",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "线代 · 二次型与正定",
+        "stem": "判断 n 阶实对称矩阵 A 为正定矩阵的充要条件，下列叙述错误的是：",
+        "options": [
+          "A. A 的全部特征值均严格大于 0",
+          "B. A 的各阶顺序主子式全部大于 0",
+          "C. A 的正惯性指数等于 n",
+          "D. A 的所有主对角线元素 a_ii 均大于 0 即可保证正定"
+        ],
+        "answer": "D",
+        "analysis": "a_ii > 0 只是正定的必要非充分条件（还需各阶顺序主子式全部大于 0，或特征值全大于 0）。",
+        "difficulty": "medium",
+        "tags": [
+          "正定二次型",
+          "惯性定理"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 线代 · 二次型与正定"
+      },
+      {
+        "id": "kp-54",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "概率 · 随机事件与贝叶斯",
+        "stem": "设事件 A 与 B 相互独立，且 P(A) = 0.4, P(B) = 0.5，则并事件概率 P(A ∪ B) 等于：",
+        "options": [
+          "A. 0.9",
+          "B. 0.7",
+          "C. 0.2",
+          "D. 0.5"
+        ],
+        "answer": "B",
+        "analysis": "独立时 P(AB) = P(A)P(B) = 0.2；由加法公式 P(A∪B) = P(A) + P(B) - P(AB) = 0.4 + 0.5 - 0.2 = 0.7。",
+        "difficulty": "easy",
+        "tags": [
+          "独立性",
+          "加法公式"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 概率 · 随机事件与贝叶斯"
+      },
+      {
+        "id": "kp-55",
+        "type": "multiple",
+        "subjectCategory": "数学",
+        "chapter": "概率 · 常见分布",
+        "stem": "关于常用概率分布的性质，下列说法正确的有：",
+        "options": [
+          "A. 指数分布 X~E(λ) 具有“无记忆性”：P(X > s+t | X > s) = P(X > t)",
+          "B. 若 X ~ N(μ, σ²)，则标准化后 (X - μ)/σ ~ N(0, 1)",
+          "C. 泊松分布 P(λ) 的数学期望 E(X) 与方差 D(X) 均为 λ",
+          "D. 若 X 与 Y 独立且均服从正态分布，则 X+Y 不一定服从正态分布"
+        ],
+        "answer": "ABC",
+        "analysis": "独立正态随机变量的线性组合必定仍服从正态分布（期望方差可加，故 D 错）。",
+        "difficulty": "medium",
+        "tags": [
+          "正态分布",
+          "指数分布"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 概率 · 常见分布"
+      },
+      {
+        "id": "kp-56",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "概率 · 数字特征",
+        "stem": "随机变量 X 与 Y 的相关系数 ρ_XY = 0 时，最准确严谨的结论是：",
+        "options": [
+          "A. X 与 Y 一定相互独立",
+          "B. X 与 Y 之间不存在任何函数关系",
+          "C. X 与 Y 不存在线性相关关系",
+          "D. X 与 Y 的方差必须相等"
+        ],
+        "answer": "C",
+        "analysis": "ρ_XY = 0 仅说明 X 与 Y 不线性相关（如 X~N(0,1), Y=X² 时不相关但存在非线性函数关系且不独立）。唯有二维正态分布时，不相关等价于独立。",
+        "difficulty": "easy",
+        "tags": [
+          "相关系数",
+          "数字特征"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 概率 · 数字特征"
+      },
+      {
+        "id": "kp-57",
+        "type": "single",
+        "subjectCategory": "数学",
+        "chapter": "概率 · 大数定律与中心极限定理",
+        "stem": "随着独立同分布随机变量样本容量 n 无限增大，样本均值 X̄ 依概率收敛于总体数学期望 μ，且标准化后的均值近似服从标准正态分布，这两个结论分别对应：",
+        "options": [
+          "A. 辛钦大数定律 与 列维-林德伯格中心极限定理",
+          "B. 贝叶斯公式 与 切比雪夫不等式",
+          "C. 全概率公式 与 费马引理",
+          "D. 泊松定理 与 卡方分布定义"
+        ],
+        "answer": "A",
+        "analysis": "大数定律刻画频率/均值依概率收敛于期望的稳定性；中心极限定理刻画大量独立随机变量之和的渐近正态分布。",
+        "difficulty": "medium",
+        "tags": [
+          "大数定律",
+          "中心极限定理"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 概率 · 大数定律与中心极限定理"
+      },
+      {
+        "id": "kp-58",
+        "type": "short",
+        "subjectCategory": "数学",
+        "chapter": "概率 · 数理统计三大分布",
+        "stem": "分别写出构成标准 χ²(n) 分布、t(n) 分布和 F(m, n) 分布的独立随机变量构造形式。",
+        "answer": "1. χ²(n)：n 个独立同分布标准正态变量 N(0,1) 的平方和。\n2. t(n) = X / √(Y/n)，其中 X~N(0,1)，Y~χ²(n) 且相互独立。\n3. F(m,n) = (U/m) / (V/n)，其中 U~χ²(m)，V~χ²(n) 且相互独立。",
+        "analysis": "三大抽样分布构造定义是区间估计与假设检验大题基础。",
+        "difficulty": "medium",
+        "tags": [
+          "抽样分布",
+          "数理统计"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 概率 · 数理统计三大分布"
+      }
+    ]
+  }
+}

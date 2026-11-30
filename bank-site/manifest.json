@@ -1,0 +1,151 @@
+{
+  "siteName": "研路 GradPath 开放题库站",
+  "description": "面向考研人的免费开放静态题库站，提供标准 gradpath-bank-v1 JSON 题包下载与客户端一键直连订阅。",
+  "updatedAt": "2026-11-30",
+  "banks": [
+    {
+      "id": "pool-politics-full",
+      "title": "政治 · 马原史纲毛中特思修全科精练",
+      "subjectCategory": "政治",
+      "description": "覆盖唯物论、辩证法、认识论、政治经济学、党史重要会议与新思想高频辨析题及简答模板。",
+      "questionCount": 20,
+      "version": "1.0.0",
+      "updatedAt": "2026-11-30",
+      "tags": [
+        "马原",
+        "史纲",
+        "新思想",
+        "全科精练"
+      ],
+      "downloadUrl": "./banks/pool-politics-full.json"
+    },
+    {
+      "id": "pool-english-full",
+      "title": "英语 · 熟词僻义阅读长难句与写作精练",
+      "subjectCategory": "英语",
+      "description": "精选考研阅读高频熟词僻义、让步转折定位法则、例证题技巧、虚拟倒装长难句及大小作文规范。",
+      "questionCount": 14,
+      "version": "1.0.0",
+      "updatedAt": "2026-11-30",
+      "tags": [
+        "熟词僻义",
+        "阅读逻辑",
+        "长难句",
+        "写作"
+      ],
+      "downloadUrl": "./banks/pool-english-full.json"
+    },
+    {
+      "id": "pool-math-full",
+      "title": "数学 · 高数线代概率全科高频精练",
+      "subjectCategory": "数学",
+      "description": "全面涵盖极限与泰勒展开、中值定理、变限积分、微分方程、矩阵相似正定与三大抽样分布。",
+      "questionCount": 24,
+      "version": "1.0.0",
+      "updatedAt": "2026-11-30",
+      "tags": [
+        "高数",
+        "线代",
+        "概率论",
+        "全科精练"
+      ],
+      "downloadUrl": "./banks/pool-math-full.json"
+    },
+    {
+      "id": "pool-408-full",
+      "title": "计算机 408 · 四科核心考点精练",
+      "subjectCategory": "专业课",
+      "description": "系统覆盖 408 统考数据结构、计算机组成原理、操作系统与计算机网络高频核心选择题与简答题。",
+      "questionCount": 23,
+      "version": "1.0.0",
+      "updatedAt": "2026-11-30",
+      "tags": [
+        "408",
+        "数据结构",
+        "计组",
+        "操作系统",
+        "计网"
+      ],
+      "downloadUrl": "./banks/pool-408-full.json"
+    },
+    {
+      "id": "pool-major-selected",
+      "title": "热门专业课 · 信号自控金融法硕教育精选",
+      "subjectCategory": "专业课",
+      "description": "收录信号与系统、自动控制原理、金融 431、法律硕士（刑民宪）及教育学 333 高频自测考点。",
+      "questionCount": 23,
+      "version": "1.0.0",
+      "updatedAt": "2026-11-30",
+      "tags": [
+        "信号与系统",
+        "自动控制",
+        "金融431",
+        "法硕",
+        "教育333"
+      ],
+      "downloadUrl": "./banks/pool-major-selected.json"
+    },
+    {
+      "id": "seed-politics-mayuan",
+      "title": "政治 · 马原核心原理与易混考点自测",
+      "subjectCategory": "政治",
+      "description": "原创整理唯物论、辩证法、认识论与唯物史观高频辨析题，适合强化/冲刺查漏补缺。",
+      "questionCount": 7,
+      "version": "1.0.0",
+      "updatedAt": "2026-11-30",
+      "tags": [
+        "马原",
+        "易混概念",
+        "精选示范"
+      ],
+      "downloadUrl": "./banks/seed-politics-mayuan.json"
+    },
+    {
+      "id": "seed-english-vocab",
+      "title": "英语 · 考研高频熟词僻义与阅读逻辑自测",
+      "subjectCategory": "英语",
+      "description": "聚焦真题高频核心词在考研语境下的二义、三义，以及阅读干扰项常见设错手法辨析。",
+      "questionCount": 7,
+      "version": "1.0.0",
+      "updatedAt": "2026-11-30",
+      "tags": [
+        "熟词僻义",
+        "阅读理解",
+        "精选示范"
+      ],
+      "downloadUrl": "./banks/seed-english-vocab.json"
+    },
+    {
+      "id": "seed-math-core",
+      "title": "考研数学 · 高数微积分与线代核心辨析",
+      "subjectCategory": "数学",
+      "description": "精炼极限存在条件、中值定理构造、定积分对称性与矩阵秩等价核心陷阱。",
+      "questionCount": 7,
+      "version": "1.0.0",
+      "updatedAt": "2026-11-30",
+      "tags": [
+        "高数",
+        "线代",
+        "概念辨析",
+        "精选示范"
+      ],
+      "downloadUrl": "./banks/seed-math-core.json"
+    },
+    {
+      "id": "seed-408-core",
+      "title": "408 专业课 · 数据结构、计组与操作系统核心自测",
+      "subjectCategory": "专业课",
+      "description": "覆盖 408 高频难点：排序复杂度、Cache 地址拆分、PV 同步死锁与 TCP 拥塞控制。",
+      "questionCount": 7,
+      "version": "1.0.0",
+      "updatedAt": "2026-11-30",
+      "tags": [
+        "408",
+        "计组",
+        "OS",
+        "精选示范"
+      ],
+      "downloadUrl": "./banks/seed-408-core.json"
+    }
+  ]
+}

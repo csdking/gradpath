@@ -1,0 +1,10 @@
+/*
+  Access-Control-Allow-Origin: *
+  Access-Control-Allow-Methods: GET, HEAD, OPTIONS
+  Access-Control-Allow-Headers: Content-Type
+
+/manifest.json
+  Cache-Control: no-cache
+
+/banks/*
+  Cache-Control: public, max-age=300

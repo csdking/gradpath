@@ -1,0 +1,341 @@
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Flag,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+import { getTodayStr } from "../db/studySeed";
+import type {
+  DailyTimeBlock,
+  ExamMilestone,
+  ScheduleTask,
+} from "../types/study";
+import { timeToMinutes } from "../utils/aiClient";
+
+interface ScheduleCalendarPanelProps {
+  mode: "week" | "month";
+  selectedDate: string;
+  dailyBlocks: DailyTimeBlock[];
+  tasks: ScheduleTask[];
+  milestones: ExamMilestone[];
+  onPickDateForTimeline: (dateStr: string) => void;
+}
+
+const WEEKDAY_LABELS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+
+function formatDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function parseDateSafe(dateStr: string): Date {
+  const d = new Date(`${dateStr}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? new Date() : d;
+}
+
+function getMondayOfWeek(dateStr: string): Date {
+  const d = parseDateSafe(dateStr);
+  const day = d.getDay(); // 0=Sun..6=Sat
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return d;
+}
+
+export function ScheduleCalendarPanel({
+  mode,
+  selectedDate,
+  dailyBlocks,
+  tasks,
+  milestones,
+  onPickDateForTimeline,
+}: ScheduleCalendarPanelProps) {
+  const today = getTodayStr();
+  const [anchorDate, setAnchorDate] = useState(selectedDate || today);
+
+  // 按日期建立索引提高渲染效率
+  const dataByDate = useMemo(() => {
+    const blocksMap = new Map<string, DailyTimeBlock[]>();
+    const tasksMap = new Map<string, ScheduleTask[]>();
+    const msMap = new Map<string, ExamMilestone[]>();
+
+    for (const b of dailyBlocks) {
+      const list = blocksMap.get(b.date) ?? [];
+      list.push(b);
+      blocksMap.set(b.date, list);
+    }
+    for (const list of blocksMap.values()) {
+      list.sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
+    }
+
+    for (const t of tasks) {
+      const list = tasksMap.get(t.date) ?? [];
+      list.push(t);
+      tasksMap.set(t.date, list);
+    }
+
+    for (const m of milestones) {
+      const list = msMap.get(m.date) ?? [];
+      list.push(m);
+      msMap.set(m.date, list);
+    }
+
+    return { blocksMap, tasksMap, msMap };
+  }, [dailyBlocks, tasks, milestones]);
+
+  const weekDays = useMemo(() => {
+    const monday = getMondayOfWeek(anchorDate);
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + i);
+      return {
+        dateStr: formatDate(d),
+        weekday: WEEKDAY_LABELS[i],
+        dayNum: d.getDate(),
+        monthNum: d.getMonth() + 1,
+      };
+    });
+  }, [anchorDate]);
+
+  const monthCells = useMemo(() => {
+    const base = parseDateSafe(anchorDate);
+    const year = base.getFullYear();
+    const month = base.getMonth();
+    const firstDay = new Date(year, month, 1);
+    const startWeekday = firstDay.getDay() === 0 ? 6 : firstDay.getDay() - 1; // 0=Mon
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const totalCells = Math.ceil((startWeekday + daysInMonth) / 7) * 7;
+
+    return {
+      year,
+      month: month + 1,
+      cells: Array.from({ length: totalCells }, (_, i) => {
+        const d = new Date(year, month, 1 - startWeekday + i);
+        return {
+          dateStr: formatDate(d),
+          dayNum: d.getDate(),
+          inCurrentMonth: d.getMonth() === month,
+        };
+      }),
+    };
+  }, [anchorDate]);
+
+  const handleShift = (dir: -1 | 1) => {
+    const base = parseDateSafe(anchorDate);
+    if (mode === "week") {
+      base.setDate(base.getDate() + dir * 7);
+    } else {
+      base.setMonth(base.getMonth() + dir);
+    }
+    setAnchorDate(formatDate(base));
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
+      {/* 头部翻页条 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+        <div className="flex items-center gap-2.5">
+          <CalendarDays className="h-5 w-5 text-indigo-600" />
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              {mode === "week"
+                ? `本周学习周视图（${weekDays[0].dateStr} ~ ${weekDays[6].dateStr}）`
+                : `${monthCells.year}年${monthCells.month}月 · 考研月历视图`}
+            </h2>
+            <p className="text-xs text-slate-500">
+              点击任意日期格子即可直达当天的「每日安排表（时间轴）」进行精细排程
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleShift(-1)}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            {mode === "week" ? "上一周" : "上个月"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAnchorDate(today)}
+            className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+          >
+            {mode === "week" ? "回本周" : "回本月"}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleShift(1)}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            {mode === "week" ? "下一周" : "下个月"}
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {mode === "week" ? (
+        /* 周视图 7 列网格 */
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-7">
+          {weekDays.map((day) => {
+            const dayBlocks = dataByDate.blocksMap.get(day.dateStr) ?? [];
+            const dayTasks = dataByDate.tasksMap.get(day.dateStr) ?? [];
+            const dayMilestones = dataByDate.msMap.get(day.dateStr) ?? [];
+            const isToday = day.dateStr === today;
+            const isSelected = day.dateStr === selectedDate;
+            return (
+              <div
+                key={day.dateStr}
+                onClick={() => onPickDateForTimeline(day.dateStr)}
+                className={`flex min-h-[250px] cursor-pointer flex-col justify-between rounded-xl border p-3 transition hover:border-indigo-300 ${
+                  isToday
+                    ? "border-indigo-400 bg-indigo-50/40"
+                    : isSelected
+                      ? "border-indigo-200 bg-slate-50/80"
+                      : "border-slate-200/80 bg-white"
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                    <div>
+                      <div className="text-[11px] font-medium text-slate-400">
+                        {day.weekday}
+                      </div>
+                      <div className="text-sm font-bold text-slate-900">
+                        {day.monthNum}/{day.dayNum}
+                      </div>
+                    </div>
+                    {isToday && (
+                      <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-semibold text-white">
+                        今天
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 里程碑 */}
+                  {dayMilestones.map((ms) => (
+                    <div
+                      key={ms.id}
+                      className="mt-2 flex items-start gap-1 rounded-lg bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700"
+                    >
+                      <Flag className="mt-0.5 h-3 w-3 shrink-0" />
+                      <span className="line-clamp-2">{ms.title}</span>
+                    </div>
+                  ))}
+
+                  {/* 时间块列表 */}
+                  <div className="mt-2 space-y-1.5">
+                    {dayBlocks.slice(0, 4).map((blk) => (
+                      <div
+                        key={blk.id}
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] ${
+                          blk.completed
+                            ? "border-slate-100 bg-slate-50 text-slate-400 line-through"
+                            : "border-slate-200/80 bg-white text-slate-800"
+                        }`}
+                      >
+                        <div className="flex items-center gap-1 font-mono text-[10px] font-semibold text-indigo-600">
+                          <Clock className="h-2.5 w-2.5" />
+                          {blk.startTime}–{blk.endTime}
+                        </div>
+                        <div className="mt-0.5 line-clamp-1 font-medium">{blk.title}</div>
+                      </div>
+                    ))}
+                    {dayBlocks.length > 4 && (
+                      <div className="text-[10px] text-slate-400">
+                        +{dayBlocks.length - 4} 个时段...
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 待办任务 */}
+                  {dayTasks.length > 0 && (
+                    <div className="mt-2 text-[11px] text-slate-500">
+                      待办：{dayTasks.filter((t) => t.completed).length}/{dayTasks.length} 项
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-3 pt-2 text-right text-[11px] font-semibold text-indigo-600">
+                  去排当日 →
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        /* 月历视图 7 列网格 */
+        <div className="mt-4">
+          <div className="grid grid-cols-7 gap-2 pb-2 text-center text-xs font-semibold text-slate-500">
+            {WEEKDAY_LABELS.map((w) => (
+              <div key={w}>{w}</div>
+            ))}
+          </div>
+          <div className="grid grid-cols-7 gap-2">
+            {monthCells.cells.map((cell) => {
+              const dayBlocks = dataByDate.blocksMap.get(cell.dateStr) ?? [];
+              const dayTasks = dataByDate.tasksMap.get(cell.dateStr) ?? [];
+              const dayMilestones = dataByDate.msMap.get(cell.dateStr) ?? [];
+              const isToday = cell.dateStr === today;
+              const isSelected = cell.dateStr === selectedDate;
+
+              return (
+                <button
+                  key={cell.dateStr}
+                  type="button"
+                  onClick={() => onPickDateForTimeline(cell.dateStr)}
+                  className={`flex min-h-[96px] flex-col items-start justify-between rounded-xl border p-2 text-left transition hover:border-indigo-300 ${
+                    !cell.inCurrentMonth
+                      ? "border-slate-100 bg-slate-50/60 opacity-50"
+                      : isToday
+                        ? "border-indigo-400 bg-indigo-50/50"
+                        : isSelected
+                          ? "border-indigo-200 bg-slate-50"
+                          : "border-slate-200/80 bg-white"
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between">
+                    <span
+                      className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                        isToday
+                          ? "bg-indigo-600 text-white"
+                          : "text-slate-800"
+                      }`}
+                    >
+                      {cell.dayNum}
+                    </span>
+                    {dayBlocks.length > 0 && (
+                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                        {dayBlocks.length} 时段
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="w-full space-y-1">
+                    {dayMilestones.slice(0, 1).map((ms) => (
+                      <div
+                        key={ms.id}
+                        className="truncate rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700"
+                      >
+                        {ms.title}
+                      </div>
+                    ))}
+                    {dayTasks.length > 0 && (
+                      <div className="truncate text-[10px] text-slate-500">
+                        待办 {dayTasks.filter((t) => t.completed).length}/{dayTasks.length}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

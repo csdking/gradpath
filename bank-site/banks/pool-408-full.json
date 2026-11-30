@@ -1,0 +1,509 @@
+{
+  "schema": "gradpath-bank-v1",
+  "exportedAt": "2026-11-30T00:00:00.000Z",
+  "pack": {
+    "id": "pool-408-full",
+    "title": "计算机 408 · 四科核心考点精练",
+    "subjectCategory": "专业课",
+    "description": "系统覆盖 408 统考数据结构、计算机组成原理、操作系统与计算机网络高频核心选择题与简答题。",
+    "origin": "remote",
+    "author": "GradPath 原创教研",
+    "version": "1.0.0",
+    "tags": [
+      "408",
+      "数据结构",
+      "计组",
+      "操作系统",
+      "计网"
+    ],
+    "remoteId": "pool-408-full",
+    "createdAt": "2026-11-30",
+    "updatedAt": "2026-11-30",
+    "questions": [
+      {
+        "id": "kp-59",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 绪论与复杂度",
+        "stem": "一段算法代码的时间频度为 T(n) = 3n² + 2n log₂n + 1000，其渐近时间复杂度 O 表示应为：",
+        "options": [
+          "A. O(n log n)",
+          "B. O(n²)",
+          "C. O(n² log n)",
+          "D. O(3n²)"
+        ],
+        "answer": "B",
+        "analysis": "大 O 记号只保留最高阶数量级项并省略常系数。当 n→∞ 时 n² 阶高于 n log n 与常数项，故为 O(n²)。",
+        "difficulty": "easy",
+        "tags": [
+          "时间复杂度",
+          "绪论"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 绪论与复杂度"
+      },
+      {
+        "id": "kp-60",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 线性表",
+        "stem": "与单链表相比，顺序表（动态数组）最突出的优势体现在：",
+        "options": [
+          "A. 任意位置插入删除时间复杂度 O(1)",
+          "B. 支持按位序的随机存取，时间复杂度 O(1)，且存储密度高",
+          "C. 不需要连续的内存空间，扩容零代价",
+          "D. 永远不会产生内存溢出"
+        ],
+        "answer": "B",
+        "analysis": "顺序表利用物理连续性实现 O(1) 随机读取，无额外指针域（存储密度为 1），但中间增删平均需移动 O(n) 个元素。",
+        "difficulty": "easy",
+        "tags": [
+          "线性表",
+          "顺序表"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 线性表"
+      },
+      {
+        "id": "kp-61",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 栈和队列",
+        "stem": "用数组 Q[0..MaxSize-1] 实现循环队列，采用牺牲一个单元区分队空与队满（队头指针 front 指向队首元素，队尾 rear 指向下一个可插入空位），则队列判满条件为：",
+        "options": [
+          "A. rear == front",
+          "B. (rear + 1) % MaxSize == front",
+          "C. rear == MaxSize - 1",
+          "D. (front + 1) % MaxSize == rear"
+        ],
+        "answer": "B",
+        "analysis": "牺牲一个单元法中，队空为 rear == front，队满为 (rear + 1) % MaxSize == front，队列实际元素个数为 (rear - front + MaxSize) % MaxSize。",
+        "difficulty": "easy",
+        "tags": [
+          "循环队列",
+          "栈与队列"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 栈和队列"
+      },
+      {
+        "id": "kp-62",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 栈应用与卡特兰数",
+        "stem": "若 3 个元素按 1、2、3 的顺序依次入栈（允许中途任意出栈），则不可能出现的出栈序列是：",
+        "options": [
+          "A. 3, 2, 1",
+          "B. 2, 3, 1",
+          "C. 1, 3, 2",
+          "D. 3, 1, 2"
+        ],
+        "answer": "D",
+        "analysis": "3 最先出栈说明 1 和 2 已按 1 在底、2 在上的顺序压在栈内，因此随后出栈只能先出 2 后出 1，不可能先 1 后 2。",
+        "difficulty": "easy",
+        "tags": [
+          "出栈序列",
+          "栈"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 栈应用与卡特兰数"
+      },
+      {
+        "id": "kp-63",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 串与 KMP",
+        "stem": "在 KMP 字符串模式匹配算法中，主串指针 i 在匹配失败时：",
+        "options": [
+          "A. 每次都需要回退到上次匹配起始位置下一位",
+          "B. 永不回溯，只根据 next[j] 移动模式串指针 j",
+          "C. 同时向左回退 i 和 j",
+          "D. 必须重新计算整个主串的哈希值"
+        ],
+        "answer": "B",
+        "analysis": "KMP 之所以能实现 O(m+n) 线性复杂度，关键就在主串指针 i 永不回溯，仅利用已匹配前缀的对称性通过 next 数组滑动模式串。",
+        "difficulty": "easy",
+        "tags": [
+          "KMP",
+          "串"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 串与 KMP"
+      },
+      {
+        "id": "kp-64",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 树与二叉树",
+        "stem": "一棵度为 3 的树中，若有 2 个度为 3 的结点、1 个度为 2 的结点、3 个度为 1 的结点，则该树中叶子结点（度为 0）的个数是：",
+        "options": [
+          "A. 4",
+          "B. 5",
+          "C. 6",
+          "D. 7"
+        ],
+        "answer": "C",
+        "analysis": "总结点数 n = 1 + 总度数（每个分支贡献 1 条边）。总边数 = 2×3 + 1×2 + 3×1 = 11 ⇒ 总结点 = 12，叶结点 n₀ = 12 - (2+1+3) = 6。",
+        "difficulty": "medium",
+        "tags": [
+          "树性质",
+          "结点计算"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 树与二叉树"
+      },
+      {
+        "id": "kp-65",
+        "type": "multiple",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 二叉树遍历与哈夫曼",
+        "stem": "关于哈夫曼树（最优二叉树）与并查集，下列叙述正确的有：",
+        "options": [
+          "A. 哈夫曼树中不存在度为 1 的结点，n 个叶结点共形成 2n-1 个总结点",
+          "B. 哈夫曼编码属于前缀编码，任意字符编码都不是另一编码的前缀",
+          "C. 并查集采用按秩合并 + 路径压缩后，单次查找接近常数级复杂度",
+          "D. 对于同一组权值，构建出的哈夫曼树形态必须是唯一的"
+        ],
+        "answer": "ABC",
+        "analysis": "同一组权值下左右子树可对换或相等权值选取顺序不同，因此哈夫曼树形态及编码不一定唯一，但带权路径长度 WPL 唯一最小（D 错）。",
+        "difficulty": "medium",
+        "tags": [
+          "哈夫曼树",
+          "并查集"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 二叉树遍历与哈夫曼"
+      },
+      {
+        "id": "kp-66",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 图的存储与遍历",
+        "stem": "用邻接表存储有 n 个顶点、e 条边的无向图时，进行深度优先遍历（DFS）或广度优先遍历（BFS）的时间复杂度为：",
+        "options": [
+          "A. O(n²)",
+          "B. O(n + e)",
+          "C. O(n · e)",
+          "D. O(e log n)"
+        ],
+        "answer": "B",
+        "analysis": "邻接表遍历每个顶点和每条边表结点各访问常数次，总时间为 O(n + e)；若改用邻接矩阵则为 O(n²)。",
+        "difficulty": "easy",
+        "tags": [
+          "图遍历",
+          "复杂度"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 图的存储与遍历"
+      },
+      {
+        "id": "kp-67",
+        "type": "multiple",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 最短路径与最小生成树",
+        "stem": "关于图论经典算法适用前提与复杂度的比较，正确的有：",
+        "options": [
+          "A. Prim 算法适合稠密图，Kruskal（按边排序+并查集）适合稀疏图",
+          "B. Dijkstra 算法不能直接处理含负权边的图，而 Floyd 算法可处理负权边（无负权回路）",
+          "C. 关键路径（AOE网）中，缩短任一关键活动必定能缩短整个工程总工期",
+          "D. 若有向图存在拓扑序列，则该图必无有向环"
+        ],
+        "answer": "ABD",
+        "analysis": "注意陷阱 C：当存在多条并行关键路径时，只缩短其中一条上的非公共关键活动并不会缩短总工期，必须同时缩短所有关键路径上的活动。",
+        "difficulty": "hard",
+        "tags": [
+          "最小生成树",
+          "关键路径",
+          "最短路"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 最短路径与最小生成树"
+      },
+      {
+        "id": "kp-68",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 查找与 B 树",
+        "stem": "在具有 n 个关键字的平衡二叉树（AVL 树）或红黑树中，执行查找、插入和删除操作的最坏时间复杂度均为：",
+        "options": [
+          "A. O(1)",
+          "B. O(log₂ n)",
+          "C. O(n)",
+          "D. O(n log n)"
+        ],
+        "answer": "B",
+        "analysis": "AVL 树与红黑树通过旋转维护树高严格控制在 O(log₂ n) 级别，防止退化成单支链表。",
+        "difficulty": "easy",
+        "tags": [
+          "平衡二叉树",
+          "红黑树"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 查找与 B 树"
+      },
+      {
+        "id": "kp-69",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 散列表与装填因子",
+        "stem": "在散列表（哈希表）查找中，导致平均查找长度 ASL 增大的最直接因素是：",
+        "options": [
+          "A. 表长扩大导致装填因子 α 减小",
+          "B. 装填因子 α = 关键字数 / 表长 增大，冲突概率升高",
+          "C. 选用拉链法代替线性探测法",
+          "D. 关键字自身为正整数"
+        ],
+        "answer": "B",
+        "analysis": "装填因子 α 越大表越满，冲突概率越高，平均查找长度越大；拉链法通常可避免二次聚集。",
+        "difficulty": "easy",
+        "tags": [
+          "散列表",
+          "装填因子"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 散列表与装填因子"
+      },
+      {
+        "id": "kp-70",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "数据结构 · 内部与外部排序",
+        "stem": "以下哪种内部排序算法在初始序列已经“基本有序”时性能表现最差（最坏可达 O(n²)）？",
+        "options": [
+          "A. 直接插入排序",
+          "B. 二路归并排序",
+          "C. 以首元素作枢轴的常规快速排序",
+          "D. 堆排序"
+        ],
+        "answer": "C",
+        "analysis": "初始已基本有序时，直接插入排序可达最优 O(n)；而选首元素为枢轴的常规快速排序会每次退化为一侧空、一侧 n-1 的极度不平衡划分，退化为 O(n²)。",
+        "difficulty": "medium",
+        "tags": [
+          "快速排序",
+          "退化条件"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 数据结构 · 内部与外部排序"
+      },
+      {
+        "id": "kp-71",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "计组 · 数制与编码",
+        "stem": "8 位二进制补码能够表示的带符号整数范围是：",
+        "options": [
+          "A. -127 ~ +127",
+          "B. -128 ~ +127",
+          "C. -128 ~ +128",
+          "D. -256 ~ +255"
+        ],
+        "answer": "B",
+        "analysis": "补码中 0 的编码唯一（1000 0000 用来表示 -128），故 n 位补码范围为 -2^{n-1} ~ +(2^{n-1} - 1)，8 位即 -128 ~ +127。",
+        "difficulty": "easy",
+        "tags": [
+          "补码范围",
+          "计组"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 计组 · 数制与编码"
+      },
+      {
+        "id": "kp-72",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "计组 · IEEE 754 浮点数",
+        "stem": "在 IEEE 754 单精度浮点数（32位：1位符号 + 8位阶码 + 23位尾数）中，阶码采用偏置值为多少的移码表示？",
+        "options": [
+          "A. 127",
+          "B. 128",
+          "C. 1023",
+          "D. 64"
+        ],
+        "answer": "A",
+        "analysis": "IEEE 754 单精度 8 位阶码偏置值固定为 127（即 2⁷-1），双精度 11 位阶码偏置值为 1023（2¹⁰-1），因此移码全0和全1留作特殊值后，普通阶码范围 -126 ~ +127。",
+        "difficulty": "medium",
+        "tags": [
+          "IEEE754",
+          "浮点数"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 计组 · IEEE 754 浮点数"
+      },
+      {
+        "id": "kp-73",
+        "type": "multiple",
+        "subjectCategory": "专业课",
+        "chapter": "计组 · 存储层次与主存",
+        "stem": "关于计算机主存 DRAM 与 Cache 所用的 SRAM 比较，下列说法正确的有：",
+        "options": [
+          "A. SRAM 利用双稳态触发器存储，断电才丢失，无需定期刷新",
+          "B. DRAM 利用电容电荷存储，必须每隔一定时间进行集中或异步刷新",
+          "C. 多体交叉编址主存通过并行访问相邻字显著提高主存带宽",
+          "D. DRAM 集成度低、单位容量成本高于 SRAM"
+        ],
+        "answer": "ABC",
+        "analysis": "DRAM 仅需 1 个晶体管和 1 个电容，集成度远高于 SRAM（6管触发器）、容量大且便宜，但需要刷新（故 D 错）。",
+        "difficulty": "easy",
+        "tags": [
+          "主存",
+          "DRAM与SRAM"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 计组 · 存储层次与主存"
+      },
+      {
+        "id": "kp-74",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "计组 · 虚拟存储与 TLB",
+        "stem": "在带有快表（TLB）和 Cache 的现代计算机访存过程中，CPU 发出虚拟地址后首先查找以及查找成功后的顺序应为：",
+        "options": [
+          "A. 先查主存，再查 Cache，最后查 TLB",
+          "B. 先查 TLB 获得物理页框号，再以物理地址查 Cache（未命中再访主存）",
+          "C. 先查磁盘对换区，再查页表",
+          "D. TLB 缺失直接触发磁盘缺页中断"
+        ],
+        "answer": "B",
+        "analysis": "虚拟地址先在 TLB/页表中转化为物理地址（若页表项无效才发生缺页中断），拿到物理地址后再去检索 Cache，Cache 不命中才访问主存。",
+        "difficulty": "medium",
+        "tags": [
+          "TLB",
+          "访存流程"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 计组 · 虚拟存储与 TLB"
+      },
+      {
+        "id": "kp-75",
+        "type": "multiple",
+        "subjectCategory": "专业课",
+        "chapter": "计组 · 指令系统与 CPU 流水线",
+        "stem": "CPU 流水线中处理数据冒险（RAW 写后读相关）的常见硬件或编译手段包括：",
+        "options": [
+          "A. 数据旁路 / 转发（Forwarding）将 ALU 结果直接送入下条指令输入端",
+          "B. 插入流水线气泡（Stall / 暂停周期）",
+          "C. 编译器静态指令重排（调度无关指令填补空槽）",
+          "D. 把主频直接降到零"
+        ],
+        "answer": "ABC",
+        "analysis": "数据旁路转发、硬件插停顿气泡以及编译调度指令重排是解决数据冒险的三大经典手段。",
+        "difficulty": "medium",
+        "tags": [
+          "流水线",
+          "数据冒险"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 计组 · 指令系统与 CPU 流水线"
+      },
+      {
+        "id": "kp-76",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "计组 · 总线、中断与 DMA",
+        "stem": "在 I/O 控制方式中，DMA 方式与普通程序中断方式相比最本质的改进是：",
+        "options": [
+          "A. DMA 数据传送由硬件控制器直接在内存与外设间成块传输，不经 CPU 寄存器",
+          "B. DMA 完全不需要触发任何中断通知传输结束",
+          "C. DMA 可以同时执行复杂的浮点数计算",
+          "D. DMA 需要 CPU 在每个字节传送时执行中断服务程序"
+        ],
+        "answer": "A",
+        "analysis": "程序中断每传一个字都要 CPU 介入保护现场；DMA 在准备与结束时介入（发请求与结束中断），中间成块高速传数据全程由 DMA 控制器挪用总线完成，不占用 CPU。",
+        "difficulty": "easy",
+        "tags": [
+          "DMA",
+          "I/O控制"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 计组 · 总线、中断与 DMA"
+      },
+      {
+        "id": "kp-77",
+        "type": "multiple",
+        "subjectCategory": "专业课",
+        "chapter": "操作系统 · 进程与线程",
+        "stem": "关于进程与线程的本质区别，下列说法正确的有：",
+        "options": [
+          "A. 进程是资源分配的基本单位，线程是处理器调度的基本单位",
+          "B. 同进程下的多个线程共享进程的地址空间、打开文件与全局变量",
+          "C. 同进程内线程切换需要彻底刷新整个虚拟地址空间与页表",
+          "D. 每个线程仍拥有自己独立的线程控制块（TCB）、程序计数器 PC 和栈"
+        ],
+        "answer": "ABD",
+        "analysis": "同进程内线程共享地址空间和页表，因此线程切换开销远小于进程切换，无需切换虚拟地址空间（C 错）。",
+        "difficulty": "easy",
+        "tags": [
+          "进程与线程",
+          "OS"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 操作系统 · 进程与线程"
+      },
+      {
+        "id": "kp-78",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "操作系统 · 处理机调度",
+        "stem": "以下作业或进程调度算法中，能保证“平均带权周转时间”和“平均等待时间”达到理论上最优（最短）但可能使长作业饥饿的是：",
+        "options": [
+          "A. 先来先服务（FCFS）",
+          "B. 短作业优先（SJF / SRTF）",
+          "C. 简单时间片轮转（RR）",
+          "D. 最高响应比优先（HRRN）"
+        ],
+        "answer": "B",
+        "analysis": "SJF（短作业优先）被证明具有最小的平均等待和平均周转时间，但对长作业不利可能导致饥饿；HRRN 兼顾等待与服务时间解决饥饿。",
+        "difficulty": "easy",
+        "tags": [
+          "调度算法",
+          "OS"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 操作系统 · 处理机调度"
+      },
+      {
+        "id": "kp-79",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "操作系统 · 死锁处理与银行家算法",
+        "stem": "破坏死锁四个必要条件中的哪一个最为实用且常被用来实现死锁预防（例如规定所有进程按编号递增顺序申请资源）？",
+        "options": [
+          "A. 互斥条件",
+          "B. 不可剥夺条件",
+          "C. 循环等待条件",
+          "D. 彻底取消全部资源共享"
+        ],
+        "answer": "C",
+        "analysis": "互斥条件由硬件特性决定很难破坏；资源有序分配法通过破坏“循环等待”条件有效预防死锁，代价相对较低。",
+        "difficulty": "medium",
+        "tags": [
+          "死锁预防",
+          "OS"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 操作系统 · 死锁处理与银行家算法"
+      },
+      {
+        "id": "kp-80",
+        "type": "single",
+        "subjectCategory": "专业课",
+        "chapter": "操作系统 · 内存管理与页面置换",
+        "stem": "在虚拟存储系统中发生“颠簸（抖动，Thrashing）”现象的主要直接原因是：",
+        "options": [
+          "A. CPU 主频过高散热不足",
+          "B. 分配给进程的物理页框数过少（小于工作集），导致刚刚淘汰的页面马上又被调入",
+          "C. 磁盘空间已完全写满",
+          "D. 页面大小设置得太大"
+        ],
+        "answer": "B",
+        "analysis": "当多道程序度过高、每道进程分得的物理帧数少于其工作集大小时，系统频繁换入换出页面，CPU 忙于 I/O 调度而利用率骤降，称为抖动。",
+        "difficulty": "medium",
+        "tags": [
+          "抖动",
+          "工作集"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 操作系统 · 内存管理与页面置换"
+      },
+      {
+        "id": "kp-81",
+        "type": "multiple",
+        "subjectCategory": "专业课",
+        "chapter": "操作系统 · 文件系统与磁盘调度",
+        "stem": "在类 UNIX 文件系统中，关于索引节点（inode）、硬链接与软链接的区别，正确的有：",
+        "options": [
+          "A. 硬链接与原文件共享同一个 inode 号，删除原文件名只要链接计数不为 0 数据仍在",
+          "B. 软链接（符号链接）是一个独立文件，拥有自己的 inode，内容记录目标路径",
+          "C. 硬链接可以随意跨不同的物理文件系统分区建立",
+          "D. 目录项中至少包含文件名与对应的 inode 编号，极大加快查找速度"
+        ],
+        "answer": "ABD",
+        "analysis": "由于不同文件系统的 inode 编号空间互相独立，硬链接不可跨越不同文件系统，也通常不能对目录建立硬链接防成环（C 错）。",
+        "difficulty": "medium",
+        "tags": [
+          "文件系统",
+          "inode"
+        ],
+        "sourceRef": "GradPath 原创考点库 · 操作系统 · 文件系统与磁盘调度"
+      }
+    ]
+  }
+}

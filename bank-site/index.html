@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>研路 GradPath 开放题库站 · 免费下载与一键订阅</title>
+    <meta
+      name="description"
+      content="面向考研人的开源免费静态题库站，提供标准 gradpath-bank-v1 JSON 题包下载与 GradPath 客户端一键直连订阅。"
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%234f46e5'/%3E%3Cstop offset='100%25' stop-color='%237c3aed'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M32 16L10 26l22 10 22-10-22-10zm-13 15v10c0 4.5 5.8 8 13 8s13-3.5 13-8V31l-13 6-13-6z' fill='%23fff'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="#top" class="brand">
+          <span class="brand-badge" aria-hidden="true">研</span>
+          <span>
+            <strong class="brand-name">研路开放题库站</strong>
+            <small class="brand-sub">GradPath Open Question Hub</small>
+          </span>
+        </a>
+
+        <nav class="nav-links" aria-label="主导航">
+          <a href="#banks">题库大厅</a>
+          <a href="#guide">订阅与导入指南</a>
+          <a href="#validator">题包校验工具</a>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            id="theme-toggle"
+            type="button"
+            class="btn btn-ghost"
+            aria-label="切换浅色或深色主题"
+          >
+            <span id="theme-icon" aria-hidden="true">☾</span>
+            <span id="theme-label">深色模式</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero & 一键订阅栏 -->
+      <section class="hero">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <span class="pill-tag">免费开放 · 兼容 gradpath-bank-v1 · 零后端托管</span>
+            <h1 class="hero-title">考研原创高频题库，网页下载或客户端一键直连</h1>
+            <p class="hero-desc">
+              所有题包均为标准 <code>.json</code> 格式，支持直接在网页内检索、在线预览样题与解析、下载到本地，或在
+              <strong>研路 GradPath</strong> 桌面端中填入下方 <code>manifest.json</code> 订阅地址一键拉取更新。
+            </p>
+
+            <div class="subscribe-box">
+              <label for="manifest-url-input" class="subscribe-label">
+                GradPath 客户端订阅地址（manifest.json）
+              </label>
+              <div class="subscribe-row">
+                <input
+                  id="manifest-url-input"
+                  type="text"
+                  readonly
+                  value=""
+                  aria-label="静态题库站 manifest.json 订阅地址"
+                />
+                <button id="copy-manifest-btn" type="button" class="btn btn-primary">
+                  复制订阅地址
+                </button>
+                <a
+                  id="open-manifest-link"
+                  href="./manifest.json"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn btn-outline"
+                >
+                  查看清单 JSON
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <div class="stats-panel" aria-label="站点数据统计">
+            <div class="stat-card">
+              <span class="stat-label">开放题库包</span>
+              <strong id="stat-pack-count" class="stat-value">--</strong>
+              <span class="stat-hint">持续按考点补充</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">精选原创题量</span>
+              <strong id="stat-question-count" class="stat-value">--</strong>
+              <span class="stat-hint">单选 / 多选 / 简答全覆盖</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">覆盖考研科目</span>
+              <strong id="stat-subject-count" class="stat-value">--</strong>
+              <span class="stat-hint">公共课 + 408 + 热门专业课</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">最近同步更新</span>
+              <strong id="stat-updated-at" class="stat-value stat-value-sm">--</strong>
+              <span class="stat-hint">自动 Schema 校验通过</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 题库筛选与网格 -->
+      <section id="banks" class="section">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">开放题库大厅</h2>
+              <p class="section-sub">
+                点击任意题包即可预览样题与解析，或直接下载 <code>.json</code> 导入研路客户端开始刷题。
+              </p>
+            </div>
+            <div class="result-counter" id="result-counter">正在加载题库清单...</div>
+          </div>
+
+          <div class="toolbar">
+            <div class="subject-pills" id="subject-pills" role="tablist" aria-label="按科目筛选">
+              <button type="button" class="subject-pill active" data-subject="全部">全部科目</button>
+              <button type="button" class="subject-pill" data-subject="政治">政治</button>
+              <button type="button" class="subject-pill" data-subject="英语">英语</button>
+              <button type="button" class="subject-pill" data-subject="数学">数学</button>
+              <button type="button" class="subject-pill" data-subject="专业课">专业课</button>
+            </div>
+
+            <div class="search-wrap">
+              <input
+                id="search-input"
+                type="search"
+                placeholder="搜索题库名称、考点或标签（如 408 / 高数 / 马原 / 熟词僻义）..."
+                aria-label="搜索题库"
+              />
+              <button id="reset-filter-btn" type="button" class="btn btn-ghost btn-sm">
+                重置筛选
+              </button>
+            </div>
+          </div>
+
+          <div id="bank-grid" class="bank-grid" aria-live="polite">
+            <div class="loading-box">正在拉取题库索引 manifest.json ...</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 两步接入指南 -->
+      <section id="guide" class="section section-muted">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">如何在「研路 GradPath」中使用这些题库？</h2>
+              <p class="section-sub">提供在线直连订阅与离线单包导入两种方式，均支持同步到你的本地错题本。</p>
+            </div>
+          </div>
+
+          <div class="guide-grid">
+            <article class="guide-card guide-card-featured">
+              <span class="guide-badge">方式 A · 推荐</span>
+              <h3>客户端直连 manifest.json 一键订阅更新</h3>
+              <ol class="guide-steps">
+                <li>点击页面顶部「复制订阅地址」，获取本站的 <code>manifest.json</code> 链接。</li>
+                <li>打开研路桌面端，进入左侧「<strong>刷题题库</strong>」-&gt;「<strong>导入导出与在线订阅</strong>」。</li>
+                <li>在右侧「在线题库网站订阅源」填入站点名称与该链接，点击「添加题库订阅源」。</li>
+                <li>点击「拉取目录」，即可在客户端内浏览本站全部题库并一键下载安装 / 更新。</li>
+              </ol>
+            </article>
+
+            <article class="guide-card">
+              <span class="guide-badge guide-badge-neutral">方式 B · 离线文件</span>
+              <h3>网页下载 .json 题包后手动导入</h3>
+              <ol class="guide-steps">
+                <li>在上方题库卡片中点击「<strong>下载 .json</strong>」，保存任意需要的科目题库包。</li>
+                <li>或点击「<strong>复制 JSON</strong>」，把完整题包文本复制到剪贴板。</li>
+                <li>在研路「导入导出与在线订阅」左侧，点击「选择 .json 文件」或直接粘贴文本解析导入。</li>
+                <li>题库立即存入本地 SQLite / 浏览器存储，离线无网也能随时刷题并联动艾宾浩斯错题本。</li>
+              </ol>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- 纯前端题包校验与预览工具 -->
+      <section id="validator" class="section">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">题包格式校验器（gradpath-bank-v1）</h2>
+              <p class="section-sub">
+                在客户端导出个人题库或手写投稿题包后，可在此拖入/粘贴 <code>.json</code> 进行本地零上传 Schema 校验与样题检查。
+              </p>
+            </div>
+          </div>
+
+          <div class="validator-card">
+            <div class="validator-actions-top">
+              <label class="btn btn-outline file-upload-btn">
+                选择本地 .json 文件
+                <input id="validator-file-input" type="file" accept="application/json,.json" hidden />
+              </label>
+              <button id="validator-sample-btn" type="button" class="btn btn-ghost">
+                填充标准模板示例
+              </button>
+              <button id="validator-clear-btn" type="button" class="btn btn-ghost">
+                清空内容
+              </button>
+              <button id="validator-run-btn" type="button" class="btn btn-primary">
+                立即校验格式
+              </button>
+            </div>
+
+            <textarea
+              id="validator-textarea"
+              rows="8"
+              placeholder='粘贴 gradpath-bank-v1 格式的 JSON 文本，或点击上方「填充标准模板示例」体验校验...'
+              aria-label="JSON 题包校验文本输入区"
+            ></textarea>
+
+            <div id="validator-result" class="validator-result hidden" aria-live="polite"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div>
+          <strong>研路 GradPath 开放题库站</strong>
+          <p class="footer-note">
+            版权声明：本站收录内容均为开源社区与教研整理的原创高频考点自测题，不托管受版权保护的出版教辅或商业真题扫描件。
+          </p>
+        </div>
+        <div class="footer-links">
+          <a href="./manifest.json" target="_blank" rel="noopener noreferrer">manifest.json</a>
+          <a href="#top">返回顶部</a>
+        </div>
+      </div>
+    </footer>
+
+    <!-- 样题在线预览弹窗 -->
+    <div id="preview-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-dialog">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <div class="modal-badges" id="modal-badges"></div>
+            <h3 id="modal-title" class="modal-title">题库预览</h3>
+            <p id="modal-desc" class="modal-desc"></p>
+          </div>
+          <button id="modal-close-btn" type="button" class="icon-close-btn" aria-label="关闭弹窗">
+            ✕
+          </button>
+        </div>
+
+        <div class="modal-toolbar">
+          <div class="modal-type-tabs" id="modal-type-tabs">
+            <button type="button" class="type-tab active" data-qtype="all">全部题型</button>
+            <button type="button" class="type-tab" data-qtype="single">单选题</button>
+            <button type="button" class="type-tab" data-qtype="multiple">多选题</button>
+            <button type="button" class="type-tab" data-qtype="short">简答 / 回忆</button>
+          </div>
+          <button id="modal-toggle-answers-btn" type="button" class="btn btn-outline btn-sm">
+            全部展开参考答案与解析
+          </button>
+        </div>
+
+        <div id="modal-body" class="modal-body"></div>
+
+        <div class="modal-footer">
+          <span id="modal-meta-foot" class="modal-meta-foot"></span>
+          <div class="modal-footer-actions">
+            <button id="modal-copy-btn" type="button" class="btn btn-outline">复制完整 JSON</button>
+            <button id="modal-download-btn" type="button" class="btn btn-primary">下载此题库 (.json)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

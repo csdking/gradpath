@@ -1,0 +1,210 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", sans-serif;
+    background-color: #f8fafc;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .dark body {
+    background-color: #0b1120;
+    color: #f1f5f9;
+  }
+
+  /* 细致的桌面端滚动条 */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+  }
+
+  .dark ::-webkit-scrollbar-thumb {
+    background: #334155;
+  }
+
+  .dark ::-webkit-scrollbar-thumb:hover {
+    background: #475569;
+  }
+}
+
+/* 全站深色模式语义覆盖（保护 .logo-surface 校徽浅底托与彩色实底按钮文字） */
+@layer utilities {
+  .dark .bg-white:not(.logo-surface) {
+    background-color: #111827 !important;
+  }
+
+  .dark .bg-white\/95 {
+    background-color: rgba(17, 24, 39, 0.95) !important;
+  }
+
+  .dark .bg-slate-50,
+  .dark .bg-slate-50\/90,
+  .dark .bg-slate-50\/80,
+  .dark .bg-slate-50\/70,
+  .dark .bg-slate-50\/60,
+  .dark .bg-slate-50\/50 {
+    background-color: #162033 !important;
+  }
+
+  .dark .bg-slate-100,
+  .dark .bg-slate-100\/70 {
+    background-color: #1e293b !important;
+  }
+
+  .dark .border-slate-200,
+  .dark .border-slate-200\/90,
+  .dark .border-slate-200\/80,
+  .dark .border-slate-200\/70,
+  .dark .border-slate-300 {
+    border-color: #263348 !important;
+  }
+
+  .dark .border-slate-100 {
+    border-color: #1e293b !important;
+  }
+
+  .dark .text-slate-900,
+  .dark .text-slate-800 {
+    color: #f1f5f9 !important;
+  }
+
+  .dark .text-slate-700 {
+    color: #cbd5e1 !important;
+  }
+
+  .dark .text-slate-600 {
+    color: #94a3b8 !important;
+  }
+
+  .dark .text-slate-500 {
+    color: #94a3b8 !important;
+  }
+
+  .dark .text-slate-400 {
+    color: #64748b !important;
+  }
+
+  /* 浅色背景徽章与提示条深色适配 */
+  .dark .bg-indigo-50,
+  .dark .bg-indigo-50\/80,
+  .dark .bg-indigo-50\/70,
+  .dark .bg-indigo-50\/60,
+  .dark .bg-indigo-50\/50,
+  .dark .bg-indigo-50\/40 {
+    background-color: rgba(79, 70, 229, 0.16) !important;
+  }
+
+  .dark .border-indigo-200,
+  .dark .border-indigo-100 {
+    border-color: rgba(99, 102, 241, 0.35) !important;
+  }
+
+  .dark .text-indigo-950,
+  .dark .text-indigo-900,
+  .dark .text-indigo-800,
+  .dark .text-indigo-700 {
+    color: #a5b4fc !important;
+  }
+
+  .dark .bg-amber-50,
+  .dark .bg-amber-50\/80,
+  .dark .bg-amber-50\/70,
+  .dark .bg-amber-50\/30 {
+    background-color: rgba(217, 119, 6, 0.14) !important;
+  }
+
+  .dark .border-amber-200,
+  .dark .border-amber-200\/80,
+  .dark .border-amber-300 {
+    border-color: rgba(245, 158, 11, 0.35) !important;
+  }
+
+  .dark .text-amber-900,
+  .dark .text-amber-800,
+  .dark .text-amber-700 {
+    color: #fcd34d !important;
+  }
+
+  .dark .bg-emerald-50,
+  .dark .bg-emerald-50\/60,
+  .dark .bg-emerald-50\/70 {
+    background-color: rgba(5, 150, 105, 0.16) !important;
+  }
+
+  .dark .border-emerald-200 {
+    border-color: rgba(16, 185, 129, 0.35) !important;
+  }
+
+  .dark .text-emerald-900,
+  .dark .text-emerald-800,
+  .dark .text-emerald-700 {
+    color: #6ee7b7 !important;
+  }
+
+  .dark .bg-rose-50,
+  .dark .bg-rose-50\/60,
+  .dark .bg-rose-50\/15 {
+    background-color: rgba(225, 29, 72, 0.16) !important;
+  }
+
+  .dark .border-rose-200 {
+    border-color: rgba(244, 63, 94, 0.35) !important;
+  }
+
+  .dark .text-rose-900,
+  .dark .text-rose-800,
+  .dark .text-rose-700 {
+    color: #fda4af !important;
+  }
+
+  .dark .bg-sky-50 {
+    background-color: rgba(2, 132, 199, 0.16) !important;
+  }
+
+  .dark .text-sky-700 {
+    color: #7dd3fc !important;
+  }
+
+  .dark .hover\:bg-slate-50:hover {
+    background-color: #1e293b !important;
+  }
+
+  .dark .hover\:bg-slate-100:hover {
+    background-color: #273549 !important;
+  }
+
+  /* 表单控件与 SVG 图表深色适配 */
+  .dark input,
+  .dark select,
+  .dark textarea {
+    color-scheme: dark;
+  }
+
+  .dark svg line[stroke="#e2e8f0"] {
+    stroke: #263348;
+  }
+
+  .dark svg text[fill="#312e81"] {
+    fill: #c7d2fe;
+  }
+
+  .dark svg text[fill="#64748b"] {
+    fill: #94a3b8;
+  }
+}

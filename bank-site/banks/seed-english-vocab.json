@@ -1,0 +1,156 @@
+{
+  "schema": "gradpath-bank-v1",
+  "exportedAt": "2026-11-30T00:00:00.000Z",
+  "pack": {
+    "id": "seed-english-vocab",
+    "title": "英语 · 考研高频熟词僻义与阅读逻辑自测",
+    "subjectCategory": "英语",
+    "description": "聚焦真题高频核心词在考研语境下的二义、三义，以及阅读干扰项常见设错手法辨析。",
+    "origin": "remote",
+    "author": "GradPath 原创教研示范",
+    "version": "1.0.0",
+    "tags": [
+      "熟词僻义",
+      "阅读理解",
+      "精选示范"
+    ],
+    "remoteId": "seed-english-vocab",
+    "createdAt": "2026-11-30",
+    "updatedAt": "2026-11-30",
+    "questions": [
+      {
+        "id": "q-eng-1",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "高频核心词 · 熟词僻义",
+        "stem": "在考研阅读常见句式 “The new policy is likely to discipline excessive speculation in the housing market.” 中，discipline 最贴切的含义是：",
+        "options": [
+          "A. 学科门类",
+          "B. 惩罚；约束管制",
+          "C. 鼓励扶持",
+          "D. 详细记录"
+        ],
+        "answer": "B",
+        "analysis": "discipline 作名词常考“学科；纪律”，在经济/政策类考研阅读中作及物动词时常考“约束、处罚、整顿”。",
+        "difficulty": "easy",
+        "tags": [
+          "熟词僻义",
+          "动词"
+        ]
+      },
+      {
+        "id": "q-eng-2",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "高频核心词 · 熟词僻义",
+        "stem": "在句式 “While the survey captures a broad sentiment, it falls short of addressing structural causes.” 中，falls short of 表达的意思是：",
+        "options": [
+          "A. 远远超过预期",
+          "B. 未能达到；缺乏",
+          "C. 迅速完成",
+          "D. 与……完全一致"
+        ],
+        "answer": "B",
+        "analysis": "fall short of 是考研阅读表达批判、不足或局限性的高频短语，意为“未达到、有欠缺、未能做到”。",
+        "difficulty": "easy",
+        "tags": [
+          "高频短语",
+          "阅读态度"
+        ]
+      },
+      {
+        "id": "q-eng-3",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "阅读方法论 · 态度题",
+        "stem": "当文章前文大篇幅介绍某种主流观点，随后紧跟 “Yet such optimism overlooks...” 时，作者对该主流观点的态度通常是：",
+        "options": [
+          "A. enthusiastic（热情赞同）",
+          "B. skeptical / critical（怀疑或批评保留）",
+          "C. indifferent（漠不关心）",
+          "D. bewildered（困惑不解）"
+        ],
+        "answer": "B",
+        "analysis": "考研阅读转折连词（yet / however / nevertheless）及否定动词 overlook（忽视）往往直接标明作者的否定或审慎怀疑态度。",
+        "difficulty": "easy",
+        "tags": [
+          "态度题",
+          "转折信号"
+        ]
+      },
+      {
+        "id": "q-eng-4",
+        "type": "multiple",
+        "subjectCategory": "英语",
+        "chapter": "阅读方法论 · 干扰项特征",
+        "stem": "考研英语阅读理解（Part A）中，下列哪些属于常见的错误干扰项设错特征？",
+        "options": [
+          "A. 使用 must / only / never 等过度绝对化修饰词扩大原文边界",
+          "B. 将原文的同义词或上义词进行合理概括改写",
+          "C. 偷换因果顺序或无中生有地把两个独立事实强行关联",
+          "D. 截取文章个别细节概念冒充全段或全文主旨"
+        ],
+        "answer": "ACD",
+        "analysis": "合理同义改写（B）往往是正确选项的常见特征；而过度绝对（A）、强加因果/偷换概念（C）及以偏概全（D）属于三大典型干扰陷阱。",
+        "difficulty": "medium",
+        "tags": [
+          "干扰项特征",
+          "做题技巧"
+        ]
+      },
+      {
+        "id": "q-eng-5",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "高频核心词 · 一词多义",
+        "stem": "在句子 “The committee was tasked with reviewing claims that were largely unsubstantiated.” 中，claim 最合适的译法是：",
+        "options": [
+          "A. 财产所有权",
+          "B. 声称、主张或论断",
+          "C. 保险理赔单",
+          "D. 夺取控制权"
+        ],
+        "answer": "B",
+        "analysis": "在学术与评论类考研阅读中，claim（搭配 unsubstantiated 未经证实的）绝大多数情况下指“声称、主张、观点”。",
+        "difficulty": "medium",
+        "tags": [
+          "词汇辨析"
+        ]
+      },
+      {
+        "id": "q-eng-6",
+        "type": "single",
+        "subjectCategory": "英语",
+        "chapter": "语法长难句 · 倒装与强调",
+        "stem": "判断下列句子主干：“Only when reliable metrics are established can long-term progress be meaningfully evaluated.” 该句真正的主语和谓语核心是：",
+        "options": [
+          "A. reliable metrics / are established",
+          "B. long-term progress / can be evaluated",
+          "C. Only when / are established",
+          "D. meaningfully / can be"
+        ],
+        "answer": "B",
+        "analysis": "Only + 时间状语从句置于句首引发主句部分倒装，将情态动词 can 提至主语 long-term progress 之前；主句主干即 long-term progress can be evaluated。",
+        "difficulty": "medium",
+        "tags": [
+          "长难句",
+          "倒装句"
+        ]
+      },
+      {
+        "id": "q-eng-7",
+        "type": "short",
+        "subjectCategory": "英语",
+        "chapter": "写作输出 · 小作文与图表大作文",
+        "stem": "写出“强烈建议采取有效措施解决这一现象”的 2 句不同风格的考研高分英语句型（分别含倒装或从句）。",
+        "answer": "1. It is imperative that effective measures (should) be taken to address this pressing issue.\n2. Only by implementing targeted regulations and raising public awareness can we fundamentally resolve this challenge.",
+        "analysis": "考研大小作文建议储备 1 句虚拟语气主语从句（It is imperative/vital that ...）和 1 句 Only + 介词短语倒装句，清晰稳妥且不易出现语法失误。",
+        "difficulty": "medium",
+        "tags": [
+          "作文句型",
+          "高分模板"
+        ]
+      }
+    ]
+  }
+}

@@ -19,22 +19,25 @@ permissions:
   contents: write
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ github.event.inputs.target_os }}" == "windows-only" ]]; then
+            echo 'matrix={"include":[{"platform":"windows-latest","args":"","artifact_name":"gradpath-windows-x64"}]}' >> "$GITHUB_OUTPUT"
+          else
+            echo 'matrix={"include":[{"platform":"macos-latest","args":"--target aarch64-apple-darwin","artifact_name":"gradpath-macos-aarch64"},{"platform":"macos-latest","args":"--target x86_64-apple-darwin","artifact_name":"gradpath-macos-x64"},{"platform":"windows-latest","args":"","artifact_name":"gradpath-windows-x64"}]}' >> "$GITHUB_OUTPUT"
+          fi
+
   publish-tauri:
+    needs: prepare
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: macos-latest
-            args: --target aarch64-apple-darwin
-            artifact_name: gradpath-macos-aarch64
-          - platform: macos-latest
-            args: --target x86_64-apple-darwin
-            artifact_name: gradpath-macos-x64
-          - platform: windows-latest
-            args: ""
-            artifact_name: gradpath-windows-x64
-
-    if: ${{ github.event_name != 'workflow_dispatch' || github.event.inputs.target_os == 'all' || matrix.platform == 'windows-latest' }}
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout repository

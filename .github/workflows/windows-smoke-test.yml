@@ -1,0 +1,118 @@
+name: Windows EXE Smoke Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "复用已构建完成的 Release Run ID"
+        required: true
+        default: "46464555588"
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  smoke-test:
+    runs-on: windows-latest
+    steps:
+      - name: Download built Windows .exe artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: gradpath-windows-x64
+          run-id: ${{ github.event.inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: downloaded
+
+      - name: Verify install, launch, SQLite init, crash logs, and uninstall
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $ErrorActionPreference = "Stop"
+
+          Write-Host "=== 1. Check downloaded files ==="
+          $setup = Get-ChildItem -Path "downloaded/bundle/nsis" -Filter "*-setup.exe" | Select-Object -First 1
+          $portable = Get-Item "downloaded/gradpath.exe"
+          if (-not $setup) { throw "NSIS setup.exe not found!" }
+          Write-Host "Setup EXE: $($setup.FullName) ($($setup.Length) bytes)"
+          Write-Host "Portable EXE: $($portable.FullName) ($($portable.Length) bytes)"
+
+          Write-Host "=== 2. Check WebView2 Runtime ==="
+          $wv2Paths = @(
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          )
+          $wv2 = $wv2Paths | Where-Object { Test-Path $_ } | ForEach-Object { (Get-ItemProperty $_).pv } | Select-Object -First 1
+          Write-Host "Installed WebView2 version: $wv2"
+
+          Write-Host "=== 3. Silent NSIS Install (/S) ==="
+          $installProc = Start-Process -FilePath $setup.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($installProc.ExitCode -ne 0) {
+            throw "NSIS silent install failed with ExitCode=$($installProc.ExitCode)"
+          }
+          Write-Host "NSIS install exit code: 0"
+
+          $appDir = Get-ChildItem -Path $env:LOCALAPPDATA -Directory | Where-Object { $_.Name -like "*GradPath*" } | Select-Object -First 1
+          if (-not $appDir) {
+            throw "Installed directory under LOCALAPPDATA not found!"
+          }
+          Write-Host "Installed directory: $($appDir.FullName)"
+          Get-ChildItem -Path $appDir.FullName | Select-Object Name, Length | Format-Table -AutoSize
+
+          $installedExe = Get-ChildItem -Path $appDir.FullName -Filter "*.exe" | Where-Object { $_.Name -notlike "*uninstall*" } | Select-Object -First 1
+          $uninstaller = Get-ChildItem -Path $appDir.FullName -Filter "*uninstall*.exe" | Select-Object -First 1
+          if (-not $installedExe) { throw "Installed main exe not found!" }
+          if (-not $uninstaller) { throw "Uninstaller exe not found!" }
+
+          Write-Host "=== 4. Launch installed EXE and verify stability (15s) ==="
+          $testStart = Get-Date
+          $proc = Start-Process -FilePath $installedExe.FullName -PassThru
+          Start-Sleep -Seconds 15
+          $proc.Refresh()
+          if ($proc.HasExited) {
+            throw "Application exited prematurely with ExitCode=$($proc.ExitCode)"
+          }
+          Write-Host "Process alive! PID=$($proc.Id), MainWindowTitle='$($proc.MainWindowTitle)'"
+
+          Write-Host "=== 5. Verify WebView2 & SQLite database initialization ==="
+          $roamingDir = Join-Path $env:APPDATA "io.github.gradpath.app"
+          $localDataDir = Join-Path $env:LOCALAPPDATA "io.github.gradpath.app"
+          Write-Host "Roaming AppData exists: $(Test-Path $roamingDir)"
+          if (Test-Path $roamingDir) {
+            Get-ChildItem -Path $roamingDir -Recurse -File | Select-Object FullName, Length | Format-Table -AutoSize
+          }
+          Write-Host "Local AppData exists: $(Test-Path $localDataDir)"
+          if (Test-Path $localDataDir) {
+            Get-ChildItem -Path $localDataDir -Depth 2 | Select-Object Name, Mode | Format-Table -AutoSize
+          }
+
+          $dbCandidates = @(
+            (Join-Path $roamingDir "gradpath.db"),
+            (Join-Path $localDataDir "gradpath.db")
+          )
+          $dbFound = $dbCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dbFound) {
+            throw "Expected SQLite gradpath.db was not initialized in AppData/LocalAppData!"
+          }
+          Write-Host "SQLite DB verified: $dbFound ($((Get-Item $dbFound).Length) bytes)"
+
+          Write-Host "=== 6. Check Windows Application Crash EventLog ==="
+          $crashes = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $testStart; Id = 1000 } -ErrorAction SilentlyContinue |
+            Where-Object { $_.Message -match 'gradpath' }
+          if ($crashes) {
+            $crashes | Format-List TimeCreated, Message
+            throw "Detected Windows Application Error crash event for gradpath!"
+          }
+          Write-Host "Zero Windows Application crash events (Event ID 1000)."
+
+          Write-Host "=== 7. Stop app and test silent uninstall (/S) ==="
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $uninstProc = Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -Wait -PassThru
+          if ($uninstProc.ExitCode -ne 0) {
+            throw "Silent uninstall failed with ExitCode=$($uninstProc.ExitCode)"
+          }
+          Start-Sleep -Seconds 3
+          Write-Host "Uninstall exit code: 0; App exe still exists: $(Test-Path $installedExe.FullName)"
+          Write-Host "=== ALL SMOKE CHECKS PASSED ==="

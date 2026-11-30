@@ -28,9 +28,9 @@ jobs:
         shell: bash
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ github.event.inputs.target_os }}" == "windows-only" ]]; then
-            echo 'matrix={"include":[{"platform":"windows-latest","args":"","artifact_name":"gradpath-windows-x64"}]}' >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"platform":"windows-latest","args":"--bundles nsis","artifact_name":"gradpath-windows-x64"}]}' >> "$GITHUB_OUTPUT"
           else
-            echo 'matrix={"include":[{"platform":"macos-latest","args":"--target aarch64-apple-darwin","artifact_name":"gradpath-macos-aarch64"},{"platform":"macos-latest","args":"--target x86_64-apple-darwin","artifact_name":"gradpath-macos-x64"},{"platform":"windows-latest","args":"","artifact_name":"gradpath-windows-x64"}]}' >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"platform":"macos-latest","args":"--target aarch64-apple-darwin","artifact_name":"gradpath-macos-aarch64"},{"platform":"macos-latest","args":"--target x86_64-apple-darwin","artifact_name":"gradpath-macos-x64"},{"platform":"windows-latest","args":"--bundles nsis","artifact_name":"gradpath-windows-x64"}]}' >> "$GITHUB_OUTPUT"
           fi
 
   publish-tauri:
@@ -84,14 +84,13 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
-      - name: Upload Windows .exe / .msi artifacts
+      - name: Upload Windows .exe artifacts
         if: ${{ matrix.platform == 'windows-latest' }}
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact_name }}
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
-            src-tauri/target/release/bundle/msi/*.msi
             src-tauri/target/release/gradpath.exe
           if-no-files-found: error
 

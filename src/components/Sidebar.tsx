@@ -55,6 +55,9 @@ interface SidebarProps {
   pendingTaskCount: number;
   pomodoro: PomodoroController;
   isTauri: boolean;
+  appVersion?: string;
+  hasAppUpdate?: boolean;
+  onOpenUpdateModal?: () => void;
   onRequestResetSeed: () => void;
   onRequestLoadDemo?: () => void;
 }
@@ -82,6 +85,9 @@ export function Sidebar({
   pendingTaskCount,
   pomodoro,
   isTauri,
+  appVersion,
+  hasAppUpdate = false,
+  onOpenUpdateModal,
   onRequestResetSeed,
   onRequestLoadDemo,
 }: SidebarProps) {
@@ -187,9 +193,21 @@ export function Sidebar({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-sm font-bold tracking-tight text-slate-900">研路</span>
-              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600">
-                v0.1
-              </span>
+              <button
+                type="button"
+                onClick={onOpenUpdateModal}
+                title={hasAppUpdate ? "发现新版本，点击查看更新详情" : "点击检查软件更新"}
+                className={`relative inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                  hasAppUpdate
+                    ? "bg-amber-100 text-amber-800 hover:bg-amber-200"
+                    : "bg-indigo-50 text-indigo-600 hover:bg-indigo-100"
+                }`}
+              >
+                <span>v{appVersion || "0.1.0"}</span>
+                {hasAppUpdate && (
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500" />
+                )}
+              </button>
             </div>
             <p className="truncate text-[11px] text-slate-400">GradPath 工作台</p>
           </div>

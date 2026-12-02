@@ -1,4 +1,5 @@
 import {
+  ArrowUpCircle,
   Award,
   BookMarked,
   BookOpen,
@@ -47,6 +48,7 @@ interface CommandPaletteModalProps {
   onOpenAiConfig: () => void;
   onOpenSearchConfig?: () => void;
   onOpenBackupModal: () => void;
+  onOpenUpdateModal?: () => void;
   onChangeThemeMode: (mode: ThemeMode) => void;
   onClose: () => void;
 }
@@ -62,6 +64,7 @@ export function CommandPaletteModal({
   onOpenAiConfig,
   onOpenSearchConfig,
   onOpenBackupModal,
+  onOpenUpdateModal,
   onChangeThemeMode,
   onClose,
 }: CommandPaletteModalProps) {
@@ -254,6 +257,22 @@ export function CommandPaletteModal({
           onOpenBackupModal();
         },
       },
+      ...(onOpenUpdateModal
+        ? [
+            {
+              id: "act-check-update",
+              group: "快捷操作",
+              title: "检查应用更新 / 查看版本推送",
+              subtitle: "联网检查 GitHub 最新版本并支持一键下载、签名校验与重启覆盖更新",
+              icon: ArrowUpCircle,
+              keywords: "更新 检查 版本 升级 推送 下载 重启 update release version",
+              action: () => {
+                onClose();
+                onOpenUpdateModal();
+              },
+            },
+          ]
+        : []),
     ];
 
     for (const u of universities) {

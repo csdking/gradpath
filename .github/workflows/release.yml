@@ -69,17 +69,28 @@ jobs:
 
       - name: Build Tauri app (workflow_dispatch artifact)
         if: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
-        run: pnpm tauri build ${{ matrix.args }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+        shell: bash
+        run: |
+          EXTRA_ARGS=""
+          if [[ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            EXTRA_ARGS='--config {"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+          pnpm tauri build ${{ matrix.args }} $EXTRA_ARGS
 
       - name: Build and upload Tauri release (tag push)
         if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         with:
           tagName: v__VERSION__
           releaseName: "研路 GradPath v__VERSION__"
-          releaseBody: "请下载对应系统的安装包（Windows 推荐选 `-setup.exe` 或 `.msi`；macOS Apple Silicon 请选 `aarch64.dmg`，Intel Mac 请选 `x64.dmg`）。"
+          releaseBody: "请下载对应系统的安装包（Windows 推荐选 `-setup.exe`；macOS Apple Silicon 请选 `aarch64.dmg`，Intel Mac 请选 `x64.dmg`）。已安装旧版桌面端且已接入自动更新的用户，可在软件内直接收到更新提醒并一键重启覆盖。"
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}

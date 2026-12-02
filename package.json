@@ -9,6 +9,7 @@
     "test": "node scripts/run-unit-tests.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
+    "release:bump": "node scripts/bump-version.mjs",
     "bank-site:sync": "node scripts/build-bank-site.mjs",
     "bank-site:preview": "node scripts/serve-bank-site.mjs"
   },
@@ -16,7 +17,9 @@
     "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-opener": "^2.2.6",
+    "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-sql": "^2.2.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "lucide-react": "^0.475.0",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",

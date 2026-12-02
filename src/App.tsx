@@ -76,6 +76,11 @@ const UniversityOverview = lazy(() =>
     default: m.UniversityOverview,
   })),
 );
+const UpdateModal = lazy(() =>
+  import("./components/UpdateModal").then((m) => ({
+    default: m.UpdateModal,
+  })),
+);
 import type { CatalogUniversityEntry } from "./db/chinaUniversityCatalog";
 import { SEED_UNIVERSITIES } from "./db/seed";
 import {
@@ -114,6 +119,13 @@ import type {
 } from "./types/study";
 import type { AdmissionStat, Major, TargetLevel, University } from "./types/university";
 import { isAiReady } from "./utils/aiClient";
+import {
+  checkAppUpdate,
+  getAutoCheckUpdate,
+  getCurrentAppVersion,
+  getIgnoredUpdateVersion,
+  type AppUpdateCheckResult,
+} from "./utils/appUpdater";
 import {
   clearRollbackSnapshot,
   inspectRemoteSync,
@@ -169,6 +181,17 @@ export function App() {
   const [searchConfigModalOpen, setSearchConfigModalOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [updateCheckResult, setUpdateCheckResult] = useState<AppUpdateCheckResult | null>(
+    null,
+  );
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [ignoredUpdateVersion, setIgnoredUpdateVersionState] = useState(() =>
+    getIgnoredUpdateVersion(),
+  );
+  const updateResultRef = useRef<AppUpdateCheckResult | null>(null);
+  const startupUpdateCheckedRef = useRef(false);
   const [hasRemoteSyncUpdate, setHasRemoteSyncUpdate] = useState(false);
   const [rollbackSnapshot, setRollbackSnapshot] =
     useState<RollbackSnapshot | null>(() => loadRollbackSnapshot());
@@ -275,6 +298,64 @@ export function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  // 启动时读取应用真实版本号，并在桌面端延迟 3 秒静默检查更新
+  useEffect(() => {
+    let cancelled = false;
+    void getCurrentAppVersion().then((ver) => {
+      if (!cancelled && ver) setAppVersion(ver);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleCheckForUpdates = useCallback(
+    async (options?: { silent?: boolean; proxyUrl?: string }) => {
+      setCheckingUpdate(true);
+      try {
+        const res = await checkAppUpdate({ proxyUrl: options?.proxyUrl });
+        const prevUpdate = updateResultRef.current?.rawUpdate;
+        if (prevUpdate && prevUpdate !== res.rawUpdate) {
+          void prevUpdate.close().catch(() => undefined);
+        }
+        updateResultRef.current = res;
+        setUpdateCheckResult(res);
+
+        if (
+          options?.silent &&
+          res.status === "available" &&
+          res.latestVersion &&
+          res.latestVersion !== getIgnoredUpdateVersion()
+        ) {
+          showToast(
+            `发现新版本 v${res.latestVersion}，点击顶栏「更新」可一键下载并重启覆盖`,
+          );
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [showToast],
+  );
+
+  const handleOpenUpdateModal = useCallback(() => {
+    setUpdateModalOpen(true);
+    if (!updateResultRef.current && !checkingUpdate) {
+      void handleCheckForUpdates({ silent: false });
+    }
+  }, [checkingUpdate, handleCheckForUpdates]);
+
+  useEffect(() => {
+    if (loading || !inTauri || startupUpdateCheckedRef.current) return;
+    startupUpdateCheckedRef.current = true;
+    if (!getAutoCheckUpdate()) return;
+
+    const timer = window.setTimeout(() => {
+      void handleCheckForUpdates({ silent: true });
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [loading, inTauri, handleCheckForUpdates]);
 
   // 启动时静默检查云端是否有更新版本（仅提示，不静默覆盖本地）
   useEffect(() => {
@@ -1211,6 +1292,12 @@ export function App() {
     studyState.searchConfig.providerLabel ||
     getSearchPreset(studyState.searchConfig.provider).providerLabel;
   const aiReady = isAiReady(studyState.aiConfig);
+  const availableUpdateVersion =
+    updateCheckResult?.status === "available" &&
+    updateCheckResult.latestVersion &&
+    updateCheckResult.latestVersion !== ignoredUpdateVersion
+      ? updateCheckResult.latestVersion
+      : null;
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
@@ -1230,6 +1317,9 @@ export function App() {
         pendingTaskCount={pendingTaskCount}
         pomodoro={pomodoro}
         isTauri={inTauri}
+        appVersion={appVersion}
+        hasAppUpdate={Boolean(availableUpdateVersion)}
+        onOpenUpdateModal={handleOpenUpdateModal}
         onRequestResetSeed={handleRequestResetSeed}
         onRequestLoadDemo={() => handleLoadDemoData(true)}
       />
@@ -1256,6 +1346,7 @@ export function App() {
           syncMode={studyState.syncConfig.mode}
           syncLastAt={studyState.syncConfig.lastSyncedAt}
           hasRemoteSyncUpdate={hasRemoteSyncUpdate}
+          availableUpdateVersion={availableUpdateVersion}
           copilotOpen={copilotOpen}
           onToggleCopilot={() => setCopilotOpen((v) => !v)}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
@@ -1272,6 +1363,7 @@ export function App() {
           onOpenAiConfig={() => setAiConfigModalOpen(true)}
           onOpenSearchConfig={() => setSearchConfigModalOpen(true)}
           onOpenBackupModal={() => setBackupModalOpen(true)}
+          onOpenUpdateModal={handleOpenUpdateModal}
         />
 
         <main className="flex-1 overflow-y-auto pb-10">
@@ -1839,10 +1931,26 @@ export function App() {
           onOpenAiConfig={() => setAiConfigModalOpen(true)}
           onOpenSearchConfig={() => setSearchConfigModalOpen(true)}
           onOpenBackupModal={() => setBackupModalOpen(true)}
+          onOpenUpdateModal={handleOpenUpdateModal}
           onChangeThemeMode={(themeMode) =>
             void persistStudy((prev) => ({ ...prev, themeMode }))
           }
           onClose={() => setCommandPaletteOpen(false)}
+        />
+      )}
+
+      {updateModalOpen && (
+        <UpdateModal
+          currentVersion={appVersion}
+          checkResult={updateCheckResult}
+          checking={checkingUpdate}
+          onRecheck={(proxyUrl) => handleCheckForUpdates({ silent: false, proxyUrl })}
+          onIgnoreVersion={(ver) => {
+            setIgnoredUpdateVersionState(ver);
+            showToast(`已暂时忽略 v${ver} 更新提醒`);
+          }}
+          onNotify={showToast}
+          onClose={() => setUpdateModalOpen(false)}
         />
       )}
 

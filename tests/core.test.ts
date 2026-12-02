@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createEmptyStudyState, createSeedStudyState } from "../src/db/studySeed";
 import { runCopilotTurn } from "../src/utils/aiCopilot";
+import {
+  buildUpdaterEndpoints,
+  compareSemver,
+  formatBytes,
+  isNewerVersion,
+} from "../src/utils/appUpdater";
 import { buildSyncEnvelope, parseSyncPayload, sanitizeWorkspaceForSync } from "../src/utils/cloudSync";
 import { composeExtractedMockPaper, type TaggedExamQuestion } from "../src/utils/examPaperComposer";
 import { parseExistingQuestionsFromText } from "../src/utils/questionBankGenerator";
@@ -210,4 +216,22 @@ test("cloudSync: 脱敏必须清空敏感 API Key 且保留核心业务数据", 
   assert.ok(parsed.workspace);
   assert.equal(parsed.workspace.aiConfig.apiKey, "");
   assert.equal(parsed.workspace.retestPrep.politicsScore, 72);
+});
+
+test("appUpdater: 版本号比较、字节格式化与镜像端点拼接正确", () => {
+  assert.equal(compareSemver("v0.1.1", "0.1.0"), 1);
+  assert.equal(compareSemver("0.1.0", "0.1.0"), 0);
+  assert.equal(compareSemver("0.1.0-beta.1", "0.1.0"), -1);
+  assert.equal(isNewerVersion("0.1.0", "v0.1.2"), true);
+  assert.equal(isNewerVersion("0.2.0", "0.1.9"), false);
+
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(2048), "2.0 KB");
+  assert.equal(formatBytes(5 * 1024 * 1024), "5.0 MB");
+
+  const defaults = buildUpdaterEndpoints();
+  assert.equal(defaults.length, 1);
+  const mirrored = buildUpdaterEndpoints("https://ghproxy.net");
+  assert.equal(mirrored.length, 2);
+  assert.ok(mirrored[0].startsWith("https://ghproxy.net/https://github.com/"));
 });

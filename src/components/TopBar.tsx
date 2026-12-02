@@ -1,4 +1,5 @@
 import {
+  ArrowUpCircle,
   Bot,
   CalendarClock,
   Cloud,
@@ -32,6 +33,7 @@ interface TopBarProps {
   syncMode?: SyncMode;
   syncLastAt?: string;
   hasRemoteSyncUpdate?: boolean;
+  availableUpdateVersion?: string | null;
   copilotOpen: boolean;
   onToggleCopilot: () => void;
   onOpenCommandPalette: () => void;
@@ -42,6 +44,7 @@ interface TopBarProps {
   onOpenAiConfig: () => void;
   onOpenSearchConfig: () => void;
   onOpenBackupModal: () => void;
+  onOpenUpdateModal?: () => void;
 }
 
 const PRESET_EXAM_TARGETS: ExamTarget[] = [
@@ -85,6 +88,7 @@ export function TopBar({
   syncMode = "off",
   syncLastAt,
   hasRemoteSyncUpdate = false,
+  availableUpdateVersion,
   copilotOpen,
   onToggleCopilot,
   onOpenCommandPalette,
@@ -95,6 +99,7 @@ export function TopBar({
   onOpenAiConfig,
   onOpenSearchConfig,
   onOpenBackupModal,
+  onOpenUpdateModal,
 }: TopBarProps) {
   const [countdownPopoverOpen, setCountdownPopoverOpen] = useState(false);
   const [draftLabel, setDraftLabel] = useState(examTarget.label);
@@ -407,6 +412,19 @@ export function TopBar({
             />
           )}
         </button>
+
+        {availableUpdateVersion && onOpenUpdateModal && (
+          <button
+            type="button"
+            onClick={onOpenUpdateModal}
+            aria-label={`发现新版本 v${availableUpdateVersion}，点击更新`}
+            title={`发现新版本 v${availableUpdateVersion}，点击查看更新日志并一键重启安装`}
+            className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 px-2.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100"
+          >
+            <ArrowUpCircle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <span>更新 v{availableUpdateVersion}</span>
+          </button>
+        )}
 
         <button
           type="button"

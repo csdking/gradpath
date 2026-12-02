@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Award,
+  BookOpen,
   Bot,
   Check,
   CheckCircle2,
@@ -27,6 +28,11 @@ import {
   searchCatalogUniversities,
   type CatalogUniversityEntry,
 } from "../db/chinaUniversityCatalog";
+import {
+  getMajorDirectoryStats,
+  searchMajorDirectory,
+  type FlatMajorDirectoryItem,
+} from "../db/majorDirectory";
 import type {
   ActiveGoalLink,
   AiConfig,
@@ -153,6 +159,8 @@ export function ProfileView({
     }
   }, [profile]);
   const [schoolSuggestOpen, setSchoolSuggestOpen] = useState(false);
+  const [undergradMajorSuggestOpen, setUndergradMajorSuggestOpen] = useState(false);
+  const [targetMajorSuggestOpen, setTargetMajorSuggestOpen] = useState(false);
 
   const [generatingMode, setGeneratingMode] = useState<"offline" | "ai" | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -184,6 +192,19 @@ export function ProfileView({
     if (!q) return [];
     return searchCatalogUniversities(q, 6);
   }, [draft.undergradSchool]);
+
+  const undergradMajorSuggestions = useMemo<FlatMajorDirectoryItem[]>(() => {
+    const q = draft.undergradMajor.trim();
+    if (!q) return [];
+    return searchMajorDirectory(q, 8);
+  }, [draft.undergradMajor]);
+
+  const majorStats = useMemo(() => getMajorDirectoryStats(), []);
+
+  const targetMajorSuggestions = useMemo<FlatMajorDirectoryItem[]>(() => {
+    const q = draft.targetMajorQuery.trim();
+    return searchMajorDirectory(q, 10);
+  }, [draft.targetMajorQuery]);
 
   const existingUnivNames = useMemo(
     () => new Set(universities.map((u) => u.name.trim())),
@@ -518,6 +539,15 @@ export function ProfileView({
                         {rec.examMajor}
                       </span>
                     </div>
+                    {rec.referenceBooks && (
+                      <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] text-slate-600 ring-1 ring-slate-200/70">
+                        <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                        <span className="line-clamp-2">
+                          <span className="font-semibold text-slate-700">核心参考书：</span>
+                          {rec.referenceBooks}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* 特色徽章 */}
@@ -852,19 +882,52 @@ export function ProfileView({
                     )}
                   </div>
 
-                  <div>
+                  <div className="relative">
                     <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                       本科专业名称
                       <span className="ml-1.5 font-normal text-indigo-600">
-                        （填写或点选后自动更新第 2 步专业组）
+                        （支持输入/搜索定位，点选后自动更新第 2 步专业组）
                       </span>
                     </label>
                     <input
                       value={draft.undergradMajor}
-                      onChange={(e) => applyStep1Change({ undergradMajor: e.target.value })}
-                      placeholder="如 软件工程 / 通信工程 / 金融学 / 法学"
+                      onFocus={() => setUndergradMajorSuggestOpen(true)}
+                      onBlur={() =>
+                        setTimeout(() => setUndergradMajorSuggestOpen(false), 180)
+                      }
+                      onChange={(e) => {
+                        applyStep1Change({ undergradMajor: e.target.value });
+                        setUndergradMajorSuggestOpen(true);
+                      }}
+                      placeholder="如 软件工程 / 通信工程 / 金融学 / 法学 / 口腔医学"
                       className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
                     />
+                    {undergradMajorSuggestOpen && undergradMajorSuggestions.length > 0 && (
+                      <div className="absolute z-20 mt-1 max-h-60 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
+                        <div className="border-b border-slate-100 px-3 py-1.5 text-[10px] font-semibold text-slate-400">
+                          匹配专业目录（点击快速定位关联学科）
+                        </div>
+                        {undergradMajorSuggestions.map((item) => (
+                          <button
+                            key={`${item.code}-${item.name}`}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              applyStep1Change({ undergradMajor: item.name });
+                              setUndergradMajorSuggestOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-indigo-50"
+                          >
+                            <span className="font-semibold text-slate-900">
+                              {item.name}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-slate-500">
+                              {item.disciplineName} · {item.groupName}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -1059,21 +1122,67 @@ export function ProfileView({
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                    意向考研专业（支持专业代码或大类方向）
-                  </label>
-                  <input
-                    value={draft.targetMajorQuery}
-                    onChange={(e) => updateDraft({ targetMajorQuery: e.target.value })}
-                    placeholder="如 085404 计算机技术、025100 金融、035101 法律（非法学）"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
-                  />
+                  <div className="relative">
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      意向考研专业（精准检索 {majorStats.majorCount} 个标准 6 位专业代码或名称）
+                    </label>
+                    <input
+                      value={draft.targetMajorQuery}
+                      onFocus={() => setTargetMajorSuggestOpen(true)}
+                      onBlur={() =>
+                        setTimeout(() => setTargetMajorSuggestOpen(false), 180)
+                      }
+                      onChange={(e) => {
+                        updateDraft({ targetMajorQuery: e.target.value });
+                        setTargetMajorSuggestOpen(true);
+                      }}
+                      placeholder="输入代码或关键词精准定位，如 085404 计算机技术、085801 电气工程、025100 金融"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                    />
+                    {targetMajorSuggestOpen && targetMajorSuggestions.length > 0 && (
+                      <div className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
+                        <div className="border-b border-slate-100 bg-slate-50/80 px-3 py-1.5 text-[10px] font-semibold text-slate-500">
+                          从 {majorStats.majorCount} 个考研标准专业代码库精准定位（自动切换学硕/专硕偏好）
+                        </div>
+                        {targetMajorSuggestions.map((item) => (
+                          <button
+                            key={item.code}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              updateDraft({
+                                targetMajorQuery: `${item.code} ${item.name}`,
+                                degreePreference:
+                                  item.degreeType === "专硕"
+                                    ? "professional"
+                                    : "academic",
+                              });
+                              setTargetMajorSuggestOpen(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-indigo-50"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="mr-1.5 font-mono font-bold text-indigo-600">
+                                {item.code}
+                              </span>
+                              <span className="font-semibold text-slate-900">
+                                {item.name}
+                              </span>
+                            </div>
+                            <span className="shrink-0 text-[10px] text-slate-500">
+                              {item.disciplineName} · {item.degreeType}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
 
                   <div className="mt-3">
                     <div className="mb-2 text-[11px] font-semibold text-slate-600">
-                      根据你的本科背景自动推荐以下专业组（点击即选中并同步考纲偏好）：
+                      根据你的本科背景推荐以下考研专业（点击选中并同步考纲偏好，已附推荐理由与核心书目）：
                     </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
                       {step2Suggestion.suggestedGroups.map((group) => {
                         const active = draft.targetMajorQuery.trim() === group.query.trim();
                         return (
@@ -1081,28 +1190,49 @@ export function ProfileView({
                             key={group.query}
                             type="button"
                             onClick={() => applySuggestedGroup(group)}
-                            className={`rounded-xl border p-2.5 text-left transition ${
+                            className={`flex flex-col justify-between rounded-xl border p-3 text-left transition ${
                               active
                                 ? "border-indigo-500 bg-indigo-50/80 ring-1 ring-indigo-500/20"
                                 : "border-slate-200 bg-slate-50/60 hover:bg-white"
                             }`}
                           >
-                            <div className="flex items-start justify-between gap-2">
-                              <span className="text-xs font-bold text-slate-900">
-                                {group.label}
-                              </span>
-                              <span
-                                className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
-                                  active
-                                    ? "bg-indigo-600 text-white"
-                                    : "bg-indigo-50 text-indigo-700"
-                                }`}
-                              >
-                                {group.tag}
-                              </span>
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="text-xs font-bold text-slate-900">
+                                  {group.label}
+                                </span>
+                                <span
+                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap ${
+                                    active
+                                      ? "bg-indigo-600 text-white"
+                                      : "bg-indigo-50 text-indigo-700"
+                                  }`}
+                                >
+                                  {group.tag}
+                                </span>
+                              </div>
+                              <div className="mt-1 text-[11px] font-medium text-indigo-700">
+                                {group.examBrief}
+                              </div>
+                              {group.recommendReason && (
+                                <p className="mt-1.5 text-[11px] leading-relaxed text-slate-600">
+                                  <span className="font-semibold text-slate-700">推荐理由：</span>
+                                  {group.recommendReason}
+                                </p>
+                              )}
                             </div>
-                            <div className="mt-1 text-[11px] text-slate-500">
-                              {group.examBrief}
+                            <div className="mt-2 space-y-1 border-t border-slate-200/70 pt-2">
+                              {group.recommendedBooksBrief && (
+                                <div className="line-clamp-2 text-[10px] leading-snug text-slate-500">
+                                  <span className="font-semibold text-slate-600">核心书目：</span>
+                                  {group.recommendedBooksBrief}
+                                </div>
+                              )}
+                              {typeof group.offeringSchoolCount === "number" && (
+                                <div className="text-[10px] font-medium text-emerald-700">
+                                  内置院校库匹配开设：{group.offeringSchoolCount} 所高校
+                                </div>
+                              )}
                             </div>
                           </button>
                         );

@@ -1,5 +1,7 @@
 import type { SubjectCategory } from "../types/study";
 import type { DegreeType, RegionZone, UniversityTag } from "../types/university";
+import { EXTRA_RAW_CATALOG } from "./chinaUniversityCatalogExtra";
+import { matchMajorKnowledge } from "./majorKnowledgeBase";
 import { getUniversityNetworkLogoUrl } from "./universityLogos";
 
 export interface CatalogUniversityEntry {
@@ -18,7 +20,7 @@ export interface CatalogUniversityEntry {
   logoUrl?: string;
 }
 
-type RawCatalogTuple = [
+export type RawCatalogTuple = [
   schoolCode: string,
   name: string,
   shortName: string,
@@ -40,6 +42,14 @@ const SPECIAL_HOMEPAGE_URLS: Record<string, string> = {
   南方科技大学: "https://www.sustech.edu.cn/",
   桂林电子科技大学: "https://www.guet.edu.cn/",
   香港中文大学: "https://www.cuhk.edu.hk/",
+  "香港中文大学（深圳）": "https://www.cuhk.edu.cn/",
+  北京协和医学院: "https://www.pumc.edu.cn/",
+  中央美术学院: "https://www.cafa.edu.cn/",
+  中央戏剧学院: "https://www.zhongxi.cn/",
+  北京电影学院: "https://www.bfa.edu.cn/",
+  上海科技大学: "https://www.shanghaitech.edu.cn/",
+  西湖大学: "https://www.westlake.edu.cn/",
+  中国社会科学院大学: "https://www.ucass.edu.cn/",
 };
 
 const GRAD_SUBDOMAIN_PREFIXES = new Set([
@@ -280,7 +290,20 @@ const RAW_CATALOG: RawCatalogTuple[] = [
   ["10759", "石河子大学", "石大", ["shzu"], "新疆", "石河子", "B区", ["211", "双一流"], "https://yz.shzu.edu.cn/", "https://yz.shzu.edu.cn/", "#059669"],
 ];
 
-export const CHINA_UNIVERSITY_CATALOG: CatalogUniversityEntry[] = RAW_CATALOG.map(
+const MERGED_RAW_CATALOG: RawCatalogTuple[] = (() => {
+  const seenCodes = new Set<string>();
+  const seenNames = new Set<string>();
+  const merged: RawCatalogTuple[] = [];
+  for (const row of [...RAW_CATALOG, ...EXTRA_RAW_CATALOG]) {
+    if (seenCodes.has(row[0]) || seenNames.has(row[1])) continue;
+    seenCodes.add(row[0]);
+    seenNames.add(row[1]);
+    merged.push(row);
+  }
+  return merged;
+})();
+
+export const CHINA_UNIVERSITY_CATALOG: CatalogUniversityEntry[] = MERGED_RAW_CATALOG.map(
   ([
     schoolCode,
     name,
@@ -366,431 +389,6 @@ export interface MajorRuleTemplate {
   topicsByCategory: Partial<Record<SubjectCategory, string[]>>;
 }
 
-const COMMON_POLITICS_TOPICS = [
-  "马原唯物辩证法与认识论核心原理",
-  "毛中特与新时代中国特色社会主义思想",
-  "中国近现代史纲要关键事件时间轴",
-  "思修法基与年度时政热点冲刺",
-];
-
-const COMMON_ENGLISH_TOPICS = [
-  "考研核心 5500 词高频词与熟词僻义",
-  "长难句语法切分与阅读理解 A 节精翻",
-  "新题型、完形填空与翻译专项技巧",
-  "小作文格式模板与大作文高分语料",
-];
-
-const COMMON_MATH_ONE_OR_TWO_TOPICS = [
-  "极限、连续与一元函数微分学（中值定理）",
-  "一元与多元函数积分学（二重积分）",
-  "常微分方程与典型几何/物理应用",
-  "线性代数矩阵、方程组与特征值二次型",
-];
-
-const MAJOR_RULE_TEMPLATES: MajorRuleTemplate[] = [
-  {
-    key: "cs-master",
-    code: "085404",
-    name: "计算机技术",
-    college: "计算机科学与技术学院",
-    degreeType: "专硕",
-    duration: "3年",
-    tuition: "8000~12000 元/年",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "204 英语（二）",
-    examMath: "302 数学（二）",
-    examMajor: "408 计算机学科专业基础",
-    retestSubjects: "上机编程测试 + 专业综合面试（数据结构/操作系统/项目经历）+ 英语口语",
-    referenceBooks: "408统考大纲教材（严蔚敏数据结构、唐朔飞计组、汤小丹OS、谢希仁计网）+ 王道四件套",
-    baseRetestScore: 345,
-    baseApplyAdmitRatio: "9.2:1",
-    singleSubjectLine: "政/英 50 · 数/专 80",
-    keywords: ["085404", "计算机技术", "电子信息", "085400", "软件工程", "085405", "大数据", "人工智能", "085410", "专硕"],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      数学: COMMON_MATH_ONE_OR_TWO_TOPICS,
-      专业课: [
-        "数据结构：线性表、树与图、查找排序算法手写代码",
-        "计算机组成原理：定浮点运算、Cache 映射、指令流水线与 CPU",
-        "操作系统：进程同步 PV 操作、死锁、虚拟存储页面置换",
-        "计算机网络：五层体系、TCP 拥塞控制、子网划分与路由协议",
-      ],
-    },
-  },
-  {
-    key: "cs-academic",
-    code: "081200",
-    name: "计算机科学与技术",
-    college: "计算机科学与技术学院",
-    degreeType: "学硕",
-    duration: "3年",
-    tuition: "8000 元/年",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "201 英语（一）",
-    examMath: "301 数学（一）",
-    examMajor: "408 计算机学科专业基础",
-    retestSubjects: "上机编程测试 + 学术科研潜力与专业综合面试 + 专业外语听说",
-    referenceBooks: "408统考大纲教材 + 王道四件套 + 算法竞赛/LeetCode 中等题库",
-    baseRetestScore: 350,
-    baseApplyAdmitRatio: "10.5:1",
-    singleSubjectLine: "政/英 55 · 数/专 85",
-    keywords: ["081200", "0812", "计算机科学与技术", "计算机科学", "学硕", "0835", "083500"],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      数学: [
-        ...COMMON_MATH_ONE_OR_TWO_TOPICS,
-        "无穷级数与曲线曲面积分（数一专项）",
-        "概率论与数理统计：随机变量分布与参数估计",
-      ],
-      专业课: [
-        "数据结构：树、图算法与复杂度分析",
-        "计算机组成原理：存储体系与总线 I/O",
-        "操作系统：进程调度、PV 信号量与文件系统",
-        "计算机网络：TCP/IP 协议栈与路由算法",
-      ],
-    },
-  },
-  {
-    key: "ee-comm",
-    code: "085402",
-    name: "通信工程（含宽带网络、移动通信等）",
-    college: "信息与通信工程学院",
-    degreeType: "专硕",
-    duration: "3年",
-    tuition: "8000~10000 元/年",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "204 英语（二）",
-    examMath: "302 数学（二）",
-    examMajor: "801 信号与系统（或通信原理，以目标校大纲为准）",
-    retestSubjects: "数字信号处理/通信原理笔试 + 实验与综合面试 + 英语口语",
-    referenceBooks: "郑君里《信号与系统》 / 奥本海姆《信号与系统》 / 樊昌信《通信原理》",
-    baseRetestScore: 335,
-    baseApplyAdmitRatio: "7.8:1",
-    singleSubjectLine: "政/英 48 · 数/专 75",
-    keywords: ["通信", "信息与通信", "085402", "081000", "085401", "电子信息", "集成电路", "085403", "信号"],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      数学: COMMON_MATH_ONE_OR_TWO_TOPICS,
-      专业课: [
-        "连续时间信号与系统的时域/频域（傅里叶）分析",
-        "拉普拉斯变换与系统函数 s 域分析",
-        "离散时间系统与 Z 变换及系统稳定性",
-        "模拟与数字调制解调、信道容量与纠错编码",
-      ],
-    },
-  },
-  {
-    key: "control-auto",
-    code: "081100",
-    name: "控制科学与工程",
-    college: "自动化学院",
-    degreeType: "学硕",
-    duration: "3年",
-    tuition: "8000 元/年",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "201 英语（一）",
-    examMath: "301 数学（一）",
-    examMajor: "815 自动控制原理（以目标校代码为准）",
-    retestSubjects: "微机原理/现代控制理论笔试 + 综合面试 + 英语听说",
-    referenceBooks: "胡寿松《自动控制原理》、现代控制理论补充讲义",
-    baseRetestScore: 340,
-    baseApplyAdmitRatio: "8.0:1",
-    singleSubjectLine: "政/英 50 · 数/专 80",
-    keywords: ["控制", "自动化", "0811", "085406", "电气", "0808", "机械", "0802", "机器人"],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      数学: [
-        ...COMMON_MATH_ONE_OR_TWO_TOPICS,
-        "无穷级数与曲线曲面积分（数一专项）",
-        "概率论与数理统计基础",
-      ],
-      专业课: [
-        "控制系统数学模型、结构图等效变换与梅森公式",
-        "时域分析：稳定性判据、稳态误差与根轨迹绘制",
-        "频域分析：奈奎斯特曲线、伯德图与系统校正设计",
-        "离散控制系统与非线性相平面/描述函数分析",
-      ],
-    },
-  },
-  {
-    key: "finance-431",
-    code: "025100",
-    name: "金融",
-    college: "经济与金融学院",
-    degreeType: "专硕",
-    duration: "2年",
-    tuition: "20000~50000 元/年（各校差异大）",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "204 英语（二）",
-    examMath: "303 数学（三）",
-    examMajor: "431 金融学综合",
-    retestSubjects: "金融专业笔试与热点案例分析 + 综合面试 + 英文问答",
-    referenceBooks: "黄达《金融学》、罗斯《公司理财》、米什金《货币金融学》、姜波克《国际金融》",
-    baseRetestScore: 375,
-    baseApplyAdmitRatio: "12.5:1",
-    singleSubjectLine: "政/英 55 · 数/专 90",
-    keywords: ["金融", "025100", "431", "经济", "0202", "应用经济", "国际商务", "保险", "税务", "396"],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      数学: [
-        "微积分核心计算与经济边际弹性应用",
-        "线性代数矩阵与线性方程组",
-        "概率论随机变量分布、数字特征与大数定律",
-        "数理统计参数估计与假设检验",
-      ],
-      专业课: [
-        "货币金融学：货币供求、利率决定、通胀与货币政策传导",
-        "国际金融：汇率决定理论、国际收支调节与内外均衡",
-        "公司理财：NPV/IRR 资本预算、MM 定理与资本结构",
-        "投资学：CAPM 模型、APT 与债券久期/期权定价",
-      ],
-    },
-  },
-  {
-    key: "applied-stats",
-    code: "025200",
-    name: "应用统计",
-    college: "统计与数据科学学院",
-    degreeType: "专硕",
-    duration: "2年",
-    tuition: "12000~28000 元/年",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "204 英语（二）",
-    examMath: "303 数学（三）",
-    examMajor: "432 统计学",
-    retestSubjects: "统计建模与数据分析上机/笔试 + 综合面试 + 英语听说",
-    referenceBooks: "贾俊平《统计学》、茆诗松《概率论与数理统计教程》",
-    baseRetestScore: 368,
-    baseApplyAdmitRatio: "9.8:1",
-    singleSubjectLine: "政/英 55 · 数/专 85",
-    keywords: ["统计", "025200", "432", "数据科学"],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      数学: COMMON_MATH_ONE_OR_TWO_TOPICS,
-      专业课: [
-        "描述统计、概率分布与抽样分布",
-        "参数点估计（矩估计/极大似然）与区间估计",
-        "参数假设检验、方差分析与卡方检验",
-        "一元与多元线性回归模型及时间序列分析",
-      ],
-    },
-  },
-  {
-    key: "law-master",
-    code: "035101",
-    name: "法律（非法学）",
-    college: "法学院",
-    degreeType: "专硕",
-    duration: "3年",
-    tuition: "12000~24000 元/年",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "201 英语（一）",
-    examMath: "398 法律硕士专业基础（非法学）",
-    examMajor: "498 法律硕士综合（非法学）",
-    retestSubjects: "专业法学案例分析笔试 + 综合面试 + 英语口语测试",
-    referenceBooks: "《全国硕士研究生招生考试法律硕士专业学位联考考试分析》（官方指南）",
-    baseRetestScore: 350,
-    baseApplyAdmitRatio: "10.0:1",
-    singleSubjectLine: "政/英 50 · 专基/专综 85",
-    keywords: ["法律", "法硕", "035101", "035102", "法学", "398", "498"],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      数学: [
-        "刑法总则：犯罪构成、共同犯罪与刑罚裁量",
-        "刑法分则：重点罪名辨析与案例分析",
-        "民法物权、债权合同与侵权责任体系",
-      ],
-      专业课: [
-        "法理学：法的本体、运行与法治核心原理",
-        "中国宪法学：基本权利、国家机构与合宪性审查",
-        "中国法制史：历代重要法典与司法制度演变",
-      ],
-    },
-  },
-  {
-    key: "mgmt-199",
-    code: "125300",
-    name: "会计",
-    college: "管理学院 / 商学院",
-    degreeType: "专硕",
-    duration: "2年",
-    tuition: "28000~78000 元/年（各校差异大）",
-    examPolitics: "—（管理类联考复试加试政治）",
-    examEnglish: "204 英语（二）",
-    examMath: "199 管理类综合能力（满分200）",
-    examMajor: "—（包含于 199 管综：初数75 + 逻辑60 + 写作65）",
-    retestSubjects: "财务会计/审计/财管专业课笔试 + 思想政治理论笔试 + 综合面试",
-    referenceBooks: "《管理类联考综合能力历年真题》、人大版《财务会计学》《财务管理学》",
-    baseRetestScore: 220,
-    baseApplyAdmitRatio: "14.0:1",
-    singleSubjectLine: "英语二 55 · 管综 120",
-    keywords: ["会计", "mpacc", "125300", "199", "mba", "工商管理", "125100", "审计", "125700", "图书情报", "125500"],
-    topicsByCategory: {
-      英语: COMMON_ENGLISH_TOPICS,
-      数学: [
-        "管综初数：算术代数、应用题、几何与排列组合概率",
-        "管综逻辑：形式逻辑推理、加强削弱与综合推理速解",
-        "管综写作：论证有效性分析套路与论说文审题立意",
-      ],
-    },
-  },
-  {
-    key: "education",
-    code: "045100",
-    name: "教育（学科教学/教育管理）",
-    college: "教育学部 / 教师教育学院",
-    degreeType: "专硕",
-    duration: "2~3年",
-    tuition: "8000~12000 元/年",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "204 英语（二）",
-    examMath: "333 教育综合（全国统考/自命题）",
-    examMajor: "学科专业基础课（8xx/9xx，按具体方向）",
-    retestSubjects: "试讲/说课与教学设计 + 教育热点问答 + 英语口语",
-    referenceBooks: "王道俊《教育学》、孙培青《中国教育史》、吴式颖《外国教育史》、陈琦《教育心理学》",
-    baseRetestScore: 358,
-    baseApplyAdmitRatio: "8.5:1",
-    singleSubjectLine: "政/英 52 · 教育综合/专二 85",
-    keywords: ["教育", "0451", "333", "311", "0401", "学科教学", "心理", "347", "312"],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      数学: [
-        "教育学原理：教育目的、课程与教学论、德育",
-        "中外教育史核心人物思想与教育制度改革",
-        "当代教育心理学：学习动机、迁移与建构主义",
-      ],
-      专业课: [
-        "学科专业核心知识体系与课标解读",
-        "教学设计与历年论述真题专题训练",
-      ],
-    },
-  },
-  {
-    key: "medicine-306",
-    code: "105101",
-    name: "内科学（临床医学专硕）",
-    college: "医学院",
-    degreeType: "专硕",
-    duration: "3年",
-    tuition: "10000 元/年（含规培）",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "201 英语（一）",
-    examMath: "—（不考数学）",
-    examMajor: "306 临床医学综合能力（西医，满分300）",
-    retestSubjects: "临床技能考核 + 病历分析与综合面试 + 专业外语听说",
-    referenceBooks: "人卫第九/十版《生理学》《生物化学》《病理学》《内科学》《外科学》",
-    baseRetestScore: 325,
-    baseApplyAdmitRatio: "9.0:1",
-    singleSubjectLine: "政/英 48 · 306西综 165",
-    keywords: ["医学", "临床", "1051", "1002", "306", "西综", "口腔", "护理", "药学"],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      专业课: [
-        "生理学与生物化学：物质代谢与器官调节机制",
-        "病理学：常见炎症、肿瘤与各系统病理特征",
-        "内科学：循环、呼吸、消化与泌尿系统核心病症",
-        "外科学与人文医学：围手术期处理、普外与骨科病例",
-      ],
-    },
-  },
-  {
-    key: "news-humanities",
-    code: "055200",
-    name: "新闻与传播",
-    college: "新闻传播学院 / 人文学院",
-    degreeType: "专硕",
-    duration: "2~3年",
-    tuition: "10000~22000 元/年",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "204 英语（二）",
-    examMath: "—（不考数学，考334新闻与传播专业综合能力）",
-    examMajor: "440 新闻与传播专业基础",
-    retestSubjects: "热点评述与采写实务笔试 + 专业综合面试 + 外语口语",
-    referenceBooks: "彭兰《网络传播概论》、郭庆光《传播学教程》、李良荣《新闻学概论》",
-    baseRetestScore: 368,
-    baseApplyAdmitRatio: "11.5:1",
-    singleSubjectLine: "政/英 55 · 334/440 88",
-    keywords: [
-      "新闻",
-      "传播",
-      "中文",
-      "汉语言",
-      "翻译",
-      "mti",
-      "英语笔译",
-      "历史",
-      "哲学",
-      "社会工作",
-      "公共管理",
-      "0552",
-      "0501",
-      "0551",
-      "0352",
-      "1204",
-    ],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      专业课: [
-        "新闻学理论：新闻真实性、舆论引导与融合新闻",
-        "传播学基础：传播效果理论、受众分析与新媒体传播",
-        "新闻采写编评与热点案例综合分析实务",
-      ],
-    },
-  },
-  {
-    key: "mech-energy",
-    code: "085501",
-    name: "机械工程",
-    college: "机械工程学院",
-    degreeType: "专硕",
-    duration: "3年",
-    tuition: "8000~10000 元/年",
-    examPolitics: "101 思想政治理论",
-    examEnglish: "204 英语（二）",
-    examMath: "302 数学（二）",
-    examMajor: "8xx 机械设计基础 / 理论力学（以目标校专业目录为准）",
-    retestSubjects: "机械制造工艺/测试技术笔试 + 工程实践与综合面试 + 英语口语",
-    referenceBooks: "濮良贵《机械设计》、孙桓《机械原理》、哈工大《理论力学》",
-    baseRetestScore: 318,
-    baseApplyAdmitRatio: "6.5:1",
-    singleSubjectLine: "政/英 45 · 数/专 70",
-    keywords: [
-      "机械",
-      "0855",
-      "0802",
-      "车辆",
-      "动力",
-      "0858",
-      "材料",
-      "0856",
-      "土木",
-      "0859",
-      "电气",
-      "0808",
-    ],
-    topicsByCategory: {
-      政治: COMMON_POLITICS_TOPICS,
-      英语: COMMON_ENGLISH_TOPICS,
-      数学: COMMON_MATH_ONE_OR_TWO_TOPICS,
-      专业课: [
-        "机构自由度计算、平面连杆机构与齿轮传动设计",
-        "轴系结构设计、滚动轴承寿命计算与连接强度校核",
-        "静力学平衡、运动学合成与动力学典型综合计算",
-      ],
-    },
-  },
-];
-
 export const POPULAR_MAJOR_SUGGESTIONS = [
   "085404 计算机技术",
   "081200 计算机科学与技术",
@@ -806,73 +404,5 @@ export function matchMajorRule(
   majorQuery: string,
   preferredDegree?: DegreeType,
 ): MajorRuleTemplate {
-  const q = majorQuery.trim().toLowerCase();
-  const inferredDegree: DegreeType | undefined =
-    preferredDegree ??
-    (q.includes("学硕") ? "学硕" : q.includes("专硕") ? "专硕" : undefined);
-
-  let best = MAJOR_RULE_TEMPLATES[0];
-  let bestScore = -1;
-
-  for (const tpl of MAJOR_RULE_TEMPLATES) {
-    let score = 0;
-    if (q.includes(tpl.code.toLowerCase())) score += 100;
-    if (q.includes(tpl.name.toLowerCase())) score += 80;
-    for (const kw of tpl.keywords) {
-      if (q.includes(kw.toLowerCase())) score += 20;
-    }
-    if (inferredDegree && tpl.degreeType === inferredDegree) score += 15;
-    if (score > bestScore) {
-      bestScore = score;
-      best = tpl;
-    }
-  }
-
-  // 如果用户输入的既不像任何已知门类，也无关键词命中，返回通用工科/学科模板并保留用户输入名
-  if (bestScore <= 0 && q.length > 0) {
-    const codeMatch = majorQuery.match(/\b(\d{6})\b/);
-    const cleanName = majorQuery.replace(/\b\d{6}\b/, "").trim() || majorQuery.trim();
-    const degree = inferredDegree ?? "专硕";
-    const isAcademic = degree === "学硕";
-    return {
-      key: "generic",
-      code: codeMatch?.[1] ?? (isAcademic ? "080000" : "085400"),
-      name: cleanName,
-      college: "相关招生学院（请核对官网目录）",
-      degreeType: degree,
-      duration: "3年",
-      tuition: "8000~12000 元/年（以简章为准）",
-      examPolitics: "101 思想政治理论",
-      examEnglish: isAcademic ? "201 英语（一）" : "204 英语（二）",
-      examMath: isAcademic ? "301 数学（一）" : "302 数学（二）",
-      examMajor: `8xx ${cleanName}专业基础综合（请核对目标校自命题科目）`,
-      retestSubjects: `${cleanName}专业综合面试 + 专业外语听说 + 专业笔试/实践考核`,
-      referenceBooks: `请以目标院校研究生院官网公布的 ${cleanName} 最新参考书目为准`,
-      baseRetestScore: 335,
-      baseApplyAdmitRatio: "8.0:1",
-      singleSubjectLine: "参照当年国家线 / 自划线",
-      keywords: [],
-      topicsByCategory: {
-        政治: COMMON_POLITICS_TOPICS,
-        英语: COMMON_ENGLISH_TOPICS,
-        数学: COMMON_MATH_ONE_OR_TWO_TOPICS,
-        专业课: [
-          `${cleanName}核心概念与基础理论框架`,
-          `${cleanName}高频考点与重点章节精讲`,
-          `${cleanName}历年真题题型归类与答题模板`,
-        ],
-      },
-    };
-  }
-
-  // 若用户指定了具体名称且与模板不完全相同，保留用户输入的 code/name 以便精准展示
-  const codeMatch = majorQuery.match(/\b(\d{6})\b/);
-  const cleanName = majorQuery.replace(/\b\d{6}\b/, "").trim();
-  const finalDegree = inferredDegree ?? best.degreeType;
-  return {
-    ...best,
-    code: codeMatch?.[1] ?? best.code,
-    name: cleanName && cleanName.length >= 2 && bestScore < 80 ? cleanName : best.name,
-    degreeType: finalDegree,
-  };
+  return matchMajorKnowledge(majorQuery, preferredDegree);
 }

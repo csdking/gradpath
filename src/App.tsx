@@ -82,6 +82,7 @@ const UpdateModal = lazy(() =>
   })),
 );
 import type { CatalogUniversityEntry } from "./db/chinaUniversityCatalog";
+import type { SchoolMajorRecord } from "./db/universityMajorDb";
 import { SEED_UNIVERSITIES } from "./db/seed";
 import {
   generateId,
@@ -136,7 +137,10 @@ import {
   saveRollbackSnapshot,
   type RollbackSnapshot,
 } from "./utils/cloudSync";
-import { buildSyncedPlanForGoal } from "./utils/planSync";
+import {
+  buildStudyMaterialsFromMajor,
+  buildSyncedPlanForGoal,
+} from "./utils/planSync";
 import { getSearchPreset } from "./utils/resourceSearch";
 import { buildUniversityFromRecommendation } from "./utils/schoolRecommender";
 
@@ -762,6 +766,141 @@ export function App() {
       setSelectedUnivId(newUniv.id);
     }
   };
+
+  const handleAddSchoolMajorToLocal = async (
+    entry: CatalogUniversityEntry,
+    record: SchoolMajorRecord,
+  ) => {
+    const univId = generateId("univ");
+    const majorId = generateId("maj");
+    const estScore = record.estimatedRetestScore;
+    const defaultDuration = record.degreeType === "学硕" ? "3年" : "2-3年";
+    const defaultTuition =
+      record.degreeType === "学硕"
+        ? "8000元/年（以简章为准）"
+        : "10000-28000元/年（以简章为准）";
+
+    const candidateUniv: University = {
+      id: univId,
+      name: entry.name,
+      shortName: entry.shortName,
+      province: entry.province,
+      city: entry.city,
+      regionZone: entry.regionZone,
+      tags: entry.tags,
+      targetLevel: "target",
+      badgeColor: entry.badgeColor,
+      logoUrl: entry.logoUrl,
+      officialUrl: entry.officialUrl,
+      admissionGuideUrl: entry.admissionGuideUrl || entry.officialUrl,
+      policy: {
+        retestRatio: "以当年招生简章为准（常见 1:1.2~1:1.5）",
+        scoreWeight: "以学院当年复试细则为准",
+        tuitionPolicy: defaultTuition,
+        scholarshipPolicy: "覆盖国家助学金与学业奖学金",
+        dormitoryPolicy: "请核对研究生院当年全日制住宿安排",
+        transferPolicy: "一志愿与调剂规则请查阅当年复试录取办法",
+        crossMajorPolicy: "请核对具体招生专业目录备注栏要求",
+        englishRequirement: "按当年招生简章规定执行",
+        specialNotes: `院校代码：${entry.schoolCode} · 数据来源：校×专业数据库（预估复试线约 ${estScore} 分）`,
+      },
+      majors: [
+        {
+          id: majorId,
+          universityId: univId,
+          college: record.college,
+          code: record.majorCode,
+          name: record.majorName,
+          degreeType: record.degreeType,
+          studyMode: "全日制",
+          duration: defaultDuration,
+          tuition: defaultTuition,
+          examPolitics: record.examPolitics,
+          examEnglish: record.examEnglish,
+          examMath: record.examMath,
+          examMajor: record.examMajor,
+          retestSubjects: record.retestSubjects,
+          referenceBooks: record.referenceBooks,
+          notes: record.featureNote,
+          stats:
+            estScore > 0
+              ? [
+                  {
+                    id: generateId("stat"),
+                    majorId,
+                    year: new Date().getFullYear() - 1,
+                    applicants: null,
+                    admitted: null,
+                    exemptAdmitted: null,
+                    applyAdmitRatio: "",
+                    retestEnterCount: null,
+                    retestScore: estScore,
+                    minAdmitScore: estScore,
+                    avgAdmitScore: estScore + 12,
+                    singleSubjectLine: "按国家线/自划线执行",
+                    notes: `校×专业库参考复试线约 ${estScore} 分（${record.strengthLevel}，具体请核对研招网公告）`,
+                  },
+                ]
+              : [],
+        },
+      ],
+      updatedAt: getTodayStr(),
+    };
+
+    const { nextList, savedUniv, savedMajor } = upsertUniversityWithMajor(
+      universities,
+      candidateUniv,
+      { forceTargetLevel: "target", overwritePolicy: false },
+    );
+    await persistUniversities(
+      nextList,
+      `已将「${savedUniv.name} · ${savedMajor.code} ${savedMajor.name}」加入院校库`,
+    );
+  };
+
+  const handleImportRecommendedMaterials = useCallback(
+    (params: {
+      majorQuery: string;
+      degreeType?: "学硕" | "专硕";
+      schoolName?: string;
+      customReferenceBooks?: string;
+      examMajor?: string;
+    }) => {
+      const previewCreated = buildStudyMaterialsFromMajor({
+        majorQuery: params.majorQuery,
+        degreeType: params.degreeType,
+        schoolName: params.schoolName,
+        customReferenceBooks: params.customReferenceBooks,
+        examMajor: params.examMajor,
+        existingMaterials: studyState.materials,
+      });
+
+      if (previewCreated.length === 0) {
+        showToast(`「${params.majorQuery}」推荐书单已全部收录在学习资料库中`);
+        return;
+      }
+
+      void persistStudy(
+        (prev) => {
+          const created = buildStudyMaterialsFromMajor({
+            majorQuery: params.majorQuery,
+            degreeType: params.degreeType,
+            schoolName: params.schoolName,
+            customReferenceBooks: params.customReferenceBooks,
+            examMajor: params.examMajor,
+            existingMaterials: prev.materials,
+          });
+          if (created.length === 0) return prev;
+          return {
+            ...prev,
+            materials: [...created, ...prev.materials],
+          };
+        },
+        `已导入 ${previewCreated.length} 份「${params.majorQuery}」推荐书目与资料（已自动去重）`,
+      );
+    },
+    [persistStudy, showToast, studyState.materials],
+  );
 
   const handleSaveUniversity = async (univ: University) => {
     const exists = universities.some((u) => u.id === univ.id);
@@ -1534,6 +1673,10 @@ export function App() {
                 defaultTargetLevel: "safety",
               })
             }
+            onAddSchoolMajorToLocal={(entry, record) =>
+              void handleAddSchoolMajorToLocal(entry, record)
+            }
+            onImportRecommendedMaterials={handleImportRecommendedMaterials}
             onSearchResources={(query, schoolName, category) => {
               setPendingSearchQuery({
                 id: generateId("sq"),
@@ -1595,6 +1738,20 @@ export function App() {
               });
               setActiveTab("bank");
             }}
+            activeGoalLabel={
+              activeGoalPair
+                ? `${activeGoalPair.univ.shortName} · ${activeGoalPair.major.name}`
+                : undefined
+            }
+            activeGoalMajorQuery={
+              activeGoalPair
+                ? `${activeGoalPair.major.code} ${activeGoalPair.major.name}`
+                : studyState.userProfile.targetMajorQuery || undefined
+            }
+            activeGoalSchoolName={activeGoalPair?.univ.name}
+            activeGoalReferenceBooks={activeGoalPair?.major.referenceBooks}
+            activeGoalExamMajor={activeGoalPair?.major.examMajor}
+            onImportRecommendedMaterials={handleImportRecommendedMaterials}
             onNotify={showToast}
           />
         ) : activeTab === "search" ? (

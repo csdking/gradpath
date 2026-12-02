@@ -49,8 +49,10 @@
     background-color: #111827 !important;
   }
 
-  .dark .bg-white\/95 {
-    background-color: rgba(17, 24, 39, 0.95) !important;
+  .dark .bg-white\/95,
+  .dark .bg-white\/90,
+  .dark .bg-white\/80 {
+    background-color: rgba(17, 24, 39, 0.92) !important;
   }
 
   .dark .bg-slate-50,
@@ -125,6 +127,8 @@
   .dark .bg-amber-50,
   .dark .bg-amber-50\/80,
   .dark .bg-amber-50\/70,
+  .dark .bg-amber-50\/60,
+  .dark .bg-amber-50\/40,
   .dark .bg-amber-50\/30 {
     background-color: rgba(217, 119, 6, 0.14) !important;
   }
@@ -142,12 +146,14 @@
   }
 
   .dark .bg-emerald-50,
+  .dark .bg-emerald-50\/70,
   .dark .bg-emerald-50\/60,
-  .dark .bg-emerald-50\/70 {
+  .dark .bg-emerald-50\/30 {
     background-color: rgba(5, 150, 105, 0.16) !important;
   }
 
-  .dark .border-emerald-200 {
+  .dark .border-emerald-200,
+  .dark .border-emerald-200\/70 {
     border-color: rgba(16, 185, 129, 0.35) !important;
   }
 
@@ -181,7 +187,9 @@
     color: #7dd3fc !important;
   }
 
-  .dark .hover\:bg-slate-50:hover {
+  .dark .hover\:bg-slate-50:hover,
+  .dark .hover\:bg-slate-50\/70:hover,
+  .dark .hover\:bg-white:hover {
     background-color: #1e293b !important;
   }
 

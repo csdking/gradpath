@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FolderPlus,
   Globe,
+  GraduationCap,
   Layers,
   LayoutList,
   MapPin,
@@ -27,6 +28,12 @@ import {
   NATIONAL_EXAM_PORTALS,
   type MajorGroupEntry,
 } from "../db/majorDirectory";
+import { buildRecommendedMaterialsForMajor } from "../db/majorKnowledgeBase";
+import {
+  findUniversitiesOfferingMajor,
+  getUniversityMajorRecords,
+  type SchoolMajorRecord,
+} from "../db/universityMajorDb";
 import { openExternalUrl } from "../db/storage";
 import type { SearchResourceCategory } from "../types/study";
 import {
@@ -41,6 +48,17 @@ interface BasicDirectoryViewProps {
   universities: University[];
   onSelectLocalUniversity: (universityId: string) => void;
   onAddCatalogUniversity: (entry: CatalogUniversityEntry) => void;
+  onAddSchoolMajorToLocal?: (
+    entry: CatalogUniversityEntry,
+    record: SchoolMajorRecord,
+  ) => void;
+  onImportRecommendedMaterials?: (params: {
+    majorQuery: string;
+    degreeType?: DegreeType;
+    schoolName?: string;
+    customReferenceBooks?: string;
+    examMajor?: string;
+  }) => void;
   onSearchResources: (
     query: string,
     schoolName?: string,
@@ -83,6 +101,8 @@ export function BasicDirectoryView({
   universities,
   onSelectLocalUniversity,
   onAddCatalogUniversity,
+  onAddSchoolMajorToLocal,
+  onImportRecommendedMaterials,
   onSearchResources,
   onUseMajorForProfile,
   onNotify,
@@ -91,6 +111,12 @@ export function BasicDirectoryView({
     lastDirectoryUiCache?.subTab ?? "universities",
   );
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [expandedSchoolCodes, setExpandedSchoolCodes] = useState<Record<string, boolean>>({});
+  const [expandedSchoolShowAll, setExpandedSchoolShowAll] = useState<Record<string, boolean>>({});
+  const [expandedMajorPanel, setExpandedMajorPanel] = useState<{
+    code: string;
+    tab: "schools" | "books";
+  } | null>(null);
 
   // 高校官网与代码库筛选状态
   const [schoolQuery, setSchoolQuery] = useState(
@@ -334,140 +360,290 @@ export function BasicDirectoryView({
 
   const renderSchoolRowCard = ({ entry, localUniversity, isCustomOnly }: MergedSchoolRow) => {
     const codeKey = `school-${entry.name}`;
+    const schoolExpandKey = `${entry.schoolCode}-${entry.name}`;
+    const isSchoolMajorsExpanded = Boolean(expandedSchoolCodes[schoolExpandKey]);
+    const showAllMajors = Boolean(expandedSchoolShowAll[schoolExpandKey]);
+    const schoolMajors = getUniversityMajorRecords(entry.name);
+    const visibleMajors = showAllMajors ? schoolMajors : schoolMajors.slice(0, 8);
+
     return (
       <div
-        key={`${entry.schoolCode}-${entry.name}`}
-        className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200/85 bg-white p-4 shadow-xs transition hover:border-indigo-200 sm:flex-row sm:items-center"
+        key={schoolExpandKey}
+        className="rounded-2xl border border-slate-200/85 bg-white p-4 shadow-xs transition hover:border-indigo-200"
       >
-        <div className="flex min-w-0 items-start gap-3">
-          <UniversityLogo
-            name={entry.name}
-            shortName={entry.shortName}
-            logoUrl={entry.logoUrl}
-            badgeColor={entry.badgeColor}
-            size="md"
-          />
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex min-w-0 items-start gap-3">
+            <UniversityLogo
+              name={entry.name}
+              shortName={entry.shortName}
+              logoUrl={entry.logoUrl}
+              badgeColor={entry.badgeColor}
+              size="md"
+            />
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleCopyText(
+                      codeKey,
+                      entry.schoolCode,
+                      `${entry.schoolCode} ${entry.name}`,
+                    )
+                  }
+                  title="点击复制 5 位院校代码"
+                  className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700 transition hover:bg-indigo-100 hover:text-indigo-700"
+                >
+                  {copiedCode === codeKey ? (
+                    <Check className="h-3 w-3 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3 w-3 text-slate-400" />
+                  )}
+                  {entry.schoolCode}
+                </button>
+
+                <span className="text-sm font-bold text-slate-900">{entry.name}</span>
+                <span className="text-xs text-slate-400">({entry.shortName})</span>
+
+                {localUniversity && (
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                    我的院校库已收录
+                  </span>
+                )}
+                {isCustomOnly && (
+                  <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                    自定义校
+                  </span>
+                )}
+              </div>
+
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+                <span className="inline-flex items-center gap-1">
+                  <MapPin className="h-3 w-3 text-slate-400" />
+                  {entry.province} · {entry.city}
+                </span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    entry.regionZone === "A区"
+                      ? "bg-sky-50 text-sky-700"
+                      : "bg-amber-50 text-amber-700"
+                  }`}
+                >
+                  {entry.regionZone}
+                </span>
+                {entry.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 右侧官网直达 + 本校专业库展开 + 联动按钮 */}
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setExpandedSchoolCodes((prev) => ({
+                  ...prev,
+                  [schoolExpandKey]: !prev[schoolExpandKey],
+                }))
+              }
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                isSchoolMajorsExpanded
+                  ? "border-indigo-500 bg-indigo-600 text-white"
+                  : "border-indigo-200 bg-indigo-50/70 text-indigo-700 hover:bg-indigo-100"
+              }`}
+            >
+              <GraduationCap className="h-3.5 w-3.5" />
+              本校专业库 ({schoolMajors.length})
+              {isSchoolMajorsExpanded ? (
+                <ChevronDown className="h-3 w-3" />
+              ) : (
+                <ChevronRight className="h-3 w-3" />
+              )}
+            </button>
+            {entry.homepageUrl && (
               <button
                 type="button"
-                onClick={() =>
-                  void handleCopyText(
-                    codeKey,
-                    entry.schoolCode,
-                    `${entry.schoolCode} ${entry.name}`,
-                  )
-                }
-                title="点击复制 5 位院校代码"
-                className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-bold text-slate-700 transition hover:bg-indigo-100 hover:text-indigo-700"
+                onClick={() => void openExternalUrl(entry.homepageUrl)}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
               >
-                {copiedCode === codeKey ? (
-                  <Check className="h-3 w-3 text-emerald-600" />
-                ) : (
-                  <Copy className="h-3 w-3 text-slate-400" />
-                )}
-                {entry.schoolCode}
+                <Globe className="h-3 w-3 text-slate-500" />
+                学校官网
               </button>
-
-              <span className="text-sm font-bold text-slate-900">{entry.name}</span>
-              <span className="text-xs text-slate-400">({entry.shortName})</span>
-
-              {localUniversity && (
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                  我的院校库已收录
-                </span>
-              )}
-              {isCustomOnly && (
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
-                  自定义校
-                </span>
-              )}
-            </div>
-
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-              <span className="inline-flex items-center gap-1">
-                <MapPin className="h-3 w-3 text-slate-400" />
-                {entry.province} · {entry.city}
-              </span>
-              <span
-                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                  entry.regionZone === "A区"
-                    ? "bg-sky-50 text-sky-700"
-                    : "bg-amber-50 text-amber-700"
-                }`}
+            )}
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(entry.officialUrl)}
+              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+            >
+              研招官网
+              <ExternalLink className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void openExternalUrl(entry.admissionGuideUrl || entry.officialUrl)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+            >
+              招生简章
+              <ArrowUpRight className="h-3 w-3 text-slate-400" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onSearchResources(`${entry.name} 研究生 招生专业目录`, entry.name, "syllabus")
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+              title="调用全网搜索检索该校简章与专业目录"
+            >
+              <Search className="h-3 w-3" />
+              搜目录
+            </button>
+            {localUniversity ? (
+              <button
+                type="button"
+                onClick={() => onSelectLocalUniversity(localUniversity.id)}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-600"
               >
-                {entry.regionZone}
-              </span>
-              {entry.tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
-                >
-                  {tag}
-                </span>
-              ))}
-            </div>
+                查看详情
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onAddCatalogUniversity(entry)}
+                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700"
+              >
+                <FolderPlus className="h-3 w-3" />
+                加入院校库
+              </button>
+            )}
           </div>
         </div>
 
-        {/* 右侧官网直达 + 联动按钮 */}
-        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-          {entry.homepageUrl && (
-            <button
-              type="button"
-              onClick={() => void openExternalUrl(entry.homepageUrl)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-            >
-              <Globe className="h-3 w-3 text-slate-500" />
-              学校官网
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => void openExternalUrl(entry.officialUrl)}
-            className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
-          >
-            研招官网
-            <ExternalLink className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={() => void openExternalUrl(entry.admissionGuideUrl || entry.officialUrl)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-          >
-            招生简章
-            <ArrowUpRight className="h-3 w-3 text-slate-400" />
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              onSearchResources(`${entry.name} 研究生 招生专业目录`, entry.name, "syllabus")
-            }
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
-            title="调用全网搜索检索该校简章与专业目录"
-          >
-            <Search className="h-3 w-3" />
-            搜目录
-          </button>
-          {localUniversity ? (
-            <button
-              type="button"
-              onClick={() => onSelectLocalUniversity(localUniversity.id)}
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-600"
-            >
-              查看详情
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onAddCatalogUniversity(entry)}
-              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-700"
-            >
-              <FolderPlus className="h-3 w-3" />
-              加入院校库
-            </button>
-          )}
-        </div>
+        {/* 本校开设专业数据库展开区 */}
+        {isSchoolMajorsExpanded && (
+          <div className="mt-3.5 border-t border-slate-100 pt-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-slate-700">
+                {entry.name} · 开设考研专业库（共 {schoolMajors.length} 个专业档案）
+              </div>
+              {schoolMajors.length > 8 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedSchoolShowAll((prev) => ({
+                      ...prev,
+                      [schoolExpandKey]: !prev[schoolExpandKey],
+                    }))
+                  }
+                  className="text-[11px] font-semibold text-indigo-600 hover:text-indigo-700"
+                >
+                  {showAllMajors ? "收起多余专业" : `展开全部 ${schoolMajors.length} 个专业`}
+                </button>
+              )}
+            </div>
+
+            {schoolMajors.length === 0 ? (
+              <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-500">
+                该自定义院校暂未绑定预设专业档案，请点击右侧“搜目录”检索当年招生目录。
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                {visibleMajors.map((rec) => (
+                  <div
+                    key={`${entry.name}-${rec.majorCode}-${rec.degreeType}`}
+                    className="flex flex-col justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/60 p-3"
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[11px] font-bold text-indigo-700 ring-1 ring-indigo-200/80">
+                            {rec.majorCode}
+                          </span>
+                          <span className="text-xs font-bold text-slate-900">
+                            {rec.majorName}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                              rec.degreeType === "专硕"
+                                ? "bg-amber-50 text-amber-700"
+                                : "bg-sky-50 text-sky-700"
+                            }`}
+                          >
+                            {rec.degreeType}
+                          </span>
+                          {rec.strengthLevel !== "常规招生" && (
+                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              {rec.strengthLevel}
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-[10px] font-semibold text-indigo-600">
+                          预估线 {rec.estimatedRetestScore} 分
+                        </span>
+                      </div>
+
+                      <div className="mt-1 text-[11px] text-slate-500">
+                        招生学院：{rec.college} · 初试：{rec.examMath} / {rec.examMajor}
+                      </div>
+                      <div className="mt-1 line-clamp-2 text-[11px] text-slate-600">
+                        <span className="font-semibold text-slate-700">参考书：</span>
+                        {rec.referenceBooks}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-slate-200/60 pt-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUseMajorForProfile(`${rec.majorCode} ${rec.majorName}`)
+                        }
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                      >
+                        设为意向匹配
+                      </button>
+                      {onImportRecommendedMaterials && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onImportRecommendedMaterials({
+                              majorQuery: `${rec.majorCode} ${rec.majorName}`,
+                              degreeType: rec.degreeType,
+                              schoolName: entry.name,
+                              customReferenceBooks: rec.referenceBooks,
+                              examMajor: rec.examMajor,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                        >
+                          <BookOpen className="h-3 w-3" />
+                          导入书单
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddSchoolMajorToLocal
+                            ? onAddSchoolMajorToLocal(entry, rec)
+                            : onAddCatalogUniversity(entry)
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                      >
+                        <FolderPlus className="h-3 w-3" />
+                        加入院校库
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     );
   };
@@ -918,73 +1094,259 @@ export function BasicDirectoryView({
                         {group.majors.map((m) => {
                           const mKey = `maj-${m.code}`;
                           const fullLabel = `${m.code} ${m.name}`;
+                          const activeTab =
+                            expandedMajorPanel?.code === m.code
+                              ? expandedMajorPanel.tab
+                              : null;
+                          const offeringSchools =
+                            activeTab === "schools"
+                              ? findUniversitiesOfferingMajor(m.code, 12)
+                              : [];
+                          const recommendedBooks =
+                            activeTab === "books"
+                              ? buildRecommendedMaterialsForMajor({
+                                  majorQuery: fullLabel,
+                                  degreeType: group.degreeType,
+                                })
+                              : [];
+
                           return (
                             <div
                               key={m.code}
-                              className="flex flex-col justify-between gap-2.5 px-4 py-3 transition hover:bg-slate-50/70 md:flex-row md:items-center"
+                              className="px-4 py-3 transition hover:bg-slate-50/70"
                             >
-                              <div className="min-w-0 space-y-1">
-                                <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex flex-col justify-between gap-2.5 md:flex-row md:items-center">
+                                <div className="min-w-0 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleCopyText(mKey, m.code, fullLabel)
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold text-slate-800 hover:bg-indigo-100 hover:text-indigo-700"
+                                      title="点击复制 6 位专业代码"
+                                    >
+                                      {copiedCode === mKey ? (
+                                        <Check className="h-3 w-3 text-emerald-600" />
+                                      ) : (
+                                        <Copy className="h-3 w-3 text-slate-400" />
+                                      )}
+                                      {m.code}
+                                    </button>
+                                    <span className="text-sm font-semibold text-slate-900">
+                                      {m.name}
+                                    </span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                        m.mathTag === "不考数学"
+                                          ? "bg-emerald-50 text-emerald-700"
+                                          : m.mathTag === "管综/经综"
+                                            ? "bg-violet-50 text-violet-700"
+                                            : "bg-sky-50 text-sky-700"
+                                      }`}
+                                    >
+                                      {m.mathTag}
+                                    </span>
+                                    {m.isUnifiedMajor && (
+                                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                        统考 / 联考大纲
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-xs text-slate-500">
+                                    常见初试组合：{m.examPattern}
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      void handleCopyText(mKey, m.code, fullLabel)
+                                      setExpandedMajorPanel(
+                                        activeTab === "schools"
+                                          ? null
+                                          : { code: m.code, tab: "schools" },
+                                      )
                                     }
-                                    className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold text-slate-800 hover:bg-indigo-100 hover:text-indigo-700"
-                                    title="点击复制 6 位专业代码"
-                                  >
-                                    {copiedCode === mKey ? (
-                                      <Check className="h-3 w-3 text-emerald-600" />
-                                    ) : (
-                                      <Copy className="h-3 w-3 text-slate-400" />
-                                    )}
-                                    {m.code}
-                                  </button>
-                                  <span className="text-sm font-semibold text-slate-900">
-                                    {m.name}
-                                  </span>
-                                  <span
-                                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                      m.mathTag === "不考数学"
-                                        ? "bg-emerald-50 text-emerald-700"
-                                        : m.mathTag === "管综/经综"
-                                          ? "bg-violet-50 text-violet-700"
-                                          : "bg-sky-50 text-sky-700"
+                                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                                      activeTab === "schools"
+                                        ? "border-emerald-600 bg-emerald-600 text-white"
+                                        : "border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-100"
                                     }`}
                                   >
-                                    {m.mathTag}
-                                  </span>
-                                  {m.isUnifiedMajor && (
-                                    <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                                      统考 / 联考大纲
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-xs text-slate-500">
-                                  常见初试组合：{m.examPattern}
+                                    <Building2 className="h-3 w-3" />
+                                    开设高校
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedMajorPanel(
+                                        activeTab === "books"
+                                          ? null
+                                          : { code: m.code, tab: "books" },
+                                      )
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
+                                      activeTab === "books"
+                                        ? "border-amber-600 bg-amber-600 text-white"
+                                        : "border-amber-200 bg-amber-50/70 text-amber-800 hover:bg-amber-100"
+                                    }`}
+                                  >
+                                    <BookOpen className="h-3 w-3" />
+                                    推荐书目
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onSearchResources(fullLabel, undefined, "past_paper")
+                                    }
+                                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+                                  >
+                                    <Search className="h-3 w-3" />
+                                    搜真题 / 大纲
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onUseMajorForProfile(fullLabel)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+                                  >
+                                    <Sparkles className="h-3 w-3" />
+                                    去择校匹配
+                                  </button>
                                 </div>
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onSearchResources(fullLabel, undefined, "past_paper")
-                                  }
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
-                                >
-                                  <Search className="h-3 w-3" />
-                                  搜真题 / 大纲
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onUseMajorForProfile(fullLabel)}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                                >
-                                  <Sparkles className="h-3 w-3" />
-                                  去择校匹配
-                                </button>
-                              </div>
+                              {/* 专业反查开设高校面板 */}
+                              {activeTab === "schools" && (
+                                <div className="mt-3 rounded-xl border border-emerald-200/70 bg-emerald-50/30 p-3">
+                                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-slate-800">
+                                      开设「{fullLabel}」的代表高校（展示匹配度前{" "}
+                                      {offeringSchools.length} 所）
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setExpandedMajorPanel(null)}
+                                      className="text-[11px] font-medium text-slate-500 hover:text-slate-700"
+                                    >
+                                      收起
+                                    </button>
+                                  </div>
+                                  {offeringSchools.length === 0 ? (
+                                    <div className="text-xs text-slate-500">
+                                      当前高校库暂未检索到精确匹配记录，可点击上方“去择校匹配”按大类生成推荐。
+                                    </div>
+                                  ) : (
+                                    <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                                      {offeringSchools.map(({ university, record }) => (
+                                        <div
+                                          key={`${m.code}-${university.name}`}
+                                          className="flex flex-col justify-between gap-1.5 rounded-lg border border-slate-200/80 bg-white p-2.5"
+                                        >
+                                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                            <div className="flex items-center gap-1.5">
+                                              <span className="text-xs font-bold text-slate-900">
+                                                {university.name}
+                                              </span>
+                                              <span className="text-[10px] text-slate-500">
+                                                {university.city} ·{" "}
+                                                {university.tags.slice(0, 2).join("/")}
+                                              </span>
+                                            </div>
+                                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                              预估 {record.estimatedRetestScore} 分
+                                            </span>
+                                          </div>
+                                          <div className="text-[11px] text-slate-500">
+                                            {record.college} · {record.examMath} ·{" "}
+                                            {record.examMajor}
+                                          </div>
+                                          <div className="flex items-center justify-between gap-2 pt-1">
+                                            <span className="truncate text-[10px] text-slate-500">
+                                              参考书：{record.referenceBooks}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                onAddSchoolMajorToLocal
+                                                  ? onAddSchoolMajorToLocal(university, record)
+                                                  : onAddCatalogUniversity(university)
+                                              }
+                                              className="shrink-0 rounded-md bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-700"
+                                            >
+                                              加入院校库
+                                            </button>
+                                          </div>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* 专业推荐书目与资料展开面板 */}
+                              {activeTab === "books" && (
+                                <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/30 p-3">
+                                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                    <span className="text-xs font-bold text-slate-800">
+                                      「{fullLabel}」权威推荐书目与核心备考资料（共{" "}
+                                      {recommendedBooks.length} 份）
+                                    </span>
+                                    <div className="flex items-center gap-2">
+                                      {onImportRecommendedMaterials && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            onImportRecommendedMaterials({
+                                              majorQuery: fullLabel,
+                                              degreeType: group.degreeType,
+                                            })
+                                          }
+                                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                                        >
+                                          <FolderPlus className="h-3 w-3" />
+                                          一键导入学习资料库
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => setExpandedMajorPanel(null)}
+                                        className="text-[11px] font-medium text-slate-500 hover:text-slate-700"
+                                      >
+                                        收起
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+                                    {recommendedBooks.map((item) => (
+                                      <div
+                                        key={`${m.code}-${item.title}`}
+                                        className="rounded-lg border border-slate-200/80 bg-white p-2.5 text-xs"
+                                      >
+                                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                          <span className="font-bold text-slate-900">
+                                            {item.title}
+                                          </span>
+                                          <div className="flex items-center gap-1">
+                                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                              {item.category}
+                                            </span>
+                                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                              {item.stage}
+                                            </span>
+                                          </div>
+                                        </div>
+                                        <p className="mt-1 text-[11px] leading-relaxed text-slate-600">
+                                          {item.reason}
+                                        </p>
+                                        <div className="mt-1 text-[10px] text-slate-400">
+                                          来源/配套：{item.sourceHint}
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
                             </div>
                           );
                         })}

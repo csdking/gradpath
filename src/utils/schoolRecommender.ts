@@ -4,6 +4,13 @@ import {
   matchMajorRule,
   type CatalogUniversityEntry,
 } from "../db/chinaUniversityCatalog";
+import { matchMajorKnowledge } from "../db/majorKnowledgeBase";
+import {
+  doesUniversityOfferMajor,
+  findSchoolMajorRecord,
+  findUniversitiesOfferingMajor,
+  type MajorStrengthLevel,
+} from "../db/universityMajorDb";
 import { generateId } from "../db/storage";
 import { getTodayStr } from "../db/studySeed";
 import type {
@@ -481,6 +488,10 @@ function inferExamCombo(
   examEnglish: string;
   examMath: string;
   examMajor: string;
+  referenceBooks: string;
+  featureNote?: string;
+  strengthLevel?: MajorStrengthLevel;
+  isExactRecord?: boolean;
   estimatedRetestScore: number;
   estimatedScoreRange: string;
 } {
@@ -493,14 +504,21 @@ function inferExamCombo(
           ? "学硕"
           : "专硕";
 
-  const rule = matchMajorRule(profile.targetMajorQuery || "计算机技术", preferredDegree);
+  const targetQuery = profile.targetMajorQuery || "计算机技术";
+  const schoolRecord = findSchoolMajorRecord(entry.name, targetQuery, preferredDegree);
+  const rule = matchMajorRule(targetQuery, preferredDegree);
   const studyMode: StudyMode =
     profile.studyModePreference === "part_time" ? "非全日制" : "全日制";
 
-  let examMath = rule.examMath;
-  let examMajor = rule.examMajor;
-  let examEnglish = rule.examEnglish;
-  let college = rule.college;
+  let majorCode = schoolRecord?.majorCode ?? rule.code;
+  let majorName = schoolRecord?.majorName ?? rule.name;
+  const degreeType = schoolRecord?.degreeType ?? rule.degreeType;
+  let examPolitics = schoolRecord?.examPolitics ?? rule.examPolitics;
+  let examEnglish = schoolRecord?.examEnglish ?? rule.examEnglish;
+  let examMath = schoolRecord?.examMath ?? rule.examMath;
+  let examMajor = schoolRecord?.examMajor ?? rule.examMajor;
+  let college = schoolRecord?.college ?? rule.college;
+  const referenceBooks = schoolRecord?.referenceBooks ?? rule.referenceBooks;
 
   const isTopTier = entry.tags.includes("34所自划线") || entry.tags.includes("985");
   const takesMathExam =
@@ -509,19 +527,20 @@ function inferExamCombo(
       examMath.includes("302") ||
       examMath.includes("303")) &&
     !examMath.includes("不考数学");
-  if (profile.mathPreference === "avoid_math" && takesMathExam) {
-    examMath = rule.examMath;
-  } else if (profile.mathPreference === "hardcore_math1_408" && takesMathExam) {
-    if (examMath.includes("数学（二）")) examMath = "301 数学（一）";
-    if (rule.code.startsWith("0854") || rule.code.startsWith("0812")) {
-      examMajor = "408 计算机学科专业基础";
-    }
-  } else if (profile.mathPreference === "balanced_math2_self" && !isTopTier) {
-    if (rule.code.startsWith("0854") && !entry.tags.includes("34所自划线")) {
-      examMajor =
-        tier === "safety"
-          ? "8xx 数据结构与程序设计（自命题）"
-          : rule.examMajor;
+
+  if (!schoolRecord?.isExact) {
+    if (profile.mathPreference === "hardcore_math1_408" && takesMathExam) {
+      if (examMath.includes("数学（二）")) examMath = "301 数学（一）";
+      if (majorCode.startsWith("0854") || majorCode.startsWith("0812")) {
+        examMajor = "408 计算机学科专业基础";
+      }
+    } else if (profile.mathPreference === "balanced_math2_self" && !isTopTier) {
+      if (majorCode.startsWith("0854") && !entry.tags.includes("34所自划线")) {
+        examMajor =
+          tier === "safety"
+            ? "8xx 数据结构与程序设计（自命题）"
+            : examMajor;
+      }
     }
   }
 
@@ -530,28 +549,41 @@ function inferExamCombo(
       (profile.acceptJointProgram === "yes" && tier === "reach")) &&
     JOINT_FRIENDLY_SCHOOLS.has(entry.name)
   ) {
-    college = `${rule.college} / 异地研究院联合培养`;
+    college = `${college} / 异地研究院联合培养`;
   }
 
-  const diff = calcSchoolDifficulty(entry);
-  let scoreShift = Math.round((diff - 68) * 1.15);
-  if (studyMode === "非全日制") scoreShift -= 16;
-  if (profile.acceptJointProgram !== "no" && JOINT_FRIENDLY_SCHOOLS.has(entry.name) && tier === "reach") {
-    scoreShift -= 6;
+  const baseScore = schoolRecord?.estimatedRetestScore ?? (() => {
+    const diff = calcSchoolDifficulty(entry);
+    const shift = Math.round((diff - 68) * 1.15);
+    return rule.baseRetestScore + shift;
+  })();
+
+  let extraShift = 0;
+  if (studyMode === "非全日制") extraShift -= 16;
+  if (
+    profile.acceptJointProgram !== "no" &&
+    JOINT_FRIENDLY_SCHOOLS.has(entry.name) &&
+    tier === "reach"
+  ) {
+    extraShift -= 6;
   }
-  const estimatedRetestScore = Math.max(200, Math.min(415, rule.baseRetestScore + scoreShift));
+  const estimatedRetestScore = Math.max(200, Math.min(415, baseScore + extraShift));
   const estimatedScoreRange = `${estimatedRetestScore - 6} ~ ${estimatedRetestScore + 12}`;
 
   return {
-    majorCode: rule.code,
-    majorName: rule.name,
+    majorCode,
+    majorName,
     college,
-    degreeType: rule.degreeType,
+    degreeType,
     studyMode,
-    examPolitics: rule.examPolitics,
+    examPolitics,
     examEnglish,
     examMath,
     examMajor,
+    referenceBooks,
+    featureNote: schoolRecord?.featureNote,
+    strengthLevel: schoolRecord?.strengthLevel,
+    isExactRecord: schoolRecord?.isExact,
     estimatedRetestScore,
     estimatedScoreRange,
   };
@@ -581,18 +613,30 @@ export function generateOfflineRecommendations(
     fitScore: number;
   }
 
-  const pool: ScoredEntry[] = CHINA_UNIVERSITY_CATALOG.filter((entry) => {
+  const targetQuery = profile.targetMajorQuery || "085404 计算机技术";
+  const zoneFiltered = CHINA_UNIVERSITY_CATALOG.filter((entry) => {
     if (profile.regionZonePreference === "a_only" && entry.regionZone === "B区") {
       return false;
     }
     return true;
-  }).map((entry) => {
+  });
+  const majorMatchedPool = zoneFiltered.filter((entry) =>
+    doesUniversityOfferMajor(entry.name, targetQuery),
+  );
+  const candidateCatalog =
+    majorMatchedPool.length >= 6 ? majorMatchedPool : zoneFiltered;
+
+  const pool: ScoredEntry[] = candidateCatalog.map((entry) => {
     const difficulty = calcSchoolDifficulty(entry);
     const gap = difficulty - effectiveAbility;
     const inPreferredRegion = provinceSet ? provinceSet.has(entry.province) : true;
+    const schoolRecord = findSchoolMajorRecord(entry.name, targetQuery);
 
-    let fitScore = 76;
-    if (inPreferredRegion) fitScore += 14;
+    let fitScore = 74;
+    if (inPreferredRegion) fitScore += 13;
+    if (schoolRecord?.isExact) fitScore += 6;
+    if (schoolRecord?.strengthLevel === "王牌A+") fitScore += 5;
+    else if (schoolRecord?.strengthLevel === "学科强势") fitScore += 2;
     if (profile.regionZonePreference === "b_preferred" && entry.regionZone === "B区") {
       fitScore += 12;
     }
@@ -715,36 +759,46 @@ export function generateOfflineRecommendations(
     }
 
     const reasons: string[] = [];
+    if (combo.isExactRecord && combo.featureNote) {
+      reasons.push(
+        `【${combo.strengthLevel || "校库档案"} · ${combo.majorCode}】${combo.featureNote}`,
+      );
+    } else if (combo.strengthLevel === "学科强势") {
+      reasons.push(
+        `该专业属于 ${entry.shortName} 的优势学科群，初试考「${combo.examMajor.split("（")[0]}」，学科认可度高。`,
+      );
+    }
+
     if (inPreferredRegion && provinceSet) {
-      reasons.push(`位于你选择的意向区域（${entry.province} · ${entry.city}），实习就业与区位契合度高。`);
+      reasons.push(`位于你的意向区域（${entry.province} · ${entry.city}），实习与地域人脉契合度高。`);
     } else if (provinceSet) {
-      reasons.push(`作为跨区高匹配拓展参考（${entry.province} · ${entry.city}），与你的分数梯度高度契合。`);
+      reasons.push(`跨区高匹配拓展（${entry.province} · ${entry.city}），与你当前实力分数段高度贴合。`);
     } else {
-      reasons.push(`区位与学科口碑兼备（${entry.province} · ${entry.city}），属于当前分数段高性价比选择。`);
+      reasons.push(`区位与性价比兼备（${entry.province} · ${entry.city}），属于当前梯度优质选择。`);
     }
 
     if (tier === "reach") {
       reasons.push(
-        `你的本科与当前评估分（${evaluation.overallScore}分）具备向上冲击空间，结合「${combo.examMajor.split(" ")[0]}」可作为冲刺目标。`,
+        `综合评估分（${evaluation.overallScore}分）具备冲刺空间，重点攻克「${combo.examMajor.split(" ")[0]}」即可冲击 ${combo.estimatedScoreRange} 分线。`,
       );
     } else if (tier === "target") {
       reasons.push(
-        `综合实力与该校「${entry.tags.slice(0, 2).join("/")}」梯队高度匹配，初试稳住 ${combo.estimatedScoreRange} 分线把握较大。`,
+        `与你背景（${entry.tags.slice(0, 2).join("/")}梯队）高度对位，初试稳住 ${combo.estimatedScoreRange} 分上岸概率较高。`,
       );
     } else {
       reasons.push(
-        `报考门槛相对友好，${FIRST_CHOICE_FRIENDLY_SCHOOLS.has(entry.name) ? "往年对一志愿考生保护较强，" : ""}适合作为稳妥兜底。`,
+        `报考门槛更友好，${FIRST_CHOICE_FRIENDLY_SCHOOLS.has(entry.name) ? "往年保护一志愿口碑好，" : ""}适合作为稳妥兜底。`,
       );
     }
 
     if (profile.acceptJointProgram !== "no" && JOINT_FRIENDLY_SCHOOLS.has(entry.name)) {
       reasons.push(
         profile.acceptJointProgram === "prefer_industry"
-          ? "该校设有异地研究院/产教融合联合培养专项，与你的联培偏好非常契合，分数线常低于校本部。"
-          : "若校本部竞争过热，可优先关注其异地研究院或联合培养专项降低上岸门槛。",
+          ? "设有异地研究院/产教融合联合培养专项，与你的联培偏好高度契合。"
+          : "若校本部分数线上涨，可关注其异地研究院或联培专项降低竞争。",
       );
     } else if (profile.acceptTransfer === "open" && combo.examMajor.includes("408")) {
-      reasons.push("初试采用全国统考科目（如 408），即便冲刺失利也能在调剂池中保持极高通用性。");
+      reasons.push("初试采用 408 全国统考，万一需调剂时全工学通用性最强。");
     }
 
     const risks: string[] = [];
@@ -802,6 +856,7 @@ export function generateOfflineRecommendations(
       examMath: combo.examMath,
       examMajor: combo.examMajor,
       examSummary,
+      referenceBooks: combo.referenceBooks,
       estimatedScoreRange: combo.estimatedScoreRange,
       estimatedRetestScore: combo.estimatedRetestScore,
       matchScore: fitScore,
@@ -1073,6 +1128,9 @@ export function buildUniversityFromRecommendation(rec: SchoolRecommendation): Un
     };
   });
 
+  const knowledge = matchMajorKnowledge(`${rec.majorCode} ${rec.majorName}`, rec.degreeType);
+  const schoolRec = findSchoolMajorRecord(rec.universityName, `${rec.majorCode} ${rec.majorName}`, rec.degreeType);
+
   const major: Major = {
     id: majorId,
     universityId: univId,
@@ -1087,8 +1145,11 @@ export function buildUniversityFromRecommendation(rec: SchoolRecommendation): Un
     examEnglish: rec.examEnglish,
     examMath: rec.examMath,
     examMajor: rec.examMajor,
-    retestSubjects: "专业综合面试 + 外语听说 + 上机/专业笔试（以学院通知为准）",
-    referenceBooks: "请对照目标学院当年最新招生简章与大纲核对指定教材",
+    retestSubjects: knowledge.retestSubjects,
+    referenceBooks:
+      rec.referenceBooks ||
+      schoolRec?.referenceBooks ||
+      knowledge.referenceBooks,
     notes: `【智能择校建议】${rec.reasons.join(" ")} 【风险提示】${rec.risks.join(" ")}`,
     stats,
   };
@@ -1129,14 +1190,32 @@ export const COMMON_UNDERGRAD_MAJORS = [
   "计算机科学与技术",
   "通信工程",
   "自动化",
+  "电气工程及其自动化",
   "机械工程",
+  "车辆工程",
+  "土木工程",
+  "建筑学",
+  "材料科学与工程",
+  "化学工程与工艺",
+  "生物医学工程",
+  "测控技术与仪器",
   "金融学",
   "会计学",
   "法学",
   "汉语言文学",
+  "英语",
+  "新闻学",
+  "历史学",
+  "哲学",
   "教育学",
+  "心理学",
+  "体育教育",
   "临床医学",
+  "口腔医学",
+  "药学",
+  "农学",
   "数学与应用数学",
+  "视觉传达设计",
 ];
 
 export interface SuggestedMajorGroup {
@@ -1146,6 +1225,9 @@ export interface SuggestedMajorGroup {
   examBrief: string;
   recommendedDegree: DegreePreference;
   recommendedMath: MathPreference;
+  recommendReason?: string;
+  recommendedBooksBrief?: string;
+  offeringSchoolCount?: number;
 }
 
 export interface Step2AutoSuggestion {
@@ -1823,7 +1905,7 @@ const UNDERGRAD_TRACK_RULES: TrackRuleConfig[] = [
   {
     id: "humanities",
     label: "中文 / 新传 / 外语人文类",
-    keywords: ["汉语言", "中文", "新闻", "传播", "广告", "广电", "网络与新媒体", "英语", "日语", "翻译", "历史", "哲学", "汉语国际"],
+    keywords: ["汉语言", "中文", "新闻", "传播", "广告", "广电", "网络与新媒体", "汉语国际"],
     defaultMath: "avoid_math",
     sameGroups: [
       {
@@ -1948,8 +2030,8 @@ const UNDERGRAD_TRACK_RULES: TrackRuleConfig[] = [
   },
   {
     id: "medicine",
-    label: "医学 / 药学 / 生科健康类",
-    keywords: ["临床", "医学", "口腔", "中医", "护理", "药学", "麻醉", "检验", "生物"],
+    label: "临床医学与基础医学类",
+    keywords: ["临床医学", "临床", "基础医学", "医学影像", "麻醉", "儿科学", "法医学"],
     defaultMath: "avoid_math",
     sameGroups: [
       {
@@ -2005,7 +2087,504 @@ const UNDERGRAD_TRACK_RULES: TrackRuleConfig[] = [
     ],
     crossGroups: CROSS_HOT_GROUPS,
   },
+  {
+    id: "chem_material",
+    label: "材料 / 化工 / 资源环境类",
+    keywords: ["材料", "化学", "化工", "制药", "环境", "冶金", "高分子", "能源", "地质", "矿业", "石油"],
+    defaultMath: "balanced_math2_self",
+    sameGroups: [
+      {
+        query: "085601 材料工程",
+        label: "085601 材料工程（专硕）",
+        tag: "新能源半导体风口",
+        examBrief: "英二 · 数二 · 材料科学基础",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "085602 化学工程",
+        label: "085602 化学工程（专硕）",
+        tag: "名校高性价比",
+        examBrief: "英二 · 数二 · 8xx化工原理",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "080500 材料科学与工程",
+        label: "080500 材料科学与工程（学硕）",
+        tag: "科研读博向",
+        examBrief: "英一 · 数二 · 材料科学基础",
+        recommendedDegree: "academic",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "085701 环境工程",
+        label: "085701 环境工程（双碳方向）",
+        tag: "过线率稳妥",
+        examBrief: "英二 · 数二 · 环境工程学",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+    ],
+    relatedGroups: [
+      {
+        query: "085808 储能技术",
+        label: "085808 储能技术（能源动力）",
+        tag: "电化学新能源热门",
+        examBrief: "英二 · 数二 · 电化学/物理化学/传热",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "070300 化学",
+        label: "070300 化学（理学学硕）",
+        tag: "不考全国统考数学",
+        examBrief: "英一 · 无统考数学 · 四大化学组合",
+        recommendedDegree: "academic",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    crossGroups: CROSS_HOT_GROUPS,
+  },
+  {
+    id: "agri_bio",
+    label: "农林 / 生物 / 食品科学类",
+    keywords: ["农学", "生物", "食品", "园艺", "植保", "林学", "园林", "动物", "兽医", "水产", "草学"],
+    defaultMath: "avoid_math",
+    sameGroups: [
+      {
+        query: "095131 农艺与种业",
+        label: "095131 农艺与种业（专硕）",
+        tag: "985 低门槛首选",
+        examBrief: "英二 · 339农综一（不考高数）",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "071010 生物化学与分子生物学",
+        label: "071010 生物化学与分子生物学",
+        tag: "不考统考数学",
+        examBrief: "英一 · 生物化学 + 分子/细胞生物学",
+        recommendedDegree: "academic",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "095135 食品加工与安全",
+        label: "095135 食品加工与安全",
+        tag: "食企研发/监管",
+        examBrief: "英二 · 341农综三 + 食品科学",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "095300 风景园林",
+        label: "095300 风景园林（规划设计）",
+        tag: "园林设计专硕",
+        examBrief: "英二 · 344风景园林基础 + 快题",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    relatedGroups: [
+      {
+        query: "086001 生物技术与工程",
+        label: "086001 生物技术与工程（生物医药）",
+        tag: "转生物医药工科",
+        examBrief: "英二 · 338生化/数二 + 分子细胞",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "095138 农村发展",
+        label: "095138 农村发展（考公/选调热门）",
+        tag: "极易冲刺985农林",
+        examBrief: "英二 · 342农综四 + 管理综合",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    crossGroups: CROSS_HOT_GROUPS,
+  },
+  {
+    id: "foreign_lang",
+    label: "外国语言文学 / 翻译类",
+    keywords: ["英语", "日语", "法语", "德语", "俄语", "西班牙语", "翻译", "商务英语", "朝鲜语"],
+    defaultMath: "avoid_math",
+    sameGroups: [
+      {
+        query: "055101 英语笔译",
+        label: "055101 英语笔译（MTI 专硕）",
+        tag: "不考二外与数学",
+        examBrief: "211翻硕英语 · 357翻译基础 · 448百科写作",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "055102 英语口译",
+        label: "055102 英语口译（MTI 高薪向）",
+        tag: "高翻同传方向",
+        examBrief: "211翻硕英语 · 357翻译基础 · 448百科写作",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "050201 英语语言文学",
+        label: "050201 英语语言文学（学硕）",
+        tag: "高校/科研深造",
+        examBrief: "24x二外 · 基础英语 · 英美文学/语言学",
+        recommendedDegree: "academic",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "045108 学科教学（英语）",
+        label: "045108 学科教学（英语 · 教师编制）",
+        tag: "不考二外 · 编制首选",
+        examBrief: "英二/英一 · 333教育综合 · 英语教学论",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    relatedGroups: [
+      {
+        query: "045300 国际中文教育",
+        label: "045300 国际中文教育",
+        tag: "海外孔子学院/教师",
+        examBrief: "英一 · 354汉语基础 · 445国际中文教育",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "035101 法律（非法学）",
+        label: "035101 法律（非法学 · 涉外法治）",
+        tag: "英语优势极强",
+        examBrief: "英一（拉分利器）· 398法基 · 498法综",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    crossGroups: CROSS_HOT_GROUPS,
+  },
+  {
+    id: "art_design",
+    label: "艺术 / 设计 / 影视传媒类",
+    keywords: ["设计", "美术", "视觉传达", "交互", "动画", "数字媒体艺术", "工业设计", "音乐", "戏剧", "影视", "表演"],
+    defaultMath: "avoid_math",
+    sameGroups: [
+      {
+        query: "135700 设计",
+        label: "135700 设计（视觉/交互/工业设计）",
+        tag: "本专业主力",
+        examBrief: "英二 · 6xx设计史论 · 50x设计快题",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "135400 戏剧与影视",
+        label: "135400 戏剧与影视（全媒体方向）",
+        tag: "影视内容制作",
+        examBrief: "英二 · 336艺术基础 · 影视实务",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "140300 设计学",
+        label: "140300 设计学（交叉学科）",
+        tag: "交互科研向",
+        examBrief: "英一 · 设计理论与综合方法",
+        recommendedDegree: "academic",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    relatedGroups: [
+      {
+        query: "055200 新闻与传播",
+        label: "055200 新闻与传播（新媒体视听）",
+        tag: "无需快题手绘",
+        examBrief: "英二 · 334专综 · 440专基",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "045113 学科教学（美术）",
+        label: "045113 学科教学（美术 · 教师编）",
+        tag: "稳定教师岗位",
+        examBrief: "英二 · 333教育综合 · 美术教育论",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    crossGroups: CROSS_HOT_GROUPS,
+  },
+  {
+    id: "history_phil",
+    label: "历史学、考古文博与哲学",
+    keywords: ["历史", "考古", "文博", "博物馆", "文物", "哲学", "宗教学", "伦理"],
+    defaultMath: "avoid_math",
+    sameGroups: [
+      {
+        query: "065100 博物馆",
+        label: "065100 博物馆（348文博专硕）",
+        tag: "不考数学热点",
+        examBrief: "英二 · 348文博综合（考古/博物馆/文物学）",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "060200 中国史",
+        label: "060200 中国史（313统考/自命题）",
+        tag: "313统考规范",
+        examBrief: "英一 · 313历史学基础（通史+史料分析）",
+        recommendedDegree: "academic",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "010101 马克思主义哲学",
+        label: "010101 哲学（中西哲/应用伦理）",
+        tag: "深造/AI伦理",
+        examBrief: "英一 · 哲学通论 · 中西哲学史",
+        recommendedDegree: "academic",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    relatedGroups: [
+      {
+        query: "030501 马克思主义基本原理",
+        label: "030501 马克思主义理论",
+        tag: "选调/辅导员顶流",
+        examBrief: "英一 · 马原理 + 中国化马理论",
+        recommendedDegree: "academic",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "045109 学科教学（历史）",
+        label: "045109 学科教学（历史 · 教师编）",
+        tag: "重点中学编制",
+        examBrief: "英二 · 333教育综合 · 历史教学论",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "145100 文物",
+        label: "145100 文物（交叉专硕）",
+        tag: "文保新技术",
+        examBrief: "英二 · 348文博综合 / 文物保护基础",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    crossGroups: CROSS_HOT_GROUPS,
+  },
+  {
+    id: "pharmacy_oral_tcm",
+    label: "药学、口腔、中医、公卫与护理",
+    keywords: ["口腔医学", "中医学", "护理学", "药学", "制药", "中药", "口腔", "中医", "针灸", "护理", "助产", "预防医学", "公共卫生", "医学检验"],
+    defaultMath: "avoid_math",
+    sameGroups: [
+      {
+        query: "105500 药学",
+        label: "105500 药学（349药学综合）",
+        tag: "创新药企刚需",
+        examBrief: "英二 · 349药学综合（药化/药剂/药分/药理）",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "105200 口腔医学",
+        label: "105200 口腔医学（352四证合一）",
+        tag: "高薪专科医生",
+        examBrief: "英一 · 352口腔综合（五门口腔核心）",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "105701 中医内科学",
+        label: "105701 中医专硕（307统考）",
+        tag: "全国307统考",
+        examBrief: "英一 · 307中医综合（六大经典教材）",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    relatedGroups: [
+      {
+        query: "105300 公共卫生",
+        label: "105300 公共卫生（MPH）",
+        tag: "疾控/药企生统",
+        examBrief: "英二 · 353卫生综合（流病/卫统）",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "105400 护理",
+        label: "105400 护理（308护理综合）",
+        tag: "三甲医院科研岗",
+        examBrief: "英二/英一 · 308护理综合",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "086002 制药工程",
+        label: "086002 制药工程（工学专硕）",
+        tag: "药企工艺研发",
+        examBrief: "英二 · 数二 · 化工原理/药物化学",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+    ],
+    crossGroups: CROSS_HOT_GROUPS,
+  },
+  {
+    id: "bme_instrument_optics",
+    label: "生医工程、光电信息与测控仪器",
+    keywords: ["生物医学工程", "测控", "仪器", "光电", "光学", "医疗器械"],
+    defaultMath: "balanced_math2_self",
+    sameGroups: [
+      {
+        query: "083100 生物医学工程",
+        label: "083100 生物医学工程（医工交叉）",
+        tag: "医疗AI/硬件高毛利",
+        examBrief: "英一 · 数一 · 信号与系统/电路",
+        recommendedDegree: "academic",
+        recommendedMath: "hardcore_math1_408",
+      },
+      {
+        query: "085408 光电信息工程",
+        label: "085408 光电信息工程",
+        tag: "激光/光通信热点",
+        examBrief: "英二 · 数二 · 工程光学/物理光学",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "085407 仪器仪表工程",
+        label: "085407 仪器仪表工程",
+        tag: "精密测控性价比",
+        examBrief: "英二 · 数二 · 测控电路/误差理论",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+    ],
+    relatedGroups: [
+      {
+        query: "085402 通信工程",
+        label: "085402 通信工程（信号/射频）",
+        tag: "大厂硬件通吃",
+        examBrief: "英二 · 数二/数一 · 信号与系统",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "085410 人工智能",
+        label: "085410 人工智能（视觉/影像）",
+        tag: "算法高薪跃升",
+        examBrief: "英二 · 数二 · 408/机器学习基础",
+        recommendedDegree: "professional",
+        recommendedMath: "hardcore_math1_408",
+      },
+    ],
+    crossGroups: CROSS_HOT_GROUPS,
+  },
+  {
+    id: "sports_pe",
+    label: "体育学与体育硕士",
+    keywords: ["体育教育", "体育", "运动训练", "武术", "社会体育", "运动康复"],
+    defaultMath: "avoid_math",
+    sameGroups: [
+      {
+        query: "045201 体育教学",
+        label: "045201 体育教学（346体育硕士）",
+        tag: "教师编制主流",
+        examBrief: "英二 · 346体育综合（学校体育/训练/生理）",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "045202 运动训练",
+        label: "045202 运动训练（专硕）",
+        tag: "体能/俱乐部专项",
+        examBrief: "英二 · 346体育综合 + 专项技能",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "040302 运动人体科学",
+        label: "040302 运动人体科学（学硕）",
+        tag: "运动康复高薪",
+        examBrief: "英一 · 运动生理学与解剖",
+        recommendedDegree: "academic",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    relatedGroups: [
+      {
+        query: "045112 学科教学（体育）",
+        label: "045112 学科教学（体育 · 333）",
+        tag: "中小学编制",
+        examBrief: "英二 · 333教育综合 · 体育教学论",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+      {
+        query: "045400 应用心理",
+        label: "045400 应用心理（运动心理）",
+        tag: "可跨考不考数学",
+        examBrief: "英二 · 347心理学专业综合",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+    ],
+    crossGroups: CROSS_HOT_GROUPS,
+  },
 ];
+
+function enrichSuggestedGroup(
+  group: SuggestedMajorGroup,
+  profile: Pick<
+    UserProfile,
+    "undergradMajor" | "englishLevel" | "crossMajorMode" | "undergradTier" | "gpaRank" | "highlights"
+  >,
+  detectedTrackLabel: string,
+): SuggestedMajorGroup {
+  const knowledge = matchMajorKnowledge(
+    group.query,
+    group.recommendedDegree === "academic" ? "学硕" : "专硕",
+  );
+  const offeringCount = findUniversitiesOfferingMajor(group.query, 600).length;
+  const majorLabel = profile.undergradMajor.trim() || "当前本科背景";
+  const englishStrong =
+    profile.englishLevel === "cet6_550" || profile.englishLevel === "cet6_pass";
+
+  let modeLead = "";
+  if (profile.crossMajorMode === "same") {
+    modeLead = `与你的「${majorLabel}」高度对口，专业课前置课程衔接顺畅，复试专业问答更易拿高分。`;
+  } else if (profile.crossMajorMode === "related") {
+    modeLead = `属于「${detectedTrackLabel}」相近迁移方向，既复用已有数理/学科底子，又能拓展高薪或更稳妥的报考面。`;
+  } else {
+    modeLead =
+      group.recommendedMath === "avoid_math"
+        ? `不考全国统考高数，对跨考生最公平；${englishStrong ? "你已具备良好英语基础，在英一/翻硕上更易拉分。" : "专业课多为标准化大纲，抓紧背诵理解即可迅速上手。"}`
+        : `高回报跨考方向，${knowledge.studyAdvice}`;
+  }
+
+  const recommendReason =
+    group.recommendReason ||
+    `${modeLead} ${knowledge.studyAdvice} 主要去向：${knowledge.careerPaths.slice(0, 2).join("、")}。`;
+
+  const recommendedBooksBrief =
+    group.recommendedBooksBrief ||
+    knowledge.books
+      .slice(0, 2)
+      .map((b) => b.title)
+      .join("；") ||
+    knowledge.referenceBooks;
+
+  return {
+    ...group,
+    recommendReason,
+    recommendedBooksBrief,
+    offeringSchoolCount: offeringCount,
+  };
+}
 
 export function deriveStep2FromProfile(
   profile: Pick<
@@ -2022,12 +2601,26 @@ export function deriveStep2FromProfile(
   const majorText = profile.undergradMajor.trim();
   const lowerMajor = majorText.toLowerCase();
 
-  const matchedTrack =
-    lowerMajor.length > 0
-      ? UNDERGRAD_TRACK_RULES.find((t) =>
-          t.keywords.some((kw) => lowerMajor.includes(kw.toLowerCase())),
-        ) ?? null
-      : null;
+  const matchedTrack = (() => {
+    if (lowerMajor.length === 0) return null;
+    let best: TrackRuleConfig | null = null;
+    let bestScore = 0;
+    for (const t of UNDERGRAD_TRACK_RULES) {
+      let trackBest = 0;
+      for (const kw of t.keywords) {
+        const kwLower = kw.toLowerCase();
+        if (lowerMajor.includes(kwLower)) {
+          const score = kwLower === lowerMajor ? kwLower.length * 10 + 100 : kwLower.length * 10;
+          if (score > trackBest) trackBest = score;
+        }
+      }
+      if (trackBest > bestScore) {
+        bestScore = trackBest;
+        best = t;
+      }
+    }
+    return best;
+  })();
 
   const isAcademicStrong =
     profile.highlights.some((h) => h.includes("科研") || h.includes("论文")) ||
@@ -2122,13 +2715,17 @@ export function deriveStep2FromProfile(
       ? `已围绕「${majorDesc}（${modeDesc}）」生成适配专业组与常见热门方向`
       : "填写或点选第 1 步本科专业后，此处将自动刷新专属专业组";
 
+  const enrichedGroups = suggestedGroups.map((g) =>
+    enrichSuggestedGroup(g, profile, detectedTrackLabel),
+  );
+
   return {
     detectedTrackId,
     detectedTrackLabel,
     summaryHint,
-    defaultMajorQuery: primary?.query ?? "085404 计算机技术",
+    defaultMajorQuery: enrichedGroups[0]?.query ?? "085404 计算机技术",
     defaultDegreePreference,
     defaultMathPreference,
-    suggestedGroups,
+    suggestedGroups: enrichedGroups,
   };
 }

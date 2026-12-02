@@ -332,6 +332,7 @@ export interface SchoolRecommendation {
   examMath: string;
   examMajor: string;
   examSummary: string;
+  referenceBooks?: string;
   estimatedScoreRange: string;
   estimatedRetestScore: number;
   matchScore: number;

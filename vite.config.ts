@@ -49,6 +49,15 @@ export default defineConfig({
           ) {
             return "vendor-pdf";
           }
+          if (
+            id.includes("/src/db/chinaUniversityCatalog") ||
+            id.includes("/src/db/majorDirectory") ||
+            id.includes("/src/db/majorKnowledge") ||
+            id.includes("/src/db/universityMajor") ||
+            id.includes("/src/db/universityLogos")
+          ) {
+            return "data-catalog";
+          }
         },
       },
     },

@@ -1,9 +1,16 @@
 import { matchMajorRule } from "../db/chinaUniversityCatalog";
+import {
+  buildRecommendedMaterialsForMajor,
+  type ResourceItemType,
+} from "../db/majorKnowledgeBase";
+import { findSchoolMajorRecord } from "../db/universityMajorDb";
 import { generateId } from "../db/storage";
 import { computeGoalSignature, getTodayStr } from "../db/studySeed";
 import type {
   ActiveGoalLink,
   ExamMilestone,
+  MaterialType,
+  StudyMaterial,
   StudyState,
   SubjectCategory,
   SubjectItem,
@@ -11,6 +18,22 @@ import type {
 } from "../types/study";
 import type { Major, University } from "../types/university";
 import { buildLocalDailySchedule } from "./aiClient";
+
+function mapResourceItemTypeToMaterialType(type: ResourceItemType): MaterialType {
+  switch (type) {
+    case "教材":
+    case "辅导书":
+      return "教材讲义";
+    case "真题集":
+      return "历年真题";
+    case "视频课":
+      return "网课视频";
+    case "官方大纲":
+      return "考试大纲";
+    default:
+      return "教材讲义";
+  }
+}
 
 export interface SyncGoalPlanOptions {
   university: University;
@@ -79,6 +102,15 @@ export function buildSyncedPlanForGoal({
 }: SyncGoalPlanOptions): SyncGoalPlanResult {
   const today = getTodayStr();
   const rule = matchMajorRule(`${major.code} ${major.name}`, major.degreeType);
+  const schoolMajorRecord = findSchoolMajorRecord(
+    university.name,
+    `${major.code} ${major.name}`,
+    major.degreeType,
+  );
+  const schoolRecordBooks =
+    schoolMajorRecord && !major.referenceBooks.includes("请以目标")
+      ? major.referenceBooks
+      : schoolMajorRecord?.referenceBooks || major.referenceBooks;
 
   const latestStat =
     major.stats.length > 0
@@ -179,7 +211,7 @@ export function buildSyncedPlanForGoal({
     date: currentStudyState.examTarget.date > today ? today : currentStudyState.examTarget.date,
     category: "复习里程碑",
     completed: false,
-    note: `参考书/科目：${major.referenceBooks.slice(0, 120)}`,
+    note: `参考书/科目：${(schoolRecordBooks || major.referenceBooks).slice(0, 120)}`,
   };
   const retestMilestone: ExamMilestone = {
     id: generateId("ms"),
@@ -191,6 +223,42 @@ export function buildSyncedPlanForGoal({
   };
 
   const nextMilestones = [...retainedMilestones, syllabusMilestone, retestMilestone];
+
+  // 同步补充主目标专业课与公共课核心推荐书目资料（按标题去重，绝不覆盖已有资料）
+  const recommendedItems = buildRecommendedMaterialsForMajor({
+    majorQuery: `${major.code} ${major.name}`,
+    degreeType: major.degreeType,
+    schoolName: university.shortName,
+    examPolitics: major.examPolitics,
+    examEnglish: major.examEnglish,
+    examMath: major.examMath,
+    examMajor: major.examMajor,
+    customReferenceBooks: schoolRecordBooks || major.referenceBooks,
+  });
+  const existingMaterialTitles = new Set(
+    currentStudyState.materials.map((m) => m.title.trim().toLowerCase()),
+  );
+  const autoMaterials: StudyMaterial[] = [];
+  for (const item of recommendedItems) {
+    if (autoMaterials.length >= 6) break;
+    const key = item.title.trim().toLowerCase();
+    if (existingMaterialTitles.has(key)) continue;
+    existingMaterialTitles.add(key);
+    autoMaterials.push({
+      id: generateId("mat"),
+      title: item.title,
+      subjectCategory: item.category,
+      type: mapResourceItemTypeToMaterialType(item.type),
+      status: "未开始",
+      progress: 0,
+      location: item.sourceHint,
+      note: `【${item.stage}阶段 · 自动推荐】${item.reason}`,
+      tags: [item.stage, item.type],
+      starred: item.category === "专业课",
+      updatedAt: today,
+    });
+  }
+  const nextMaterials = [...currentStudyState.materials, ...autoMaterials];
 
   // 如开启自动重排今日时间块，保留已完成时段，其余按新科目权重重新生成
   let nextDailyBlocks = currentStudyState.dailyBlocks;
@@ -228,10 +296,51 @@ export function buildSyncedPlanForGoal({
     nextStudyState: {
       ...currentStudyState,
       subjects: nextSubjects,
+      materials: nextMaterials,
       milestones: nextMilestones,
       dailyBlocks: nextDailyBlocks,
       activeGoal: nextGoal,
     },
-    summaryMessage: `已联动「${university.shortName} · ${major.code} ${major.name}」更新 ${nextSubjects.length} 门科目目标分（目标总分 ${cappedGoalTotal}）与学习规划`,
+    summaryMessage: `已联动「${university.shortName} · ${major.code} ${major.name}」更新 ${nextSubjects.length} 门科目目标分（目标总分 ${cappedGoalTotal}）${autoMaterials.length > 0 ? `并补充 ${autoMaterials.length} 份推荐书目` : ""}`,
   };
+}
+
+/** 按专业与可选院校一键生成待导入的学习资料条目列表（自动去重） */
+export function buildStudyMaterialsFromMajor(params: {
+  majorQuery: string;
+  degreeType?: Major["degreeType"];
+  schoolName?: string;
+  examPolitics?: string;
+  examEnglish?: string;
+  examMath?: string;
+  examMajor?: string;
+  customReferenceBooks?: string;
+  existingMaterials: StudyMaterial[];
+}): StudyMaterial[] {
+  const today = getTodayStr();
+  const items = buildRecommendedMaterialsForMajor(params);
+  const existingTitles = new Set(
+    params.existingMaterials.map((m) => m.title.trim().toLowerCase()),
+  );
+  const created: StudyMaterial[] = [];
+
+  for (const item of items) {
+    const key = item.title.trim().toLowerCase();
+    if (existingTitles.has(key)) continue;
+    existingTitles.add(key);
+    created.push({
+      id: generateId("mat"),
+      title: item.title,
+      subjectCategory: item.category,
+      type: mapResourceItemTypeToMaterialType(item.type),
+      status: "未开始",
+      progress: 0,
+      location: item.sourceHint,
+      note: `【${item.stage}阶段 · 推荐书单】${item.reason}`,
+      tags: [item.stage, item.type],
+      starred: item.category === "专业课",
+      updatedAt: today,
+    });
+  }
+  return created;
 }

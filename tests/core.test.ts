@@ -12,6 +12,25 @@ import { buildSyncEnvelope, parseSyncPayload, sanitizeWorkspaceForSync } from ".
 import { composeExtractedMockPaper, type TaggedExamQuestion } from "../src/utils/examPaperComposer";
 import { parseExistingQuestionsFromText } from "../src/utils/questionBankGenerator";
 import { evaluatePreliminaryScore, inferDisciplineKeyFromMajorCode } from "../src/utils/retestAdvisor";
+import { CHINA_UNIVERSITY_CATALOG } from "../src/db/chinaUniversityCatalog";
+import {
+  DISCIPLINE_CATEGORIES,
+  FLAT_MAJOR_DIRECTORY,
+  findMajorDirectoryEntry,
+  getMajorDirectoryStats,
+  searchMajorDirectory,
+} from "../src/db/majorDirectory";
+import {
+  buildRecommendedMaterialsForMajor,
+  MAJOR_KNOWLEDGE_BASE,
+} from "../src/db/majorKnowledgeBase";
+import {
+  doesUniversityOfferMajor,
+  findSchoolMajorRecord,
+  getUniversityMajorDbStats,
+} from "../src/db/universityMajorDb";
+import { buildStudyMaterialsFromMajor } from "../src/utils/planSync";
+import { deriveStep2FromProfile } from "../src/utils/schoolRecommender";
 
 test("parseExistingQuestionsFromText: 行内答案解析不截断后续题目，且支持文末集中答案", () => {
   const inlineText = `
@@ -234,4 +253,148 @@ test("appUpdater: 版本号比较、字节格式化与镜像端点拼接正确",
   const mirrored = buildUpdaterEndpoints("https://ghproxy.net");
   assert.equal(mirrored.length, 2);
   assert.ok(mirrored[0].startsWith("https://ghproxy.net/https://github.com/"));
+});
+
+test("majorDirectory: 800+ 标准专业代码无重复且覆盖全 14 门类，O(1) 检索精准命中", () => {
+  const stats = getMajorDirectoryStats();
+  assert.ok(FLAT_MAJOR_DIRECTORY.length >= 800, `实际专业数 ${FLAT_MAJOR_DIRECTORY.length}`);
+  assert.ok(stats.majorCount >= 800);
+  assert.equal(stats.disciplineCount, 14);
+
+  const uniqueCodes = new Set(FLAT_MAJOR_DIRECTORY.map((m) => m.code));
+  assert.equal(uniqueCodes.size, FLAT_MAJOR_DIRECTORY.length, "存在重复 6 位专业代码");
+
+  const coveredDisc = new Set(FLAT_MAJOR_DIRECTORY.map((m) => m.disciplineCode));
+  for (const d of DISCIPLINE_CATEGORIES) {
+    assert.ok(coveredDisc.has(d.code), `缺少门类 ${d.code} ${d.name}`);
+  }
+
+  const hits = searchMajorDirectory("085801", 8);
+  assert.ok(hits.length > 0);
+  assert.equal(hits[0].code, "085801");
+  assert.ok(hits[0].name.includes("电气"));
+
+  assert.equal(findMajorDirectoryEntry("135600")?.name, "美术与书法");
+  assert.equal(findMajorDirectoryEntry("140100")?.name, "集成电路科学与工程");
+  assert.equal(findMajorDirectoryEntry("065100")?.name, "博物馆");
+  assert.ok(findMajorDirectoryEntry("105101")?.name.includes("内科学"));
+});
+
+test("chinaUniversityCatalog & universityMajorDb: 450+ 校齐备无重复，360+ 精确档案与开校校验", () => {
+  assert.ok(CHINA_UNIVERSITY_CATALOG.length >= 450, `实际高校数 ${CHINA_UNIVERSITY_CATALOG.length}`);
+
+  const codeSet = new Set(CHINA_UNIVERSITY_CATALOG.map((u) => u.schoolCode));
+  const nameSet = new Set(CHINA_UNIVERSITY_CATALOG.map((u) => u.name));
+  assert.equal(codeSet.size, CHINA_UNIVERSITY_CATALOG.length, "存在重复高校代码");
+  assert.equal(nameSet.size, CHINA_UNIVERSITY_CATALOG.length, "存在重复高校名称");
+
+  const c985 = CHINA_UNIVERSITY_CATALOG.filter((u) => u.tags.includes("985")).length;
+  const c211 = CHINA_UNIVERSITY_CATALOG.filter((u) => u.tags.includes("211")).length;
+  const csyl = CHINA_UNIVERSITY_CATALOG.filter((u) => u.tags.includes("双一流")).length;
+  const provSet = new Set(CHINA_UNIVERSITY_CATALOG.map((u) => u.province));
+  assert.equal(c985, 39);
+  assert.ok(c211 >= 115, `211 数 ${c211}`);
+  assert.ok(csyl >= 145, `双一流数 ${csyl}`);
+  assert.equal(provSet.size, 31);
+
+  assert.ok(MAJOR_KNOWLEDGE_BASE.length >= 65, `知识库条目 ${MAJOR_KNOWLEDGE_BASE.length}`);
+
+  const t0 = performance.now();
+  const dbStats = getUniversityMajorDbStats();
+  const buildMs = performance.now() - t0;
+  assert.ok(buildMs < 500, `构库耗时过长: ${buildMs}ms`);
+  assert.ok(dbStats.universityCount >= 450);
+  assert.ok(dbStats.exactRecordCount >= 360, `精确记录数 ${dbStats.exactRecordCount}`);
+  assert.ok(dbStats.totalOfferingCount >= 8000, `总开设记录 ${dbStats.totalOfferingCount}`);
+
+  // 专业特征过滤：上财和央美均不开设临床医学
+  assert.equal(doesUniversityOfferMajor("上海财经大学", "105101 临床医学"), false);
+  assert.equal(doesUniversityOfferMajor("中央美术学院", "105101 临床医学"), false);
+  assert.equal(doesUniversityOfferMajor("中央美术学院", "135600 美术与书法"), true);
+
+  // 真实校×专业自命题科目与参考书校验
+  const tsinghuaEe = findSchoolMajorRecord("清华大学", "085801");
+  assert.ok(tsinghuaEe);
+  assert.ok(tsinghuaEe.examMajor.includes("827") || tsinghuaEe.examMajor.includes("电路"));
+  assert.ok(tsinghuaEe.referenceBooks.includes("电路"));
+
+  const ncepuEe = findSchoolMajorRecord("华北电力大学", "085801");
+  assert.ok(ncepuEe);
+  assert.ok(ncepuEe.examMajor.includes("811") || ncepuEe.examMajor.includes("813"));
+});
+
+test("schoolRecommender: 第 2 步专业推荐均附带推荐理由、参考书预览与开设校数量", () => {
+  const seed = createEmptyStudyState();
+  const res = deriveStep2FromProfile({
+    ...seed.userProfile,
+    undergradMajor: "电气工程及其自动化",
+    crossMajorMode: "same",
+  });
+  assert.ok(res.suggestedGroups.length >= 2);
+  for (const g of res.suggestedGroups) {
+    assert.ok((g.recommendReason ?? "").trim().length >= 8, `${g.label} 缺少推荐理由`);
+    assert.ok((g.recommendedBooksBrief ?? "").trim().length >= 4, `${g.label} 缺少参考书预览`);
+    assert.ok(typeof g.offeringSchoolCount === "number" && g.offeringSchoolCount > 0);
+  }
+
+  // 验证 30 项细分专业背景均不被前面大类关键词遮蔽
+  const histRes = deriveStep2FromProfile({
+    ...seed.userProfile,
+    undergradMajor: "历史学",
+    crossMajorMode: "same",
+  });
+  assert.equal(histRes.detectedTrackId, "history_phil");
+  assert.ok(histRes.suggestedGroups.some((g) => g.query.includes("065100")));
+
+  const oralRes = deriveStep2FromProfile({
+    ...seed.userProfile,
+    undergradMajor: "口腔医学",
+    crossMajorMode: "same",
+  });
+  assert.equal(oralRes.detectedTrackId, "pharmacy_oral_tcm");
+
+  const bmeRes = deriveStep2FromProfile({
+    ...seed.userProfile,
+    undergradMajor: "生物医学工程",
+    crossMajorMode: "same",
+  });
+  assert.equal(bmeRes.detectedTrackId, "bme_instrument_optics");
+
+  const peRes = deriveStep2FromProfile({
+    ...seed.userProfile,
+    undergradMajor: "体育教育",
+    crossMajorMode: "same",
+  });
+  assert.equal(peRes.detectedTrackId, "sports_pe");
+});
+
+test("majorKnowledgeBase & planSync: 推荐书单去重且生成合法 MaterialType 与 MaterialStatus", () => {
+  const raw = buildRecommendedMaterialsForMajor({
+    majorQuery: "085404 计算机技术",
+    degreeType: "专硕",
+    schoolName: "浙江大学",
+  });
+  assert.ok(raw.length >= 4);
+
+  const created = buildStudyMaterialsFromMajor({
+    majorQuery: "085404 计算机技术",
+    degreeType: "专硕",
+    schoolName: "浙江大学",
+    existingMaterials: [],
+  });
+  assert.equal(created.length, raw.length);
+  for (const m of created) {
+    assert.equal(m.status, "未开始");
+    assert.ok(["教材讲义", "历年真题", "网课视频", "考试大纲"].includes(m.type));
+    assert.ok(Array.isArray(m.tags) && m.tags.length > 0);
+  }
+
+  // 再次导入同一书单应自动去重为 0 条
+  const deduped = buildStudyMaterialsFromMajor({
+    majorQuery: "085404 计算机技术",
+    degreeType: "专硕",
+    schoolName: "浙江大学",
+    existingMaterials: created,
+  });
+  assert.equal(deduped.length, 0);
 });

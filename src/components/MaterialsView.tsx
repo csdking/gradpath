@@ -19,6 +19,11 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import {
+  getMajorDirectoryStats,
+  searchMajorDirectory,
+  type FlatMajorDirectoryItem,
+} from "../db/majorDirectory";
+import {
   generateId,
   isTauriRuntime,
   openExternalUrl,
@@ -43,6 +48,18 @@ interface MaterialsViewProps {
   onRequestDeleteMaterial: (material: StudyMaterial) => void;
   onOpenResourceSearch?: () => void;
   onOpenSmartComposer?: (localPdfPath?: string, materialTitle?: string) => void;
+  activeGoalLabel?: string;
+  activeGoalMajorQuery?: string;
+  activeGoalSchoolName?: string;
+  activeGoalReferenceBooks?: string;
+  activeGoalExamMajor?: string;
+  onImportRecommendedMaterials?: (params: {
+    majorQuery: string;
+    degreeType?: "学硕" | "专硕";
+    schoolName?: string;
+    customReferenceBooks?: string;
+    examMajor?: string;
+  }) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -74,6 +91,12 @@ export function MaterialsView({
   onRequestDeleteMaterial,
   onOpenResourceSearch,
   onOpenSmartComposer,
+  activeGoalLabel,
+  activeGoalMajorQuery,
+  activeGoalSchoolName,
+  activeGoalReferenceBooks,
+  activeGoalExamMajor,
+  onImportRecommendedMaterials,
   onNotify,
 }: MaterialsViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -84,6 +107,14 @@ export function MaterialsView({
     editing?: StudyMaterial;
   }>({ open: false });
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [importPanelOpen, setImportPanelOpen] = useState(false);
+  const [importMajorQuery, setImportMajorQuery] = useState(activeGoalMajorQuery ?? "");
+
+  const majorStats = useMemo(() => getMajorDirectoryStats(), []);
+  const importMajorSuggestions = useMemo<FlatMajorDirectoryItem[]>(
+    () => searchMajorDirectory(importMajorQuery, 8),
+    [importMajorQuery],
+  );
 
   const summary = useMemo(() => {
     const learning = materials.filter((m) => m.status === "学习中").length;
@@ -166,6 +197,38 @@ export function MaterialsView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          {onImportRecommendedMaterials && (
+            <button
+              type="button"
+              onClick={() => {
+                if (activeGoalMajorQuery && !importPanelOpen) {
+                  onImportRecommendedMaterials({
+                    majorQuery: activeGoalMajorQuery,
+                    schoolName: activeGoalSchoolName,
+                    customReferenceBooks: activeGoalReferenceBooks,
+                    examMajor: activeGoalExamMajor,
+                  });
+                } else {
+                  setImportPanelOpen((prev) => !prev);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
+            >
+              <BookMarked className="h-4 w-4" />
+              {activeGoalMajorQuery
+                ? `一键导入推荐书单（${activeGoalLabel || activeGoalMajorQuery}）`
+                : "一键导入专业推荐书单"}
+            </button>
+          )}
+          {onImportRecommendedMaterials && activeGoalMajorQuery && (
+            <button
+              type="button"
+              onClick={() => setImportPanelOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
+            >
+              按其他专业导入
+            </button>
+          )}
           {onOpenSmartComposer && (
             <button
               type="button"
@@ -196,6 +259,76 @@ export function MaterialsView({
           </button>
         </div>
       </div>
+
+      {/* 按专业定位一键导入推荐书单内联面板 */}
+      {onImportRecommendedMaterials && importPanelOpen && (
+        <div className="mt-4 rounded-2xl border border-amber-200/80 bg-amber-50/40 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-bold text-slate-900">
+                按考研专业一键生成核心推荐书单（含公共课 + 专业课参考书，自动去重）
+              </div>
+              <div className="mt-0.5 text-xs text-slate-500">
+                支持从 {majorStats.majorCount} 个标准 6 位考研专业代码中搜索定位后一键导入
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setImportPanelOpen(false)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-white hover:text-slate-600"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <input
+              value={importMajorQuery}
+              onChange={(e) => setImportMajorQuery(e.target.value)}
+              placeholder="输入 6 位代码或专业名，如 085404 计算机技术、085801 电气工程、025100 金融"
+              className="min-w-[260px] flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (!importMajorQuery.trim()) {
+                  onNotify?.("请先输入或点选下方的目标考研专业代码");
+                  return;
+                }
+                onImportRecommendedMaterials({
+                  majorQuery: importMajorQuery.trim(),
+                });
+                setImportPanelOpen(false);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              立即导入该专业书单
+            </button>
+          </div>
+          {importMajorSuggestions.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {importMajorSuggestions.map((item) => (
+                <button
+                  key={item.code}
+                  type="button"
+                  onClick={() => {
+                    onImportRecommendedMaterials({
+                      majorQuery: `${item.code} ${item.name}`,
+                      degreeType: item.degreeType,
+                    });
+                    setImportPanelOpen(false);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <span className="font-mono font-bold text-indigo-600">{item.code}</span>
+                  <span className="font-medium">{item.name}</span>
+                  <span className="text-[10px] text-slate-400">({item.degreeType})</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 4 个核心统计卡 */}
       <div className="mt-5 grid grid-cols-2 gap-4 lg:grid-cols-4">

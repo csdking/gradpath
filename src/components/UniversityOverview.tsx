@@ -135,7 +135,7 @@ export function UniversityOverview({
   ];
 
   return (
-    <div className="mx-auto max-w-7xl px-7 py-6">
+    <div className="mx-auto max-w-7xl px-6 py-5 lg:px-8">
       {/* 顶部标题与主操作 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -169,7 +169,7 @@ export function UniversityOverview({
         <div className="flex items-center gap-2.5">
           <Info className="h-4 w-4 shrink-0 text-amber-600" />
           <span>
-            当前内置 16 所代表性高校（含真实校徽）为<strong>示范样例数据</strong>，实际报考请以各校研招网最新官方公告为准，支持随时编辑、自动获取或导入导出分享。
+            当前收录 {universities.length} 所各层次参考高校为<strong>参考样例数据</strong>（覆盖 985/211/双非强势/省属一本/公办本科及 A/B 区），实际报考请以各校研招网最新官方公告为准，支持随时编辑、自动获取或导入导出分享。
           </span>
         </div>
         {missingSeedCount > 0 && onMergeSeedUniversities && (

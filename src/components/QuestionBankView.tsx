@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  Award,
   BookMarked,
   BookOpenCheck,
   Bot,
@@ -11,7 +12,9 @@ import {
   Copy,
   Cpu,
   Download,
+  FileDown,
   FileText,
+  Flag,
   FolderPlus,
   Globe,
   ImagePlus,
@@ -23,6 +26,7 @@ import {
   RotateCcw,
   Shuffle,
   Sparkles,
+  Timer,
   Trash2,
   Upload,
   X,
@@ -51,6 +55,7 @@ import {
   SUBJECT_CATEGORIES,
   type AiConfig,
   type MistakeItem,
+  type PastPaperRecord,
   type StudyMaterial,
   type SubjectCategory,
 } from "../types/study";
@@ -62,6 +67,7 @@ import {
   type ExtractedOutlineItem,
   type ExtractedPdfQuestionSlice,
 } from "../utils/materialExtractor";
+import { exportExamPaperPdf } from "../utils/examPaperPdfExport";
 import {
   downloadRemoteBankPack,
   fetchRemoteManifest,
@@ -69,6 +75,7 @@ import {
   parseImportedBankJson,
   serializeBankPack,
 } from "../utils/questionBankGenerator";
+import { ExamPaperComposerPanel } from "./ExamPaperComposerPanel";
 
 interface QuestionBankViewProps {
   questionBanks: QuestionBankPack[];
@@ -77,28 +84,70 @@ interface QuestionBankViewProps {
   materials: StudyMaterial[];
   mistakes: MistakeItem[];
   aiConfig: AiConfig;
+  incomingDraft?: {
+    id: string;
+    title: string;
+    subjectCategory: SubjectCategory | "通用";
+    referenceText: string;
+    outlineText?: string;
+  } | null;
+  onConsumeIncomingDraft?: () => void;
+  pendingSubTabToken?: {
+    id: string;
+    tab: BankSubTab;
+    localPdfPath?: string;
+    materialTitle?: string;
+  } | null;
+  onConsumeSubTabToken?: () => void;
   onChangeQuestionBanks: (next: QuestionBankPack[], toastMsg?: string) => void;
   onChangeQuestionAttempts: (next: Record<string, QuestionAttempt>) => void;
   onChangeRemoteSources: (next: RemoteBankSource[], toastMsg?: string) => void;
   onRequestDeleteBank: (pack: QuestionBankPack) => void;
-  onAddMistakeFromQuestion: (q: BankQuestion, bankTitle: string) => void;
+  onAddMistakeFromQuestion: (
+    q: BankQuestion,
+    bankTitle: string,
+    customNote?: string,
+  ) => void;
+  onBatchAddMistakes?: (
+    questions: BankQuestion[],
+    bankTitle: string,
+    notesByQuestionId?: Record<string, string>,
+  ) => number;
+  onRecordMockExamPaper?: (record: Omit<PastPaperRecord, "id">) => void;
   onOpenAiConfig: () => void;
   onNotify: (msg: string) => void;
 }
 
-type BankSubTab = "practice" | "generate" | "sync";
+export type BankSubTab = "practice" | "compose" | "generate" | "sync";
 
 interface PracticeSession {
   bank: QuestionBankPack;
-  mode: "sequential" | "random" | "wrong_only";
+  mode: "sequential" | "random" | "wrong_only" | "mock_exam";
   instantFeedback: boolean;
   questions: BankQuestion[];
   currentIndex: number;
   answers: Record<string, string>;
   checkedIds: Record<string, boolean>;
   shortMastered: Record<string, boolean>;
+  flaggedIds: Record<string, boolean>;
+  notes: Record<string, string>;
+  timeLimitSec: number | null;
   submitted: boolean;
   elapsedSec: number;
+  batchImportedMistakes?: boolean;
+  examLoggedToPastPaper?: boolean;
+}
+
+function getRecommendedMockMinutes(qCount: number): number {
+  if (qCount <= 10) return 15;
+  if (qCount <= 25) return 45;
+  if (qCount <= 45) return 90;
+  return 120;
+}
+
+function getSubjectFullScore(category: SubjectCategory | "通用"): number {
+  if (category === "政治" || category === "英语") return 100;
+  return 150;
 }
 
 const ORIGIN_META: Record<QuestionBankOrigin, { label: string; cls: string }> = {
@@ -157,11 +206,17 @@ export function QuestionBankView({
   materials,
   mistakes,
   aiConfig,
+  incomingDraft,
+  onConsumeIncomingDraft,
+  pendingSubTabToken,
+  onConsumeSubTabToken,
   onChangeQuestionBanks,
   onChangeQuestionAttempts,
   onChangeRemoteSources,
   onRequestDeleteBank,
   onAddMistakeFromQuestion,
+  onBatchAddMistakes,
+  onRecordMockExamPaper,
   onOpenAiConfig,
   onNotify,
 }: QuestionBankViewProps) {
@@ -172,8 +227,19 @@ export function QuestionBankView({
   const [originFilter, setOriginFilter] = useState<QuestionBankOrigin | "全部">("全部");
   const [instantFeedbackDefault, setInstantFeedbackDefault] = useState(true);
 
-  // 刷题工作台会话
+  // 刷题工作台与限时模考/PDF 导出弹窗
   const [session, setSession] = useState<PracticeSession | null>(null);
+  const [mockSetupModal, setMockSetupModal] = useState<{
+    pack: QuestionBankPack;
+    minutes: number;
+    shuffle: boolean;
+  } | null>(null);
+  const [pdfExportModal, setPdfExportModal] = useState<{
+    pack: QuestionBankPack;
+    includeAnswers: boolean;
+    durationMinutes: number;
+  } | null>(null);
+  const [exportingCardPdf, setExportingCardPdf] = useState(false);
 
   useEffect(() => {
     if (!session || session.submitted) return;
@@ -207,6 +273,9 @@ export function QuestionBankView({
   const [selectedChapterIds, setSelectedChapterIds] = useState<string[]>([]);
   const [manualOutlineText, setManualOutlineText] = useState("");
   const [referenceText, setReferenceText] = useState("");
+  const [referenceSourceKind, setReferenceSourceKind] = useState<
+    "pdf" | "web" | "manual"
+  >("manual");
   const [uploadedImages, setUploadedImages] = useState<string[]>([]);
   const [pdfQuestionSlices, setPdfQuestionSlices] = useState<
     ExtractedPdfQuestionSlice[]
@@ -214,11 +283,59 @@ export function QuestionBankView({
   const [previewQuestionImg, setPreviewQuestionImg] = useState<string | null>(null);
 
   useModalEscape(() => {
-    if (previewQuestionImg) setPreviewQuestionImg(null);
+    if (previewQuestionImg) {
+      setPreviewQuestionImg(null);
+      return;
+    }
+    if (pdfExportModal) {
+      setPdfExportModal(null);
+      return;
+    }
+    if (mockSetupModal) {
+      setMockSetupModal(null);
+    }
   });
 
   const [genTitle, setGenTitle] = useState("");
   const [genSubject, setGenSubject] = useState<SubjectCategory>("专业课");
+
+  useEffect(() => {
+    if (!incomingDraft) return;
+    setSubTab("generate");
+    setSourceInputTab("outline");
+    setPdfMeta(null);
+    setGenTitle(incomingDraft.title);
+    setGenSubject(
+      incomingDraft.subjectCategory === "通用"
+        ? "专业课"
+        : incomingDraft.subjectCategory,
+    );
+    setReferenceText(incomingDraft.referenceText);
+    setReferenceSourceKind("web");
+    if (incomingDraft.outlineText) {
+      setManualOutlineText(incomingDraft.outlineText);
+    }
+    onConsumeIncomingDraft?.();
+  }, [incomingDraft?.id]);
+
+  const [incomingComposerPdf, setIncomingComposerPdf] = useState<{
+    id: string;
+    filePath: string;
+    title?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!pendingSubTabToken) return;
+    setSubTab(pendingSubTabToken.tab);
+    if (pendingSubTabToken.localPdfPath) {
+      setIncomingComposerPdf({
+        id: pendingSubTabToken.id,
+        filePath: pendingSubTabToken.localPdfPath,
+        title: pendingSubTabToken.materialTitle,
+      });
+    }
+    onConsumeSubTabToken?.();
+  }, [pendingSubTabToken?.id]);
   const [genCount, setGenCount] = useState(8);
   const [genDifficulty, setGenDifficulty] = useState<QuestionDifficulty>("medium");
   const [genTypes, setGenTypes] = useState<QuestionType[]>([
@@ -327,8 +444,45 @@ export function QuestionBankView({
       answers: {},
       checkedIds: {},
       shortMastered: {},
+      flaggedIds: {},
+      notes: {},
+      timeLimitSec: null,
       submitted: false,
       elapsedSec: 0,
+    });
+    setSubTab("practice");
+  };
+
+  const startMockExam = (
+    pack: QuestionBankPack,
+    minutes: number,
+    shuffle: boolean,
+  ) => {
+    const list = [...pack.questions];
+    if (shuffle) {
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [list[i], list[j]] = [list[j], list[i]];
+      }
+    }
+    const safeMinutes = Math.max(5, Math.min(240, Math.round(minutes) || 60));
+    setMockSetupModal(null);
+    setSession({
+      bank: pack,
+      mode: "mock_exam",
+      instantFeedback: false,
+      questions: list,
+      currentIndex: 0,
+      answers: {},
+      checkedIds: {},
+      shortMastered: {},
+      flaggedIds: {},
+      notes: {},
+      timeLimitSec: safeMinutes * 60,
+      submitted: false,
+      elapsedSec: 0,
+      batchImportedMistakes: false,
+      examLoggedToPastPaper: false,
     });
     setSubTab("practice");
   };
@@ -411,8 +565,8 @@ export function QuestionBankView({
     recordAttemptForQuestions(nextSession, [q]);
   };
 
-  const handleSubmitFullSession = () => {
-    if (!session) return;
+  const handleSubmitFullSession = (autoTimeout = false) => {
+    if (!session || session.submitted) return;
     const checkedAll: Record<string, boolean> = {};
     session.questions.forEach((q) => {
       checkedAll[q.id] = true;
@@ -424,7 +578,23 @@ export function QuestionBankView({
     };
     setSession(nextSession);
     recordAttemptForQuestions(nextSession, session.questions);
+    if (autoTimeout) {
+      onNotify("模考时间已到，系统已自动交卷并生成成绩报告");
+    }
   };
+
+  useEffect(() => {
+    if (
+      !session ||
+      session.submitted ||
+      session.timeLimitSec === null ||
+      session.elapsedSec < session.timeLimitSec
+    ) {
+      return;
+    }
+    handleSubmitFullSession(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.elapsedSec, session?.submitted, session?.timeLimitSec]);
 
   const handleExportPackJson = (pack: QuestionBankPack) => {
     const jsonText = serializeBankPack(pack);
@@ -465,6 +635,7 @@ export function QuestionBankView({
       }
       if (result.extractedText) {
         setReferenceText(result.extractedText);
+        setReferenceSourceKind("pdf");
       }
       if (pdfMode === "parse_existing") {
         setParseExistingTextMode(true);
@@ -745,9 +916,59 @@ export function QuestionBankView({
       );
     }).length;
 
+    const isMockMode = session.mode === "mock_exam";
+    const remainingSec =
+      session.timeLimitSec !== null
+        ? Math.max(0, session.timeLimitSec - session.elapsedSec)
+        : null;
+    const isTimeWarning = remainingSec !== null && remainingSec <= 300 && !session.submitted;
+    const flaggedCount = session.questions.filter((q) => session.flaggedIds[q.id]).length;
+    const wrongQuestions = session.submitted
+      ? session.questions.filter(
+          (q) =>
+            !isQuestionAnswerCorrect(
+              q,
+              session.answers[q.id] ?? "",
+              session.shortMastered[q.id],
+            ),
+        )
+      : [];
+    const sessionAccuracyPct =
+      session.questions.length > 0
+        ? Math.round((totalCorrectCount / session.questions.length) * 100)
+        : 0;
+    const fullScore = getSubjectFullScore(session.bank.subjectCategory);
+    const scaledScore = Math.round((sessionAccuracyPct / 100) * fullScore);
+    const typeBreakdown = (["single", "multiple", "short"] as const)
+      .map((t) => {
+        const items = session.questions.filter((q) => q.type === t);
+        if (items.length === 0) return null;
+        const okCount = items.filter((q) =>
+          isQuestionAnswerCorrect(
+            q,
+            session.answers[q.id] ?? "",
+            session.shortMastered[q.id],
+          ),
+        ).length;
+        return {
+          type: t,
+          label: TYPE_LABEL[t],
+          total: items.length,
+          correct: okCount,
+          pct: Math.round((okCount / items.length) * 100),
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+
+    const avgSecPerQuestion =
+      session.questions.length > 0
+        ? Math.max(1, Math.round(session.elapsedSec / session.questions.length))
+        : 0;
+    const currFlagged = Boolean(session.flaggedIds[currQ.id]);
+
     return (
       <div className="mx-auto max-w-5xl space-y-5 p-6 md:p-8">
-        {/* 刷题顶栏 */}
+        {/* 刷题 / 模考顶栏 */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-5 py-3.5 shadow-xs">
           <div className="flex min-w-0 items-center gap-3">
             <button
@@ -759,35 +980,60 @@ export function QuestionBankView({
               返回题库列表
             </button>
             <div className="min-w-0">
-              <h2 className="truncate text-sm font-bold text-slate-900">
-                {session.bank.title}
-              </h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate text-sm font-bold text-slate-900">
+                  {session.bank.title}
+                </h2>
+                {isMockMode && (
+                  <span className="rounded-md bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 border border-rose-200">
+                    限时模考
+                  </span>
+                )}
+              </div>
               <div className="text-[11px] text-slate-500">
-                {session.mode === "random"
-                  ? "随机抽题"
-                  : session.mode === "wrong_only"
-                    ? "错题重练"
-                    : "顺序刷题"}{" "}
+                {session.mode === "mock_exam"
+                  ? "全真计时模考（统一判分）"
+                  : session.mode === "random"
+                    ? "随机抽题"
+                    : session.mode === "wrong_only"
+                      ? "错题重练"
+                      : "顺序刷题"}{" "}
                 · 第 {session.currentIndex + 1} / {session.questions.length} 题
+                {flaggedCount > 0 ? ` · 待查 ${flaggedCount} 题` : ""}
               </div>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-3">
-            <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs font-semibold text-slate-700">
-              <Clock className="h-3.5 w-3.5 text-indigo-600" />
-              {formatDuration(session.elapsedSec)}
-            </span>
+          <div className="flex shrink-0 items-center gap-2.5">
+            {remainingSec !== null ? (
+              <span
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-xs font-bold ${
+                  isTimeWarning
+                    ? "animate-pulse bg-rose-100 text-rose-700"
+                    : "bg-indigo-50 text-indigo-700"
+                }`}
+              >
+                <Timer className="h-3.5 w-3.5" />
+                {session.submitted
+                  ? `用时 ${formatDuration(session.elapsedSec)}`
+                  : `剩余 ${formatDuration(remainingSec)}`}
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs font-semibold text-slate-700">
+                <Clock className="h-3.5 w-3.5 text-indigo-600" />
+                {formatDuration(session.elapsedSec)}
+              </span>
+            )}
 
             {session.submitted ? (
               <span className="rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
                 本次答对 {totalCorrectCount} / {session.questions.length} 题（
-                {Math.round((totalCorrectCount / session.questions.length) * 100)}%）
+                {sessionAccuracyPct}%）
               </span>
             ) : (
               <button
                 type="button"
-                onClick={handleSubmitFullSession}
+                onClick={() => handleSubmitFullSession(false)}
                 className="rounded-xl bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-indigo-700"
               >
                 交卷并统一判分（已做 {totalAnswered}/{session.questions.length}）
@@ -796,41 +1042,226 @@ export function QuestionBankView({
           </div>
         </div>
 
-        {/* 题号圆点矩阵 */}
-        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white px-5 py-3 shadow-xs">
-          <span className="mr-2 text-xs font-medium text-slate-500">题号导航：</span>
-          {session.questions.map((q, idx) => {
-            const isCurr = idx === session.currentIndex;
-            const isDone = session.submitted || Boolean(session.checkedIds[q.id]);
-            const ok = isQuestionAnswerCorrect(
-              q,
-              session.answers[q.id] ?? "",
-              session.shortMastered[q.id],
-            );
-            const hasAns = (session.answers[q.id] ?? "").trim().length > 0;
+        {/* 交卷后的整卷成绩诊断报告卡 */}
+        {session.submitted && (
+          <div className="rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/70 p-5 shadow-xs">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Award className="h-5 w-5 text-indigo-600" />
+                  <h3 className="text-base font-bold text-slate-900">
+                    {isMockMode ? "限时模考成绩诊断报告" : "本轮刷题整卷成绩单"}
+                  </h3>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  共 {session.questions.length} 题，答对 {totalCorrectCount} 题，总耗时{" "}
+                  {formatDuration(session.elapsedSec)}（均题 {avgSecPerQuestion} 秒）
+                  {wrongQuestions.length > 0
+                    ? `；有 ${wrongQuestions.length} 道薄弱/错题可一键入错题本`
+                    : "；全卷无错题"}
+                </p>
+              </div>
 
-            let cls = "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100";
-            if (isDone) {
-              cls = ok
-                ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                : "border-rose-300 bg-rose-50 text-rose-700";
-            } else if (hasAns) {
-              cls = "border-indigo-300 bg-indigo-50 text-indigo-700";
-            }
+              <div className="flex items-center gap-3">
+                <div className="rounded-xl border border-indigo-200 bg-white px-4 py-2 text-center">
+                  <div className="text-[10px] font-medium text-slate-400">
+                    折算{session.bank.subjectCategory === "通用" ? "专业课" : session.bank.subjectCategory}分
+                  </div>
+                  <div className="text-lg font-extrabold text-indigo-700">
+                    {scaledScore}
+                    <span className="text-xs font-medium text-slate-400"> / {fullScore}</span>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-emerald-200 bg-white px-4 py-2 text-center">
+                  <div className="text-[10px] font-medium text-slate-400">总正确率</div>
+                  <div className="text-lg font-extrabold text-emerald-700">
+                    {sessionAccuracyPct}%
+                  </div>
+                </div>
+              </div>
+            </div>
 
-            return (
-              <button
-                key={q.id}
-                type="button"
-                onClick={() => setSession({ ...session, currentIndex: idx })}
-                className={`flex h-7 w-7 items-center justify-center rounded-lg border text-xs font-bold transition ${cls} ${
-                  isCurr ? "ring-2 ring-indigo-500" : ""
-                }`}
-              >
-                {idx + 1}
-              </button>
-            );
-          })}
+            {/* 题型得分明细 */}
+            <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+              {typeBreakdown.map((item) => (
+                <div
+                  key={item.type}
+                  className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between font-semibold text-slate-700">
+                    <span>{item.label}</span>
+                    <span>
+                      {item.correct}/{item.total}（{item.pct}%）
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className={`h-full rounded-full ${
+                        item.pct >= 80
+                          ? "bg-emerald-500"
+                          : item.pct >= 60
+                            ? "bg-indigo-500"
+                            : "bg-rose-500"
+                      }`}
+                      style={{ width: `${item.pct}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* 闭环快捷操作：批量导错题 + 记入台账 */}
+            <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-indigo-100 pt-3">
+              {onBatchAddMistakes && wrongQuestions.length > 0 && (
+                <button
+                  type="button"
+                  disabled={session.batchImportedMistakes}
+                  onClick={() => {
+                    const added = onBatchAddMistakes(
+                      wrongQuestions,
+                      session.bank.title,
+                      session.notes,
+                    );
+                    setSession((prev) =>
+                      prev ? { ...prev, batchImportedMistakes: true } : prev,
+                    );
+                    if (added > 0) {
+                      onNotify(`已批量收录 ${added} 道错题到错题本并安排明日首次复习`);
+                    } else {
+                      onNotify("本卷错题均已在错题本中，无需重复收录");
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                    session.batchImportedMistakes
+                      ? "bg-slate-200 text-slate-500"
+                      : "bg-amber-500 text-white hover:bg-amber-600"
+                  }`}
+                >
+                  <BookMarked className="h-3.5 w-3.5" />
+                  {session.batchImportedMistakes
+                    ? "已批量收入错题本"
+                    : `一键导入本卷错题到错题本（${wrongQuestions.length} 题）`}
+                </button>
+              )}
+
+              {onRecordMockExamPaper && (
+                <button
+                  type="button"
+                  disabled={session.examLoggedToPastPaper}
+                  onClick={() => {
+                    const category: SubjectCategory =
+                      session.bank.subjectCategory === "通用"
+                        ? "专业课"
+                        : session.bank.subjectCategory;
+                    const minutesUsed = Math.max(1, Math.round(session.elapsedSec / 60));
+                    onRecordMockExamPaper({
+                      subjectCategory: category,
+                      year: new Date().getFullYear(),
+                      paperName: `${isMockMode ? "模考" : "整卷"} · ${session.bank.title}`,
+                      round: "一刷",
+                      score: scaledScore,
+                      fullScore,
+                      durationMin: minutesUsed,
+                      date: getTodayStr(),
+                      mistakeCount: wrongQuestions.length,
+                      note: `答对 ${totalCorrectCount}/${session.questions.length} 题（正确率 ${sessionAccuracyPct}%）`,
+                    });
+                    setSession((prev) =>
+                      prev ? { ...prev, examLoggedToPastPaper: true } : prev,
+                    );
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition ${
+                    session.examLoggedToPastPaper
+                      ? "bg-slate-200 text-slate-500"
+                      : "border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50"
+                  }`}
+                >
+                  <Award className="h-3.5 w-3.5" />
+                  {session.examLoggedToPastPaper
+                    ? "已计入真题/模考台账"
+                    : `同步计入真题/模考台账（${scaledScore}/${fullScore}）`}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 全卷答题卡矩阵 */}
+        <div className="rounded-2xl border border-slate-200/80 bg-white px-5 py-3.5 shadow-xs">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-slate-700">
+              全卷答题卡（已做 {totalAnswered}/{session.questions.length}
+              {flaggedCount > 0 ? ` · 待查 ${flaggedCount}` : ""}）
+            </span>
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded border border-slate-300 bg-slate-50" />
+                未答
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded border border-indigo-300 bg-indigo-50" />
+                已答
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+                待查标星
+              </span>
+              {session.submitted && (
+                <>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2.5 w-2.5 rounded border border-emerald-300 bg-emerald-50" />
+                    对
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="h-2.5 w-2.5 rounded border border-rose-300 bg-rose-50" />
+                    错
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {session.questions.map((q, idx) => {
+              const isCurr = idx === session.currentIndex;
+              const isDone = session.submitted || Boolean(session.checkedIds[q.id]);
+              const ok = isQuestionAnswerCorrect(
+                q,
+                session.answers[q.id] ?? "",
+                session.shortMastered[q.id],
+              );
+              const hasAns = (session.answers[q.id] ?? "").trim().length > 0;
+              const flagged = Boolean(session.flaggedIds[q.id]);
+
+              let cls = "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100";
+              if (isDone) {
+                cls = ok
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                  : "border-rose-300 bg-rose-50 text-rose-700";
+              } else if (hasAns) {
+                cls = "border-indigo-300 bg-indigo-50 text-indigo-700";
+              }
+
+              return (
+                <button
+                  key={q.id}
+                  type="button"
+                  onClick={() => setSession({ ...session, currentIndex: idx })}
+                  className={`relative flex h-7 w-7 items-center justify-center rounded-lg border text-xs font-bold transition ${cls} ${
+                    isCurr ? "ring-2 ring-indigo-500" : ""
+                  }`}
+                >
+                  {idx + 1}
+                  {flagged && (
+                    <span
+                      title="已标记待查"
+                      className="absolute -top-1 -right-1 h-2.5 w-2.5 rounded-full border border-white bg-amber-500"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         {/* 当前题卡 */}
@@ -847,9 +1278,33 @@ export function QuestionBankView({
                 难度：{DIFFICULTY_LABEL[currQ.difficulty]}
               </span>
             </div>
-            {currQ.sourceRef && (
-              <span className="text-[11px] text-slate-400">来源：{currQ.sourceRef}</span>
-            )}
+            <div className="flex items-center gap-2">
+              {currQ.sourceRef && (
+                <span className="text-[11px] text-slate-400">来源：{currQ.sourceRef}</span>
+              )}
+              {!session.submitted && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSession({
+                      ...session,
+                      flaggedIds: {
+                        ...session.flaggedIds,
+                        [currQ.id]: !currFlagged,
+                      },
+                    })
+                  }
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                    currFlagged
+                      ? "border-amber-300 bg-amber-50 text-amber-800"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  <Flag className="h-3 w-3" />
+                  {currFlagged ? "已标待查" : "标记待查"}
+                </button>
+              )}
+            </div>
           </div>
 
           {currQ.imageDataUrl && (
@@ -907,14 +1362,20 @@ export function QuestionBankView({
                 className="w-full rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
               />
               {!currChecked ? (
-                <button
-                  type="button"
-                  onClick={() => handleCheckSingleQuestion(currQ)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
-                >
-                  <BookOpenCheck className="h-3.5 w-3.5" />
-                  展开参考要点并核对
-                </button>
+                session.mode !== "mock_exam" ? (
+                  <button
+                    type="button"
+                    onClick={() => handleCheckSingleQuestion(currQ)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    <BookOpenCheck className="h-3.5 w-3.5" />
+                    展开参考要点并核对
+                  </button>
+                ) : (
+                  <div className="text-[11px] text-slate-400">
+                    限时模考进行中：请先写下答案要点，交卷后统一展开参考要点并自评
+                  </div>
+                )
               ) : (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-medium text-slate-500">自评结果：</span>
@@ -1028,7 +1489,13 @@ export function QuestionBankView({
                 <button
                   type="button"
                   disabled={alreadyInMistakes}
-                  onClick={() => onAddMistakeFromQuestion(currQ, session.bank.title)}
+                  onClick={() =>
+                    onAddMistakeFromQuestion(
+                      currQ,
+                      session.bank.title,
+                      session.notes[currQ.id],
+                    )
+                  }
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
                     alreadyInMistakes
                       ? "bg-slate-200 text-slate-500"
@@ -1049,6 +1516,28 @@ export function QuestionBankView({
               <div className="mt-2.5 text-xs leading-relaxed text-slate-700">
                 <span className="font-bold text-slate-900">解析与思路：</span>
                 {currQ.analysis}
+              </div>
+
+              <div className="mt-3 border-t border-slate-200/80 pt-3">
+                <label className="block text-[11px] font-semibold text-slate-600">
+                  随手思路笔记（点击「一键加入错题本」时将自动带入错题笔记）
+                </label>
+                <input
+                  type="text"
+                  value={session.notes[currQ.id] ?? ""}
+                  onChange={(e) =>
+                    setSession((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            notes: { ...prev.notes, [currQ.id]: e.target.value },
+                          }
+                        : prev,
+                    )
+                  }
+                  placeholder="记下自己的卡壳点、公式易错细节或秒杀口诀..."
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-indigo-500 focus:outline-none"
+                />
               </div>
             </div>
           )}
@@ -1108,7 +1597,7 @@ export function QuestionBankView({
 
   // ================= 主界面（3 个标签页） =================
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-6 md:p-8">
+    <div className="mx-auto max-w-7xl space-y-6 px-6 py-5 lg:px-8">
       {/* 页头 */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -1127,6 +1616,7 @@ export function QuestionBankView({
           {(
             [
               { id: "practice", label: `我的题库 (${questionBanks.length})` },
+              { id: "compose", label: "智能组卷（拼卷 / AI 仿写）" },
               { id: "generate", label: "从个人资料生成专属题库" },
               { id: "sync", label: "导入导出 & 在线题库订阅" },
             ] as const
@@ -1238,6 +1728,22 @@ export function QuestionBankView({
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
+                            onClick={() =>
+                              setPdfExportModal({
+                                pack,
+                                includeAnswers: true,
+                                durationMinutes: getRecommendedMockMinutes(
+                                  pack.questions.length,
+                                ),
+                              })
+                            }
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-indigo-600"
+                            title="导出 A4 笔试试卷（PDF）"
+                          >
+                            <FileDown className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleExportPackJson(pack)}
                             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-indigo-600"
                             title="导出为标准 .json 题库包"
@@ -1322,6 +1828,20 @@ export function QuestionBankView({
                         <RotateCcw className="h-3.5 w-3.5" />
                         错题/未刷 ({stats.wrongOrTodo})
                       </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setMockSetupModal({
+                            pack,
+                            minutes: getRecommendedMockMinutes(pack.questions.length),
+                            shuffle: false,
+                          })
+                        }
+                        className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 whitespace-nowrap hover:bg-rose-100"
+                      >
+                        <Timer className="h-3.5 w-3.5" />
+                        限时模考
+                      </button>
                     </div>
                   </div>
                 );
@@ -1331,7 +1851,33 @@ export function QuestionBankView({
         </div>
       )}
 
-      {/* Tab 2：从个人资料生成专属题库 */}
+      {/* Tab 2：智能组卷（真题抽题拼卷 & AI 规律仿真模拟卷） */}
+      {subTab === "compose" && (
+        <ExamPaperComposerPanel
+          questionBanks={questionBanks}
+          questionAttempts={questionAttempts}
+          aiConfig={aiConfig}
+          incomingLocalPdf={incomingComposerPdf}
+          onConsumeIncomingLocalPdf={() => setIncomingComposerPdf(null)}
+          onSavePaperPack={(pack, toastMsg) => {
+            onChangeQuestionBanks(
+              [pack, ...questionBanks],
+              toastMsg || `已保存模拟试卷「${pack.title}」`,
+            );
+          }}
+          onSaveAndStartMock={(pack, minutes) => {
+            onChangeQuestionBanks(
+              [pack, ...questionBanks],
+              `已保存模拟卷「${pack.title}」并开启 ${minutes} 分钟限时模考`,
+            );
+            startMockExam(pack, minutes, false);
+          }}
+          onOpenAiConfig={onOpenAiConfig}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* Tab 3：从个人资料生成专属题库 */}
       {subTab === "generate" && (
         <div
           className="grid grid-cols-1 gap-6 lg:grid-cols-12"
@@ -1646,8 +2192,25 @@ export function QuestionBankView({
 
             {referenceText && (
               <details className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 text-xs">
-                <summary className="cursor-pointer font-semibold text-slate-700">
-                  已提取 PDF 正文参考片段（共 {referenceText.length} 字，点击预览）
+                <summary className="flex cursor-pointer items-center justify-between gap-2 font-semibold text-slate-700">
+                  <span>
+                    {referenceSourceKind === "pdf"
+                      ? `已提取 PDF 正文参考片段（共 ${referenceText.length} 字，点击预览）`
+                      : referenceSourceKind === "web"
+                        ? `已导入网页 / 开源资料参考正文（共 ${referenceText.length} 字，点击预览）`
+                        : `已载入参考正文片段（共 ${referenceText.length} 字，点击预览）`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setReferenceText("");
+                    }}
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-slate-400 hover:bg-slate-200/70 hover:text-rose-600"
+                  >
+                    清空
+                  </button>
                 </summary>
                 <pre className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap text-[11px] text-slate-600">
                   {referenceText.slice(0, 2000)}
@@ -2146,6 +2709,245 @@ export function QuestionBankView({
                   {SAMPLE_MANIFEST_SPEC_JSON}
                 </pre>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 限时模考配置弹窗 */}
+      {mockSetupModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+          onClick={() => setMockSetupModal(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Timer className="h-5 w-5 text-rose-600" />
+                  <h3 className="text-base font-bold text-slate-900">配置全真限时模考</h3>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  {mockSetupModal.pack.title} · 共 {mockSetupModal.pack.questions.length} 题
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMockSetupModal(null)}
+                aria-label="关闭模考配置"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <div>
+                <div className="mb-2 text-xs font-semibold text-slate-700">
+                  选择模考限时（分钟）
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[15, 30, 60, 90, 120, 180].map((min) => (
+                    <button
+                      key={min}
+                      type="button"
+                      onClick={() =>
+                        setMockSetupModal({ ...mockSetupModal, minutes: min })
+                      }
+                      className={`rounded-xl border py-2 text-xs font-semibold transition ${
+                        mockSetupModal.minutes === min
+                          ? "border-rose-500 bg-rose-50 text-rose-700"
+                          : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                      }`}
+                    >
+                      {min} 分钟
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2.5 flex items-center gap-2 text-xs text-slate-600">
+                  <span>自定义时长：</span>
+                  <input
+                    type="number"
+                    min={5}
+                    max={240}
+                    value={mockSetupModal.minutes}
+                    onChange={(e) =>
+                      setMockSetupModal({
+                        ...mockSetupModal,
+                        minutes: Math.max(
+                          5,
+                          Math.min(240, Number.parseInt(e.target.value, 10) || 15),
+                        ),
+                      })
+                    }
+                    className="w-20 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
+                  />
+                  <span className="text-slate-400">分钟（5–240）</span>
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={mockSetupModal.shuffle}
+                  onChange={(e) =>
+                    setMockSetupModal({
+                      ...mockSetupModal,
+                      shuffle: e.target.checked,
+                    })
+                  }
+                  className="h-3.5 w-3.5 rounded accent-indigo-600"
+                />
+                <span>随机打乱试题顺序（考前防背题序干扰）</span>
+              </label>
+
+              <div className="rounded-xl bg-amber-50/80 px-3.5 py-2.5 text-[11px] leading-relaxed text-amber-800">
+                模考期间将关闭单题即时对错提示；顶部倒计时归零自动交卷，交卷后生成折算分、题型拆解报告，并支持一键导错题 & 记入真题台账。
+              </div>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setMockSetupModal(null)}
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  startMockExam(
+                    mockSetupModal.pack,
+                    mockSetupModal.minutes,
+                    mockSetupModal.shuffle,
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+              >
+                <Timer className="h-3.5 w-3.5" />
+                开始计时模考
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* 导出 A4 笔试试卷（PDF）弹窗 */}
+      {pdfExportModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+          onClick={() => setPdfExportModal(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="flex items-center gap-2">
+                  <FileDown className="h-5 w-5 text-indigo-600" />
+                  <h3 className="text-base font-bold text-slate-900">
+                    导出 A4 笔试试卷（PDF）
+                  </h3>
+                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  {pdfExportModal.pack.title} · 共 {pdfExportModal.pack.questions.length} 题
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPdfExportModal(null)}
+                aria-label="关闭导出弹窗"
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={pdfExportModal.includeAnswers}
+                  onChange={(e) =>
+                    setPdfExportModal({
+                      ...pdfExportModal,
+                      includeAnswers: e.target.checked,
+                    })
+                  }
+                  className="h-3.5 w-3.5 rounded accent-indigo-600"
+                />
+                <span>末尾独立分页附带参考答案与解析（不勾选则输出纯空白笔试卷）</span>
+              </label>
+
+              <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs text-slate-700">
+                <span>卷头标注建议时长（分钟）</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={240}
+                  value={pdfExportModal.durationMinutes}
+                  onChange={(e) =>
+                    setPdfExportModal({
+                      ...pdfExportModal,
+                      durationMinutes: Math.max(
+                        10,
+                        Math.min(240, Number.parseInt(e.target.value, 10) || 60),
+                      ),
+                    })
+                  }
+                  className="w-20 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-center font-mono font-bold text-slate-900"
+                />
+              </div>
+
+              <div className="rounded-xl bg-indigo-50 px-3.5 py-2.5 text-[11px] leading-relaxed text-indigo-800">
+                将直接生成标准 A4 排版 `.pdf` 试卷文件（自动保留公式图并预留简答题手写横线作答区），下载后即可用于线下笔试或平板批注。
+              </div>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPdfExportModal(null)}
+                className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={exportingCardPdf}
+                onClick={() => {
+                  const fullScore =
+                    pdfExportModal.pack.subjectCategory === "政治" ||
+                    pdfExportModal.pack.subjectCategory === "英语"
+                      ? 100
+                      : 150;
+                  setExportingCardPdf(true);
+                  void exportExamPaperPdf(pdfExportModal.pack.questions, {
+                    title: pdfExportModal.pack.title,
+                    subjectLabel: pdfExportModal.pack.subjectCategory,
+                    durationMinutes: pdfExportModal.durationMinutes,
+                    fullScore,
+                    includeAnswersSection: pdfExportModal.includeAnswers,
+                    subtitleNote: pdfExportModal.pack.description,
+                  }).then((res) => {
+                    setExportingCardPdf(false);
+                    onNotify(res.message);
+                    if (res.ok) setPdfExportModal(null);
+                  });
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {exportingCardPdf ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FileDown className="h-3.5 w-3.5" />
+                )}
+                {exportingCardPdf ? "正在生成 PDF..." : "导出 PDF 试卷"}
+              </button>
             </div>
           </div>
         </div>

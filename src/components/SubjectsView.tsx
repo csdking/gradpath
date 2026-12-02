@@ -9,6 +9,7 @@ import {
   Link2,
   Plus,
   RefreshCw,
+  Search,
   Target,
   Trash2,
   TrendingUp,
@@ -36,6 +37,7 @@ interface SubjectsViewProps {
   activeGoal?: ActiveGoalLink | null;
   onChangeSubjects: (next: SubjectItem[], toastMsg?: string) => void;
   onRequestDeleteSubject: (subject: SubjectItem) => void;
+  onSearchSubjectResources?: (subjectQuery: string, schoolName?: string) => void;
 }
 
 const TOPIC_STATUS_META: Record<
@@ -91,6 +93,7 @@ export function SubjectsView({
   activeGoal,
   onChangeSubjects,
   onRequestDeleteSubject,
+  onSearchSubjectResources,
 }: SubjectsViewProps) {
   const [selectedId, setSelectedId] = useState<string>(subjects[0]?.id ?? "");
   const [newTopicTitle, setNewTopicTitle] = useState("");
@@ -315,7 +318,7 @@ export function SubjectsView({
       : null;
 
   return (
-    <div className="mx-auto max-w-7xl px-7 py-6">
+    <div className="mx-auto max-w-7xl px-6 py-5 lg:px-8">
       {/* 顶部标题与联动操作 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -543,6 +546,25 @@ export function SubjectsView({
                         </button>
                       ))}
                     </div>
+
+                    {onSearchSubjectResources && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const query = `${activeSubject.code ? `${activeSubject.code} ` : ""}${activeSubject.name}`.trim();
+                          const school =
+                            activeSubject.category === "专业课"
+                              ? primaryTargetInfo?.univ.name
+                              : undefined;
+                          onSearchSubjectResources(query, school);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+                        title="去全网搜索本科目近年真题与学习资料"
+                      >
+                        <Search className="h-3.5 w-3.5" />
+                        搜真题 / 资料
+                      </button>
+                    )}
 
                     <button
                       type="button"

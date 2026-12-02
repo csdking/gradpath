@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { SubjectCategory } from "../types/study";
+import {
+  loadPomodoroAlertPrefs,
+  playPomodoroChime,
+  requestNotificationPermissionIfNeeded,
+  savePomodoroAlertPrefs,
+  sendPomodoroNotification,
+} from "../utils/pomodoroAlert";
 
 export const POMODORO_PRESETS = [
   { key: "focus25", label: "25分钟 番茄", minutes: 25 },
@@ -23,6 +30,11 @@ export interface PomodoroController {
   focusSubject: SubjectCategory;
   isDirty: boolean;
   elapsedPct: number;
+  soundEnabled: boolean;
+  desktopNotifyEnabled: boolean;
+  toggleSound: () => void;
+  toggleDesktopNotify: () => void;
+  testChime: () => void;
   toggleRunning: () => void;
   reset: () => void;
   selectPreset: (key: PomodoroPresetKey) => void;
@@ -40,6 +52,7 @@ export function usePomodoro(onCompleteFocus: (minutes: number) => void): Pomodor
   const [secondsLeft, setSecondsLeft] = useState(currentPreset.minutes * 60);
   const [running, setRunning] = useState(false);
   const [focusSubject, setFocusSubject] = useState<SubjectCategory>("专业课");
+  const [alertPrefs, setAlertPrefs] = useState(() => loadPomodoroAlertPrefs());
 
   useEffect(() => {
     if (!running) return;
@@ -47,8 +60,20 @@ export function usePomodoro(onCompleteFocus: (minutes: number) => void): Pomodor
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           setRunning(false);
-          if (currentPreset.key !== "break5") {
+          const isBreak = currentPreset.key === "break5";
+          if (!isBreak) {
             onCompleteFocus(currentPreset.minutes);
+          }
+          if (alertPrefs.soundEnabled) {
+            playPomodoroChime(isBreak);
+          }
+          if (alertPrefs.desktopNotifyEnabled) {
+            sendPomodoroNotification(
+              isBreak ? "休息结束" : `番茄专注完成（${currentPreset.minutes} 分钟）`,
+              isBreak
+                ? "休息时间到，准备进入下一轮高效复习！"
+                : `已完成「${focusSubject}」${currentPreset.minutes} 分钟专注，记得适度休息。`,
+            );
           }
           return currentPreset.minutes * 60;
         }
@@ -56,10 +81,40 @@ export function usePomodoro(onCompleteFocus: (minutes: number) => void): Pomodor
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [running, currentPreset, onCompleteFocus]);
+  }, [running, currentPreset, onCompleteFocus, alertPrefs, focusSubject]);
 
   const toggleRunning = useCallback(() => {
-    setRunning((r) => !r);
+    setRunning((r) => {
+      const next = !r;
+      if (next && alertPrefs.desktopNotifyEnabled) {
+        void requestNotificationPermissionIfNeeded();
+      }
+      return next;
+    });
+  }, [alertPrefs.desktopNotifyEnabled]);
+
+  const toggleSound = useCallback(() => {
+    setAlertPrefs((prev) => {
+      const next = { ...prev, soundEnabled: !prev.soundEnabled };
+      savePomodoroAlertPrefs(next);
+      if (next.soundEnabled) playPomodoroChime(false);
+      return next;
+    });
+  }, []);
+
+  const toggleDesktopNotify = useCallback(() => {
+    setAlertPrefs((prev) => {
+      const next = { ...prev, desktopNotifyEnabled: !prev.desktopNotifyEnabled };
+      savePomodoroAlertPrefs(next);
+      if (next.desktopNotifyEnabled) {
+        void requestNotificationPermissionIfNeeded();
+      }
+      return next;
+    });
+  }, []);
+
+  const testChime = useCallback(() => {
+    playPomodoroChime(false);
   }, []);
 
   const reset = useCallback(() => {
@@ -101,6 +156,11 @@ export function usePomodoro(onCompleteFocus: (minutes: number) => void): Pomodor
     focusSubject,
     isDirty,
     elapsedPct,
+    soundEnabled: alertPrefs.soundEnabled,
+    desktopNotifyEnabled: alertPrefs.desktopNotifyEnabled,
+    toggleSound,
+    toggleDesktopNotify,
+    testChime,
     toggleRunning,
     reset,
     selectPreset,

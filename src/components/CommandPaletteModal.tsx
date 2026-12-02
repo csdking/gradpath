@@ -1,4 +1,5 @@
 import {
+  Award,
   BookMarked,
   BookOpen,
   Bot,
@@ -6,9 +7,13 @@ import {
   ClipboardList,
   Compass,
   FolderKanban,
+  Globe,
   HardDriveDownload,
+  HelpCircle,
+  Library,
   Moon,
   Search,
+  Settings2,
   Sparkles,
   Sun,
   Target,
@@ -36,8 +41,11 @@ interface CommandPaletteModalProps {
   studyState: StudyState;
   onSelectUniversity: (id: string) => void;
   onNavigateTab: (tab: NavTab) => void;
+  onOpenBeginnerGuide?: () => void;
+  onOpenCopilot?: () => void;
   onOpenTargetAcquire: () => void;
   onOpenAiConfig: () => void;
+  onOpenSearchConfig?: () => void;
   onOpenBackupModal: () => void;
   onChangeThemeMode: (mode: ThemeMode) => void;
   onClose: () => void;
@@ -48,8 +56,11 @@ export function CommandPaletteModal({
   studyState,
   onSelectUniversity,
   onNavigateTab,
+  onOpenBeginnerGuide,
+  onOpenCopilot,
   onOpenTargetAcquire,
   onOpenAiConfig,
+  onOpenSearchConfig,
   onOpenBackupModal,
   onChangeThemeMode,
   onClose,
@@ -67,6 +78,42 @@ export function CommandPaletteModal({
   const allItems = useMemo<CommandItem[]>(() => {
     const nextTheme: ThemeMode = studyState.themeMode === "dark" ? "light" : "dark";
     const items: CommandItem[] = [
+      ...(onOpenCopilot
+        ? [
+            {
+              id: "act-copilot",
+              group: "快捷操作",
+              title: "打开「研路 AI 副驾」悬浮聊天助手",
+              subtitle:
+                "询问软件操作、搜外部公开题库并抓取导入，或粘贴题目直接建库",
+              icon: Bot,
+              keywords:
+                "ai 副驾 聊天 助手 问答 搜题 外部题库 导入 copilot chat",
+              action: () => {
+                onClose();
+                onOpenCopilot();
+              },
+            },
+          ]
+        : []),
+      ...(onOpenBeginnerGuide
+        ? [
+            {
+              id: "act-beginner-guide",
+              group: "快捷操作",
+              title: "考研新手村 · 零基础扫盲与全年 9 大时间节点",
+              subtitle:
+                "看懂学硕/专硕、A/B区与500分结构，并一键把预报名/网报/确认/复试节点导入日程",
+              icon: HelpCircle,
+              keywords:
+                "新手村 零基础 入门 扫盲 路线图 时间轴 报名 确认 学硕 专硕 国家线 beginner guide",
+              action: () => {
+                onClose();
+                onOpenBeginnerGuide();
+              },
+            },
+          ]
+        : []),
       {
         id: "act-profile",
         group: "快捷操作",
@@ -80,12 +127,36 @@ export function CommandPaletteModal({
         },
       },
       {
+        id: "act-directory",
+        group: "快捷操作",
+        title: "院校基础资料 · 全国高校官网与专业组代码总表",
+        subtitle: "查看全国各省市大学官网、5 位院校代码及 14 大学科门类考研专业代码",
+        icon: Library,
+        keywords: "官网 院校代码 专业代码 专业组 学科门类 目录 directory",
+        action: () => {
+          onClose();
+          onNavigateTab("directory");
+        },
+      },
+      {
+        id: "act-search",
+        group: "快捷操作",
+        title: "全网真题与学习资料搜索",
+        subtitle: "输入科目自动查找近年可靠真题、官网大纲与 GitHub 开源笔记",
+        icon: Globe,
+        keywords: "搜索 真题 资料 搜索引擎 开源 大纲 search",
+        action: () => {
+          onClose();
+          onNavigateTab("search");
+        },
+      },
+      {
         id: "act-bank",
         group: "快捷操作",
-        title: "刷题题库 · 做题与从个人资料生成专属题库",
-        subtitle: "内置 4 科示范题库，支持 PDF/图片/目录出题、JSON 导入及远程订阅",
+        title: "刷题题库 · 智能组卷（真题拼卷 / AI 仿写 / 导出 PDF）",
+        subtitle: "支持限时模考、上传多份真题 PDF 拼卷或由 AI 按规律仿真生成并导出 PDF 试卷",
         icon: ClipboardList,
-        keywords: "题库 刷题 pdf 图片 目录 生成 导入 下载 bank",
+        keywords: "题库 刷题 组卷 拼卷 模拟卷 pdf 规律 仿写 生成 导入 bank",
         action: () => {
           onClose();
           onNavigateTab("bank");
@@ -116,6 +187,18 @@ export function CommandPaletteModal({
         },
       },
       {
+        id: "act-retest",
+        group: "快捷操作",
+        title: "复试与调剂冲刺工作台",
+        subtitle: "初试查分诊断、A/B 区参考国家线、导师邮件/英文自我介绍及调剂选校",
+        icon: Award,
+        keywords: "复试 调剂 查分 国家线 导师 邮件 自我介绍 retest adjustment",
+        action: () => {
+          onClose();
+          onNavigateTab("retest");
+        },
+      },
+      {
         id: "act-theme",
         group: "快捷操作",
         title:
@@ -142,13 +225,30 @@ export function CommandPaletteModal({
           onOpenAiConfig();
         },
       },
+      ...(onOpenSearchConfig
+        ? [
+            {
+              id: "act-search-config",
+              group: "快捷操作",
+              title: "配置全网搜索引擎 API（博查 / Tavily / Serper / GitHub）",
+              subtitle: "切换搜索源、配置 Key 或开启高可信源防广告过滤",
+              icon: Settings2,
+              keywords: "搜索 api 博查 tavily serper brave searxng key 设置",
+              action: () => {
+                onClose();
+                onOpenSearchConfig();
+              },
+            },
+          ]
+        : []),
       {
         id: "act-backup",
         group: "快捷操作",
-        title: "数据备份与恢复 (JSON)",
-        subtitle: "导出工作台全量脱敏 JSON 或从文件恢复",
+        title: "云同步与数据备份（WebDAV / 云盘目录 / JSON）",
+        subtitle: "配置坚果云 / AList / NAS 或同步文件夹跨机同步，或导入导出脱敏 JSON",
         icon: HardDriveDownload,
-        keywords: "备份 导出 导入 json 恢复",
+        keywords:
+          "同步 webdav 坚果云 alist onedrive icloud 云盘 备份 导出 导入 json 恢复",
         action: () => {
           onClose();
           onOpenBackupModal();

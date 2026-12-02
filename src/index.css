@@ -207,4 +207,13 @@
   .dark svg text[fill="#64748b"] {
     fill: #94a3b8;
   }
+
+  /* 深色模式下收敛浅色彩色阴影，避免出现亮白外发光 */
+  .dark .shadow-indigo-100,
+  .dark .shadow-indigo-200,
+  .dark .shadow-emerald-100,
+  .dark .shadow-rose-100,
+  .dark .shadow-amber-100 {
+    --tw-shadow-color: rgba(15, 23, 42, 0.5) !important;
+  }
 }

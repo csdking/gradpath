@@ -1,4 +1,11 @@
-export type UniversityTag = "985" | "211" | "双一流" | "34所自划线" | "双非强势";
+export type UniversityTag =
+  | "985"
+  | "211"
+  | "双一流"
+  | "34所自划线"
+  | "双非强势"
+  | "省属一本"
+  | "公办本科";
 
 export type RegionZone = "A区" | "B区";
 
@@ -99,6 +106,8 @@ export const UNIVERSITY_TAGS: UniversityTag[] = [
   "双一流",
   "34所自划线",
   "双非强势",
+  "省属一本",
+  "公办本科",
 ];
 
 export const TARGET_LEVEL_META: Record<

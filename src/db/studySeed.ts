@@ -7,10 +7,13 @@ import type {
   FocusStats,
   MistakeItem,
   PastPaperRecord,
+  RetestPrepState,
   ScheduleTask,
+  SearchConfig,
   StudyMaterial,
   StudyState,
   SubjectItem,
+  SyncConfig,
   UserProfile,
 } from "../types/study";
 import { createSeedQuestionBanks } from "./questionBankSeed";
@@ -724,11 +727,11 @@ export function createDefaultUserProfile(): UserProfile {
     englishLevel: "cet4_pass",
     highlights: [],
     crossMajorMode: "same",
-    targetMajorQuery: "085404 计算机技术",
+    targetMajorQuery: "",
     degreePreference: "either",
     studyModePreference: "full_time",
     mathPreference: "balanced_math2_self",
-    preferredRegions: ["yangtze", "pearl_river"],
+    preferredRegions: [],
     regionZonePreference: "a_first_b_safety",
     tuitionBudget: "medium",
     requireDormitory: false,
@@ -751,6 +754,159 @@ export function createDefaultUserProfile(): UserProfile {
   };
 }
 
+export function createDefaultSearchConfig(): SearchConfig {
+  return {
+    provider: "github",
+    providerLabel: "GitHub 开源考研库（免 Key）",
+    endpoint: "https://api.github.com/search/repositories",
+    apiKey: "",
+    extraParam: "",
+    maxResults: 12,
+    onlyTrustedDefault: false,
+    preferPdfDefault: false,
+  };
+}
+
+function inferDefaultDeviceName(): string {
+  if (typeof navigator === "undefined") return "研路桌面端";
+  const ua = `${navigator.platform || ""} ${navigator.userAgent || ""}`;
+  if (/Mac/i.test(ua)) return "Mac 研路端";
+  if (/Win/i.test(ua)) return "Windows 研路端";
+  if (/Linux/i.test(ua)) return "Linux 研路端";
+  return "研路桌面端";
+}
+
+export function createDefaultSyncConfig(): SyncConfig {
+  return {
+    mode: "off",
+    provider: "jianguoyun",
+    webdavUrl: "https://dav.jianguoyun.com/dav/",
+    webdavDir: "/GradPath",
+    webdavUsername: "",
+    webdavPassword: "",
+    folderPath: "",
+    deviceName: inferDefaultDeviceName(),
+    autoPushOnChange: false,
+    checkOnStartup: true,
+    lastSyncedAt: "",
+    lastSyncedRev: "",
+    lastSyncedDirection: "",
+  };
+}
+
+/** 通用全国考研官方时间节点（初始全部未勾选，由用户自主追踪） */
+export function createEmptyMilestones(): ExamMilestone[] {
+  return createSeedMilestones().map((m) => ({
+    ...m,
+    completed: false,
+  }));
+}
+
+/** 全新安装首次启动的干净空白个人状态（无任何预设目标、假刷题记录或硬编码个人画像） */
+export function createDefaultRetestPrepState(): RetestPrepState {
+  return {
+    disciplineKey: "",
+    politicsScore: null,
+    englishScore: null,
+    pro1Score: null,
+    pro2Score: null,
+    mentorEmailDraft: "",
+    selfIntroEnDraft: "",
+    checklist: [
+      {
+        id: "rc-id-card",
+        title: "身份证、准考证电子版与纸质备份",
+        category: "资格证件",
+        done: false,
+        tip: "复试资格审查与报道必带，建议云盘+本地同时保存准考证 PDF。",
+      },
+      {
+        id: "rc-transcript",
+        title: "本科成绩单（加盖教务处红章）",
+        category: "资格证件",
+        done: false,
+        tip: "往届生可联系本科学校档案馆或毕业院系开具；有挂科记录需准备诚恳复盘说明。",
+      },
+      {
+        id: "rc-cet",
+        title: "四六级成绩单 / 获奖证书 / 论文专利整理成 PDF",
+        category: "资格证件",
+        done: false,
+        tip: "合并为 1 份不超过 10MB 的 PDF 个人能力附件，联系导师时随简历一并发送。",
+      },
+      {
+        id: "rc-resume",
+        title: "制作 1 页纸科研与项目经历简历",
+        category: "联系导师",
+        done: false,
+        tip: "突出本科毕设、大创、竞赛、代码/实验技能与报考方向契合点，忌堆砌无关学生会头衔。",
+      },
+      {
+        id: "rc-mentor-email",
+        title: "检索目标院系官网导师研究方向并发送自荐邮件",
+        category: "联系导师",
+        done: false,
+        tip: "出分后即可联系；严禁群发或写错老师姓名与研究方向。",
+      },
+      {
+        id: "rc-en-intro",
+        title: "背熟 1.5–2 分钟英文自我介绍与常规英文问答",
+        category: "面试与专业课",
+        done: false,
+        tip: "重点准备家乡/本科院校、毕设内容、为何报考本校、读研规划 4 段式表达。",
+      },
+      {
+        id: "rc-pro-retest",
+        title: "完成目标专业复试笔试/机试与核心专业课梳理",
+        category: "面试与专业课",
+        done: false,
+        tip: "对照目标院校复试科目大纲复习；工科重点练手写代码/实验设计，文科关注近年学术热点。",
+      },
+      {
+        id: "rc-adj-plan",
+        title: "准备 3-5 所 B 计划调剂备选院校与缺额关注清单",
+        category: "调剂预案",
+        done: false,
+        tip: "擦线考生务必出分即建好调剂池，提前电话/邮件确认往年是否接收调剂及专业课要求。",
+      },
+    ],
+  };
+}
+
+export function createEmptyStudyState(): StudyState {
+  return {
+    subjects: [],
+    materials: [],
+    tasks: [],
+    milestones: createEmptyMilestones(),
+    focusStats: {
+      todayDate: getTodayStr(),
+      todayMinutes: 0,
+      totalSessions: 0,
+      totalMinutes: 0,
+    },
+    examTarget: createSeedExamTarget(),
+    dailyBlocks: [],
+    focusHistory: {},
+    aiConfig: createSeedAiConfig(),
+    activeGoal: null,
+    mistakes: [],
+    pastPapers: [],
+    themeMode: "light",
+    userProfile: createDefaultUserProfile(),
+    recommendations: [],
+    recommendationsUpdatedAt: "",
+    questionBanks: createSeedQuestionBanks(),
+    questionAttempts: {},
+    remoteBankSources: [],
+    searchConfig: createDefaultSearchConfig(),
+    searchHistory: [],
+    syncConfig: createDefaultSyncConfig(),
+    retestPrep: createDefaultRetestPrepState(),
+  };
+}
+
+/** 仅供“加载示范数据体验”使用的完整 408 样例状态 */
 export function createSeedStudyState(): StudyState {
   return {
     subjects: createSeedSubjects(),
@@ -766,11 +922,23 @@ export function createSeedStudyState(): StudyState {
     mistakes: createSeedMistakes(),
     pastPapers: createSeedPastPapers(),
     themeMode: "light",
-    userProfile: createDefaultUserProfile(),
+    userProfile: {
+      ...createDefaultUserProfile(),
+      undergradSchool: "示例院校 · 计算机相关本科",
+      undergradMajor: "软件工程",
+      targetMajorQuery: "085404 计算机技术",
+      preferredRegions: ["yangtze", "pearl_river"],
+      completedSteps: 4,
+      updatedAt: new Date().toISOString(),
+    },
     recommendations: [],
     recommendationsUpdatedAt: "",
     questionBanks: createSeedQuestionBanks(),
     questionAttempts: {},
     remoteBankSources: [],
+    searchConfig: createDefaultSearchConfig(),
+    searchHistory: [],
+    syncConfig: createDefaultSyncConfig(),
+    retestPrep: createDefaultRetestPrepState(),
   };
 }

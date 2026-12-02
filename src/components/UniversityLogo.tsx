@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { resolveUniversityLogoCandidates } from "../db/universityLogos";
 
 interface UniversityLogoProps {
   name: string;
@@ -27,23 +28,30 @@ export function UniversityLogo({
   badgeColor,
   size = "md",
 }: UniversityLogoProps) {
-  const [failed, setFailed] = useState(false);
+  const candidates = useMemo(
+    () => resolveUniversityLogoCandidates(name, logoUrl),
+    [name, logoUrl],
+  );
+  const [attemptIndex, setAttemptIndex] = useState(0);
 
   useEffect(() => {
-    setFailed(false);
-  }, [logoUrl]);
+    setAttemptIndex(0);
+  }, [name, logoUrl]);
 
-  const trimmed = logoUrl?.trim() ?? "";
+  const currentSrc = candidates[attemptIndex] ?? "";
 
-  if (trimmed && !failed) {
+  if (currentSrc) {
     return (
       <div
         className={`logo-surface flex shrink-0 items-center justify-center overflow-hidden bg-white shadow-xs ring-1 ring-slate-200/90 ${SIZE_CLASSES[size]} ${PADDING_CLASSES[size]}`}
       >
         <img
-          src={trimmed}
+          src={currentSrc}
           alt={`${name}校徽`}
-          onError={() => setFailed(true)}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setAttemptIndex((prev) => prev + 1)}
           className="h-full w-full object-contain"
         />
       </div>

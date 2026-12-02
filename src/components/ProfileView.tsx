@@ -22,7 +22,7 @@ import {
   Target,
   UserRound,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   searchCatalogUniversities,
   type CatalogUniversityEntry,
@@ -90,6 +90,8 @@ interface ProfileViewProps {
     setAsPrimaryGoal: boolean,
   ) => Promise<void>;
   onOpenAiConfig: () => void;
+  onSkipOnboarding?: () => void;
+  onLoadDemoData?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -133,6 +135,8 @@ export function ProfileView({
   onBatchImportRecommendations,
   onApplySingleRecommendation,
   onOpenAiConfig,
+  onSkipOnboarding,
+  onLoadDemoData,
   onNotify,
 }: ProfileViewProps) {
   const [draft, setDraft] = useState<UserProfile>(profile);
@@ -140,6 +144,14 @@ export function ProfileView({
   const [wizardExpanded, setWizardExpanded] = useState<boolean>(
     recommendations.length === 0 || profile.completedSteps < 4,
   );
+
+  useEffect(() => {
+    setDraft(profile);
+    if (profile.completedSteps === 0 && !profile.updatedAt) {
+      setActiveStep(1);
+      setWizardExpanded(true);
+    }
+  }, [profile]);
   const [schoolSuggestOpen, setSchoolSuggestOpen] = useState(false);
 
   const [generatingMode, setGeneratingMode] = useState<"offline" | "ai" | null>(null);
@@ -195,7 +207,7 @@ export function ProfileView({
     });
   };
 
-  /** 第一步背景字段或跨考模式变更时，同步自动刷新第 2 步专业组、意向专业及考纲偏好 */
+  /** 第一步背景字段或跨考模式变更时，仅在已填写本科专业后自动联动刷新第 2 步专业组与考纲偏好 */
   const applyStep1Change = (patch: Partial<UserProfile>, autoSave = false) => {
     setDraft((prev) => {
       const merged: UserProfile = {
@@ -203,6 +215,10 @@ export function ProfileView({
         ...patch,
         updatedAt: new Date().toISOString(),
       };
+      if (!merged.undergradMajor.trim()) {
+        if (autoSave) onSaveProfile(merged, true);
+        return merged;
+      }
       const nextStep2 = deriveStep2FromProfile(merged);
       const synced: UserProfile = {
         ...merged,
@@ -261,6 +277,13 @@ export function ProfileView({
   };
 
   const handleRunRecommend = async (preferAi: boolean) => {
+    if (!draft.targetMajorQuery.trim()) {
+      setWizardExpanded(true);
+      setActiveStep(2);
+      onNotify("请先在第 2 步填写您的意向考研专业或学科方向（如：金融、法律、计算机技术、教育）");
+      return;
+    }
+
     if (preferAi && !aiReady) {
       onNotify("尚未配置可用大模型服务，请先填写 API Key 或使用本地智能推荐");
       onOpenAiConfig();
@@ -358,11 +381,13 @@ export function ProfileView({
   const currentJointLabel =
     JOINT_PROGRAM_PREF_OPTIONS.find((o) => o.value === draft.acceptJointProgram)?.label ?? "";
   const currentRegionSummary =
-    draft.preferredRegions.length === 0 || draft.preferredRegions.includes("any")
-      ? "全国不限"
-      : draft.preferredRegions
-          .map((id) => REGION_GROUPS.find((g) => g.id === id)?.label ?? id)
-          .join(" / ");
+    draft.preferredRegions.length === 0
+      ? "待选择（默认全国可匹配）"
+      : draft.preferredRegions.includes("any")
+        ? "全国不限"
+        : draft.preferredRegions
+            .map((id) => REGION_GROUPS.find((g) => g.id === id)?.label ?? id)
+            .join(" / ");
 
   const renderTierGroup = (tier: RecommendationTier) => {
     const items = filteredRecommendations.filter((r) => r.tier === tier);
@@ -553,8 +578,51 @@ export function ProfileView({
     );
   };
 
+  const showOnboardingBanner =
+    draft.completedSteps === 0 && !draft.updatedAt && recommendations.length === 0;
+
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-6 md:p-8">
+    <div className="mx-auto max-w-7xl space-y-6 px-6 py-5 lg:px-8">
+      {/* 首次启动个性化引导横幅 */}
+      {showOnboardingBanner && (
+        <div className="rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50/90 via-white to-violet-50/70 p-5 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+                <Sparkles className="h-3 w-3" />
+                首次启用引导 · 个性化个人备考工作台
+              </div>
+              <h2 className="mt-2 text-lg font-bold text-slate-900">
+                欢迎使用研路 GradPath —— 请先定制属于你的考研画像
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                我们没有为你预填任何假的目标院校、默认专业或虚假复习进度。完成下方 4 步填写（约 1 分钟），系统将按你的本科背景与真实需求生成多梯队择校推荐，并在设为主目标后按实际考纲创建专属科目与计划。
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {onSkipOnboarding && (
+                <button
+                  type="button"
+                  onClick={onSkipOnboarding}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50"
+                >
+                  先去备考总览逛逛
+                </button>
+              )}
+              {onLoadDemoData && (
+                <button
+                  type="button"
+                  onClick={onLoadDemoData}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 whitespace-nowrap hover:bg-indigo-100"
+                >
+                  加载 408 示范数据体验
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 顶部页头 */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>

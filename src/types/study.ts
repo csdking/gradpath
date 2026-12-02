@@ -127,6 +127,50 @@ export interface AiConfig {
   apiKey: string;
 }
 
+export type SearchProviderId =
+  | "bocha"
+  | "baidu_qianfan"
+  | "tavily"
+  | "serper"
+  | "exa"
+  | "brave"
+  | "google_cse"
+  | "searxng"
+  | "github"
+  | "custom";
+
+export type SearchResourceCategory =
+  | "all"
+  | "past_paper"
+  | "syllabus"
+  | "notes"
+  | "open_bank"
+  | "video";
+
+export type SearchYearRange = "3y" | "5y" | "all";
+
+export interface SearchConfig {
+  provider: SearchProviderId;
+  providerLabel: string;
+  endpoint: string;
+  apiKey: string;
+  extraParam: string;
+  maxResults: number;
+  onlyTrustedDefault: boolean;
+  preferPdfDefault: boolean;
+}
+
+export interface SearchHistoryItem {
+  id: string;
+  query: string;
+  subjectName: string;
+  category: SearchResourceCategory;
+  yearRange: SearchYearRange;
+  provider: SearchProviderId;
+  resultCount: number;
+  createdAt: string;
+}
+
 export interface ActiveGoalLink {
   universityId: string;
   majorId: string;
@@ -299,6 +343,72 @@ export interface SchoolRecommendation {
   source: "offline" | "ai";
 }
 
+export type SyncMode = "off" | "webdav" | "folder";
+
+export type WebDavProviderId =
+  | "jianguoyun"
+  | "alist"
+  | "nas"
+  | "koofr"
+  | "custom";
+
+export interface SyncConfig {
+  mode: SyncMode;
+  provider: WebDavProviderId;
+  webdavUrl: string;
+  webdavDir: string;
+  webdavUsername: string;
+  webdavPassword: string;
+  folderPath: string;
+  deviceName: string;
+  autoPushOnChange: boolean;
+  checkOnStartup: boolean;
+  lastSyncedAt: string;
+  lastSyncedRev: string;
+  lastSyncedDirection?: "push" | "pull" | "";
+}
+
+export interface SyncSummaryCounts {
+  universities: number;
+  subjects: number;
+  materials: number;
+  questionBanks: number;
+  mistakes: number;
+  tasks: number;
+}
+
+export interface SyncEnvelopeMeta {
+  revision: string;
+  exportedAt: string;
+  deviceName: string;
+  counts: SyncSummaryCounts;
+}
+
+export interface SyncEnvelope {
+  format: "gradpath-sync-v1";
+  syncMeta: SyncEnvelopeMeta;
+  workspace: WorkspaceData;
+}
+
+export interface RetestChecklistItem {
+  id: string;
+  title: string;
+  category: "资格证件" | "联系导师" | "面试与专业课" | "调剂预案";
+  done: boolean;
+  tip: string;
+}
+
+export interface RetestPrepState {
+  disciplineKey: string;
+  politicsScore: number | null;
+  englishScore: number | null;
+  pro1Score: number | null;
+  pro2Score: number | null;
+  mentorEmailDraft: string;
+  selfIntroEnDraft: string;
+  checklist: RetestChecklistItem[];
+}
+
 export interface StudyState {
   subjects: SubjectItem[];
   materials: StudyMaterial[];
@@ -319,6 +429,10 @@ export interface StudyState {
   questionBanks: QuestionBankPack[];
   questionAttempts: Record<string, QuestionAttempt>;
   remoteBankSources: RemoteBankSource[];
+  searchConfig: SearchConfig;
+  searchHistory: SearchHistoryItem[];
+  syncConfig: SyncConfig;
+  retestPrep: RetestPrepState;
 }
 
 export interface WorkspaceData extends StudyState {

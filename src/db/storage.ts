@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import Database from "@tauri-apps/plugin-sql";
@@ -5,7 +6,13 @@ import { openPath, openUrl } from "@tauri-apps/plugin-opener";
 import type { StudyState, WorkspaceData } from "../types/study";
 import type { AdmissionStat, Major, University } from "../types/university";
 import { DEFAULT_UNIVERSITY_LOGOS, SEED_UNIVERSITIES } from "./seed";
-import { createDefaultUserProfile, createSeedStudyState, getTodayStr } from "./studySeed";
+import {
+  createDefaultUserProfile,
+  createEmptyStudyState,
+  createSeedStudyState,
+  getTodayStr,
+} from "./studySeed";
+import { getUniversityNetworkLogoUrl } from "./universityLogos";
 
 const LOCAL_STORAGE_KEY = "gradpath_v1_data";
 const STUDY_STORAGE_KEY = "gradpath_v1_study_state";
@@ -52,6 +59,38 @@ export async function pickLocalFile(): Promise<string | null> {
     ],
   });
   return typeof selected === "string" ? selected : null;
+}
+
+export async function pickLocalDirectory(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await openFileDialog({
+    multiple: false,
+    directory: true,
+    title: "选择云盘同步文件夹（如 OneDrive / iCloud / 坚果云同步盘）",
+  });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function readLocalPdfAsFile(
+  filePath: string,
+): Promise<File | null> {
+  if (!isTauriRuntime()) return null;
+  const trimmed = filePath.trim();
+  if (!trimmed || /^https?:\/\//i.test(trimmed) || !/\.pdf$/i.test(trimmed)) {
+    return null;
+  }
+  const res = await invoke<{
+    fileName: string;
+    base64Data: string;
+    sizeBytes: number;
+  }>("read_local_pdf_bytes", { filePath: trimmed });
+
+  const binary = atob(res.base64Data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new File([bytes], res.fileName, { type: "application/pdf" });
 }
 
 export async function openLocalPath(
@@ -393,9 +432,12 @@ async function loadFromSqlite(): Promise<University[]> {
   }
 
   return univRows.map((u) => {
-    const rawLogo = u.logo_url;
-    const defaultLogo =
-      DEFAULT_UNIVERSITY_LOGOS[u.id] ?? DEFAULT_UNIVERSITY_LOGOS[u.name];
+    const rawLogo = (u.logo_url ?? "").trim();
+    const isLegacyLocal = rawLogo.startsWith("/logos/");
+    const networkLogo =
+      getUniversityNetworkLogoUrl(u.name) ??
+      DEFAULT_UNIVERSITY_LOGOS[u.id] ??
+      DEFAULT_UNIVERSITY_LOGOS[u.name];
     return {
       id: u.id,
       name: u.name,
@@ -406,7 +448,7 @@ async function loadFromSqlite(): Promise<University[]> {
       tags: JSON.parse(u.tags_json),
       targetLevel: u.target_level as University["targetLevel"],
       badgeColor: u.badge_color,
-      logoUrl: rawLogo === undefined || rawLogo === "" ? defaultLogo : rawLogo,
+      logoUrl: rawLogo === "" || isLegacyLocal ? networkLogo : rawLogo,
       officialUrl: u.official_url,
       admissionGuideUrl: u.admission_guide_url,
       policy: JSON.parse(u.policy_json),
@@ -418,10 +460,13 @@ async function loadFromSqlite(): Promise<University[]> {
 
 function hydrateUniversityLogos(list: University[]): University[] {
   return list.map((u) => {
-    if (u.logoUrl !== undefined) return u;
-    const defaultLogo =
-      DEFAULT_UNIVERSITY_LOGOS[u.id] ?? DEFAULT_UNIVERSITY_LOGOS[u.name];
-    return defaultLogo ? { ...u, logoUrl: defaultLogo } : u;
+    const rawLogo = (u.logoUrl ?? "").trim();
+    if (rawLogo !== "" && !rawLogo.startsWith("/logos/")) return u;
+    const networkLogo =
+      getUniversityNetworkLogoUrl(u.name) ??
+      DEFAULT_UNIVERSITY_LOGOS[u.id] ??
+      DEFAULT_UNIVERSITY_LOGOS[u.name];
+    return networkLogo ? { ...u, logoUrl: networkLogo } : u;
   });
 }
 
@@ -477,8 +522,8 @@ export async function resetSeedUniversities(): Promise<University[]> {
   return fresh;
 }
 
-function normalizeStudyState(raw: Partial<StudyState>): StudyState {
-  const fallback = createSeedStudyState();
+export function normalizeStudyState(raw: Partial<StudyState>): StudyState {
+  const fallback = createEmptyStudyState();
   const today = getTodayStr();
   const focus = raw.focusStats ?? fallback.focusStats;
   const normalizedFocus =
@@ -510,12 +555,32 @@ function normalizeStudyState(raw: Partial<StudyState>): StudyState {
       ? { ...fallback.aiConfig, ...raw.aiConfig }
       : fallback.aiConfig;
 
+  const searchConfig =
+    raw.searchConfig && typeof raw.searchConfig === "object"
+      ? { ...fallback.searchConfig, ...raw.searchConfig }
+      : fallback.searchConfig;
+
+  const syncConfig =
+    raw.syncConfig && typeof raw.syncConfig === "object"
+      ? { ...fallback.syncConfig, ...raw.syncConfig }
+      : fallback.syncConfig;
+
+  const retestPrep =
+    raw.retestPrep && typeof raw.retestPrep === "object"
+      ? {
+          ...fallback.retestPrep,
+          ...raw.retestPrep,
+          checklist:
+            Array.isArray(raw.retestPrep.checklist) && raw.retestPrep.checklist.length > 0
+              ? raw.retestPrep.checklist
+              : fallback.retestPrep.checklist,
+        }
+      : fallback.retestPrep;
+
   const activeGoal =
-    raw.activeGoal === undefined
-      ? fallback.activeGoal
-      : raw.activeGoal === null
-        ? null
-        : { ...fallback.activeGoal!, ...raw.activeGoal };
+    raw.activeGoal && typeof raw.activeGoal === "object"
+      ? { ...raw.activeGoal }
+      : null;
 
   const defaultProfile = createDefaultUserProfile();
   const rawProfile =
@@ -579,6 +644,12 @@ function normalizeStudyState(raw: Partial<StudyState>): StudyState {
     remoteBankSources: Array.isArray(raw.remoteBankSources)
       ? raw.remoteBankSources
       : fallback.remoteBankSources,
+    searchConfig,
+    searchHistory: Array.isArray(raw.searchHistory)
+      ? raw.searchHistory
+      : fallback.searchHistory,
+    syncConfig,
+    retestPrep,
   };
 }
 
@@ -611,6 +682,10 @@ async function saveStudyStateToSqlite(state: StudyState): Promise<void> {
       ["questionBanks", state.questionBanks],
       ["questionAttempts", state.questionAttempts],
       ["remoteBankSources", state.remoteBankSources],
+      ["searchConfig", state.searchConfig],
+      ["searchHistory", state.searchHistory],
+      ["syncConfig", state.syncConfig],
+      ["retestPrep", state.retestPrep],
     ];
     const placeholders: string[] = [];
     const params: unknown[] = [];
@@ -635,9 +710,9 @@ async function loadStudyStateFromSqlite(): Promise<StudyState> {
     [INIT_FLAG_KEY],
   );
   if (rows.length === 0) {
-    const seed = createSeedStudyState();
-    await saveStudyStateToSqlite(seed);
-    return seed;
+    const initial = createEmptyStudyState();
+    await saveStudyStateToSqlite(initial);
+    return initial;
   }
   const map = new Map<string, unknown>();
   for (const r of rows) {
@@ -675,6 +750,10 @@ async function loadStudyStateFromSqlite(): Promise<StudyState> {
     remoteBankSources: map.get("remoteBankSources") as
       | StudyState["remoteBankSources"]
       | undefined,
+    searchConfig: map.get("searchConfig") as StudyState["searchConfig"] | undefined,
+    searchHistory: map.get("searchHistory") as StudyState["searchHistory"] | undefined,
+    syncConfig: map.get("syncConfig") as StudyState["syncConfig"] | undefined,
+    retestPrep: map.get("retestPrep") as StudyState["retestPrep"] | undefined,
   });
 }
 
@@ -682,16 +761,16 @@ function loadStudyStateFromLocalStorage(): StudyState {
   try {
     const raw = localStorage.getItem(STUDY_STORAGE_KEY);
     if (!raw) {
-      const seed = createSeedStudyState();
-      localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(seed));
-      return seed;
+      const initial = createEmptyStudyState();
+      localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(initial));
+      return initial;
     }
     const parsed = JSON.parse(raw) as Partial<StudyState>;
     return normalizeStudyState(parsed);
   } catch {
-    const seed = createSeedStudyState();
-    localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(seed));
-    return seed;
+    const initial = createEmptyStudyState();
+    localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(initial));
+    return initial;
   }
 }
 
@@ -719,8 +798,34 @@ export async function saveStudyState(state: StudyState): Promise<void> {
   localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(state));
 }
 
+/** 重置为全新空白个人态（保留全层次参考院校库与示范题包，不预设个人档案/计划） */
 export async function resetAllWorkspaceData(): Promise<WorkspaceData> {
   const universities = await resetSeedUniversities();
+  const study = createEmptyStudyState();
+  await saveStudyState(study);
+  return {
+    version: 1,
+    universities,
+    ...study,
+  };
+}
+
+/** 手动加载完整 408 示范体验数据（供想先预览满功能状态的用户使用） */
+export async function loadDemoWorkspaceData(): Promise<WorkspaceData> {
+  const demoLevels = new Map<string, University["targetLevel"]>([
+    ["univ-zju", "target"],
+    ["univ-hust", "target"],
+    ["univ-fudan", "reach"],
+    ["univ-tsinghua", "reach"],
+    ["univ-pku", "reach"],
+    ["univ-nuaa", "safety"],
+    ["univ-szu", "safety"],
+  ]);
+  const universities = structuredClone(SEED_UNIVERSITIES).map((u) => ({
+    ...u,
+    targetLevel: demoLevels.get(u.id) ?? u.targetLevel,
+  }));
+  await saveUniversities(universities);
   const study = createSeedStudyState();
   await saveStudyState(study);
   return {

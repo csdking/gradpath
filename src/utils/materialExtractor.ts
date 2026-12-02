@@ -483,12 +483,29 @@ export async function extractPdfMaterial(
           const curr = qAnchors[i];
           const next = i + 1 < qAnchors.length ? qAnchors[i + 1] : null;
           const cropTop = Math.max(0, curr.line.yTop - 16 * scale);
-          const cropBottom = next
+          const baseCropBottom = next
             ? Math.max(cropTop + 30, next.line.yTop - 8 * scale)
             : Math.min(canvas.height, answerBoundaryY);
 
-          const rawBlockLines = lines
-            .slice(curr.lineIdx, next ? next.lineIdx : lines.length)
+          const blockLines = lines.slice(
+            curr.lineIdx,
+            next ? next.lineIdx : lines.length,
+          );
+          const inlineAnswerLine = blockLines
+            .slice(1)
+            .find((l) =>
+              /^(?:【?(?:参考|标准)?答案】?|正确答案|参考解析|答案解析|解析)\s*[:：]/i.test(
+                l.text.trim(),
+              ),
+            );
+          const cropBottom = inlineAnswerLine
+            ? Math.min(
+                baseCropBottom,
+                Math.max(cropTop + 30, inlineAnswerLine.yTop - 6 * scale),
+              )
+            : baseCropBottom;
+
+          const rawBlockLines = blockLines
             .filter((l) => l.yTop < answerBoundaryY)
             .map((l) => l.text);
           const rawBlockText = rawBlockLines.join("\n").trim();

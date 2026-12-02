@@ -1,28 +1,38 @@
 import {
   ArrowRight,
+  Award,
   BookMarked,
   BookOpen,
+  Brain,
   CalendarClock,
   CheckCircle2,
   Circle,
+  ClipboardCheck,
   Clock,
   Flame,
+  HelpCircle,
   Play,
   RefreshCw,
   Sparkles,
   Target,
+  Timer,
   TrendingUp,
 } from "lucide-react";
 import { useMemo } from "react";
 import { addDaysStr, computeGoalSignature, getTodayStr } from "../db/studySeed";
-import type {
-  ActiveGoalLink,
-  DailyTimeBlock,
-  ExamTarget,
-  FocusStats,
-  MistakeItem,
-  SubjectCategory,
-  SubjectItem,
+import type { QuestionAttempt, QuestionBankPack } from "../types/questionBank";
+import {
+  MISTAKE_REASON_TAGS,
+  type ActiveGoalLink,
+  type DailyTimeBlock,
+  type ExamMilestone,
+  type ExamTarget,
+  type FocusStats,
+  type MistakeItem,
+  type RetestPrepState,
+  type ScheduleTask,
+  type SubjectCategory,
+  type SubjectItem,
 } from "../types/study";
 import type { Major, University } from "../types/university";
 import { timeToMinutes } from "../utils/aiClient";
@@ -34,15 +44,24 @@ interface DashboardViewProps {
   subjects: SubjectItem[];
   dailyBlocks: DailyTimeBlock[];
   mistakes: MistakeItem[];
+  questionBanks: QuestionBankPack[];
+  questionAttempts: Record<string, QuestionAttempt>;
+  tasks: ScheduleTask[];
   focusStats: FocusStats;
   focusHistory: Record<string, number>;
   examTarget: ExamTarget;
   activeGoal: ActiveGoalLink | null;
+  milestones?: ExamMilestone[];
+  retestPrep?: RetestPrepState;
   onNavigateTab: (tab: NavTab) => void;
+  onOpenBeginnerGuide?: () => void;
   onOpenTargetAcquire: () => void;
   onOpenGoalUniversity: (universityId: string) => void;
   onSyncGoalPlan: (univ: University, major: Major) => void;
   onToggleDailyBlock: (blockId: string) => void;
+  onToggleTask: (taskId: string) => void;
+  onQuickStartDueFlashcards: () => void;
+  onQuickOpenMockExam: () => void;
   onStartBlockFocus: (category: SubjectCategory, minutes: number) => void;
 }
 
@@ -67,19 +86,27 @@ export function DashboardView({
   subjects,
   dailyBlocks,
   mistakes,
+  questionBanks,
+  questionAttempts,
+  tasks,
   focusStats,
   focusHistory,
   examTarget,
   activeGoal,
+  milestones = [],
+  retestPrep,
   onNavigateTab,
+  onOpenBeginnerGuide,
   onOpenTargetAcquire,
   onOpenGoalUniversity,
   onSyncGoalPlan,
   onToggleDailyBlock,
+  onToggleTask,
+  onQuickStartDueFlashcards,
+  onQuickOpenMockExam,
   onStartBlockFocus,
 }: DashboardViewProps) {
   const today = getTodayStr();
-  const daysLeft = calcDaysLeft(examTarget.date);
 
   const dueMistakes = useMemo(
     () =>
@@ -87,16 +114,85 @@ export function DashboardView({
     [mistakes, today],
   );
 
-  // 当前主目标院校与专业
+  const nextMilestone = useMemo(() => {
+    const upcoming = milestones
+      .filter((m) => !m.completed && m.date >= today)
+      .sort((a, b) => a.date.localeCompare(b.date));
+    return upcoming[0] ?? null;
+  }, [milestones, today]);
+
+  const retestSummary = useMemo(() => {
+    if (!retestPrep) return null;
+    const total = retestPrep.checklist.length;
+    const done = retestPrep.checklist.filter((c) => c.done).length;
+    const hasAllScores =
+      retestPrep.politicsScore !== null &&
+      retestPrep.englishScore !== null &&
+      retestPrep.pro1Score !== null &&
+      retestPrep.pro2Score !== null;
+    const totalScore = hasAllScores
+      ? (retestPrep.politicsScore ?? 0) +
+        (retestPrep.englishScore ?? 0) +
+        (retestPrep.pro1Score ?? 0) +
+        (retestPrep.pro2Score ?? 0)
+      : null;
+    return { total, done, totalScore };
+  }, [retestPrep]);
+
+  // 错题归因诊断统计
+  const mistakeReasonStats = useMemo(() => {
+    const counts = MISTAKE_REASON_TAGS.map((tag) => {
+      const count = mistakes.filter((m) => m.reasonTags.includes(tag)).length;
+      return { tag, count };
+    }).sort((a, b) => b.count - a.count);
+    const maxCount = Math.max(1, ...counts.map((c) => c.count));
+    const topTag = counts[0]?.count > 0 ? counts[0] : null;
+    return { counts, maxCount, topTag };
+  }, [mistakes]);
+
+  // 各科题库覆盖与正确率对比
+  const subjectBankMetrics = useMemo(() => {
+    const categories: SubjectCategory[] = ["政治", "英语", "数学", "专业课"];
+    return categories.map((cat) => {
+      const packs = questionBanks.filter((b) => b.subjectCategory === cat);
+      let totalQuestions = 0;
+      let attempted = 0;
+      let correct = 0;
+      for (const pack of packs) {
+        totalQuestions += pack.questions.length;
+        for (const q of pack.questions) {
+          const att = questionAttempts[q.id];
+          if (att && att.attemptCount > 0) {
+            attempted += 1;
+            if (att.isCorrect) correct += 1;
+          }
+        }
+      }
+      const accuracy = attempted > 0 ? Math.round((correct / attempted) * 100) : null;
+      const coveragePct =
+        totalQuestions > 0 ? Math.round((attempted / totalQuestions) * 100) : 0;
+      return { cat, totalQuestions, attempted, correct, accuracy, coveragePct };
+    });
+  }, [questionBanks, questionAttempts]);
+
+  // 今日/近期待办打卡队列
+  const quickCheckTasks = useMemo(() => {
+    const todayList = tasks.filter((t) => t.date === today);
+    const list = todayList.length > 0 ? todayList : tasks.filter((t) => !t.completed);
+    return {
+      isTodayScope: todayList.length > 0,
+      items: [...list]
+        .sort((a, b) => Number(a.completed) - Number(b.completed))
+        .slice(0, 6),
+    };
+  }, [tasks, today]);
+
+  // 当前主目标院校与专业（无主目标时不强行预填默认高校）
   const goalPair = useMemo(() => {
-    if (activeGoal) {
-      const u = universities.find((item) => item.id === activeGoal.universityId);
-      const m = u?.majors.find((item) => item.id === activeGoal.majorId);
-      if (u && m) return { univ: u, major: m };
-    }
-    const fallbackU = universities.find((u) => u.targetLevel === "target") ?? universities[0];
-    const fallbackM = fallbackU?.majors[0];
-    return fallbackU && fallbackM ? { univ: fallbackU, major: fallbackM } : null;
+    if (!activeGoal) return null;
+    const u = universities.find((item) => item.id === activeGoal.universityId);
+    const m = u?.majors.find((item) => item.id === activeGoal.majorId);
+    return u && m ? { univ: u, major: m } : null;
   }, [activeGoal, universities]);
 
   const latestRetestScore = useMemo(() => {
@@ -276,40 +372,30 @@ export function DashboardView({
   }, [mockTrendPoints, latestRetestScore, safetyTargetScore, totalFullScore]);
 
   return (
-    <div className="mx-auto max-w-7xl px-7 py-6">
+    <div className="mx-auto max-w-7xl px-6 py-5 lg:px-8">
       {/* 顶部标题 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">备考总览</h1>
           <p className="mt-1 text-sm text-slate-500">
-            实时追踪目标院校差距、每日安排执行率、专注节律与各科掌握度
+            聚焦「{examTarget.label}」（{examTarget.date}）· 实时追踪今日执行、目标院校差距与各科掌握度
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={onOpenTargetAcquire}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
-          >
-            <Target className="h-3.5 w-3.5" />
-            设定 / 更换意向院校
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigateTab("schedule")}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-indigo-200 transition hover:bg-indigo-700"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            每日安排表与 AI 排程
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onNavigateTab("schedule")}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-indigo-200 transition hover:bg-indigo-700"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          每日安排表与 AI 排程
+        </button>
       </div>
 
-      {/* 主目标横幅 */}
-      {goalPair && (
-        <div className="mt-5 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
+      {/* 主目标横幅 / 空态引导 */}
+      {goalPair ? (
+        <div className="mt-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3.5">
               <UniversityLogo
                 name={goalPair.univ.name}
                 shortName={goalPair.univ.shortName}
@@ -352,7 +438,7 @@ export function DashboardView({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {nextPendingBlock && (
                 <button
                   type="button"
@@ -387,7 +473,7 @@ export function DashboardView({
           </div>
 
           {goalNeedsSync && (
-            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-900">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
               <span>
                 检测到主目标「{goalPair.univ.shortName} {goalPair.major.code}」的初复试科目或复试线已更新，当前学习规划尚未同步。
               </span>
@@ -402,20 +488,99 @@ export function DashboardView({
             </div>
           )}
         </div>
+      ) : (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-dashed border-indigo-300 bg-indigo-50 p-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <Target className="h-4 w-4 text-indigo-600" />
+              <span className="text-sm font-bold text-slate-900">
+                尚未设定你的个人目标院校与专业
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-slate-600">
+              研路不会替你预设默认专业。先填写「我的信息」定制多梯队择校方案，或直接选取目标院校，系统将按你的实际考纲生成科目与每日复习计划。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenBeginnerGuide && (
+              <button
+                type="button"
+                onClick={onOpenBeginnerGuide}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                零基础先看新手村
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigateTab("profile")}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              去填写我的信息（推荐）
+            </button>
+            <button
+              type="button"
+              onClick={onOpenTargetAcquire}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+            >
+              直接选择意向院校
+            </button>
+          </div>
+        </div>
       )}
 
-      {/* 4 个 KPI 卡片 */}
-      <div className="mt-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
+      {/* 4 个核心 KPI 卡片（错题复盘替代重复倒计时，减少横幅堆叠） */}
+      <div className="mt-4 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+        <div
+          className={`rounded-2xl border p-4 shadow-xs ${
+            dueMistakes.length > 0
+              ? "border-rose-200 bg-rose-50"
+              : "border-slate-200/80 bg-white"
+          }`}
+        >
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>距 {examTarget.label} 初试</span>
-            <CalendarClock className="h-4 w-4 text-indigo-600" />
+            <span>到期错题复盘</span>
+            <BookMarked
+              className={`h-4 w-4 ${
+                dueMistakes.length > 0 ? "text-rose-600" : "text-emerald-600"
+              }`}
+            />
           </div>
-          <div className="mt-2 flex items-baseline gap-1">
-            <span className="text-2xl font-bold text-slate-900">{daysLeft}</span>
-            <span className="text-xs text-slate-500">天</span>
+          <div className="mt-2 flex items-baseline justify-between gap-2">
+            <div className="flex items-baseline gap-1">
+              <span
+                className={`text-2xl font-bold ${
+                  dueMistakes.length > 0 ? "text-rose-700" : "text-slate-900"
+                }`}
+              >
+                {dueMistakes.length}
+              </span>
+              <span className="text-xs text-slate-500">道</span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                dueMistakes.length > 0
+                  ? onQuickStartDueFlashcards()
+                  : onNavigateTab("mistakes")
+              }
+              className={`inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] font-semibold transition ${
+                dueMistakes.length > 0
+                  ? "bg-rose-600 text-white hover:bg-rose-700"
+                  : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+              }`}
+            >
+              {dueMistakes.length > 0 ? "立即复盘" : "看错题库"}
+              <ArrowRight className="h-3 w-3" />
+            </button>
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">目标日：{examTarget.date}</div>
+          <div className="mt-1 truncate text-[11px] text-slate-400">
+            {dueMistakes.length > 0
+              ? `优先：${dueMistakes[0].subjectCategory} · ${dueMistakes[0].chapter}`
+              : `今日已清零（累计收录 ${mistakes.length} 题）`}
+          </div>
         </div>
 
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
@@ -482,48 +647,237 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* 艾宾浩斯错题复盘提醒条 */}
-      <div
-        className={`mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs ${
-          dueMistakes.length > 0
-            ? "border-rose-200 bg-rose-50/60 text-rose-900"
-            : "border-emerald-200 bg-emerald-50/60 text-emerald-900"
-        }`}
-      >
-        <div className="flex items-center gap-2.5">
-          <BookMarked
-            className={`h-4 w-4 shrink-0 ${
-              dueMistakes.length > 0 ? "text-rose-600" : "text-emerald-600"
-            }`}
-          />
-          {dueMistakes.length > 0 ? (
-            <span>
-              艾宾浩斯记忆提醒：今天有{" "}
-              <strong className="font-bold">{dueMistakes.length} 道</strong>{" "}
-              错题到期需要回顾（如「{dueMistakes[0].subjectCategory} · {dueMistakes[0].chapter}」），及时打卡可巩固长期记忆。
-            </span>
+      {/* 下一官方时间节点 & 复试冲刺联动横条 */}
+      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-xs">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <CalendarClock className="h-4 w-4 shrink-0 text-indigo-600" />
+            {nextMilestone ? (
+              <span className="truncate text-slate-700">
+                下一关键节点：<strong className="text-slate-900">{nextMilestone.title}</strong>
+                <span className="ml-1.5 text-slate-500">
+                  （{nextMilestone.date} · 还有{" "}
+                  <strong className="text-indigo-600">{calcDaysLeft(nextMilestone.date)}</strong> 天）
+                </span>
+              </span>
+            ) : (
+              <span className="text-slate-600">
+                尚未导入全年考研官方时间轴（预报名 / 网报 / 网上确认 / 复试）
+              </span>
+            )}
+          </div>
+          {nextMilestone ? (
+            <button
+              type="button"
+              onClick={() => onNavigateTab("schedule")}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              看时间轴
+              <ArrowRight className="h-3 w-3" />
+            </button>
           ) : (
-            <span>
-              今日到期错题已全部复盘完毕（共收录 {mistakes.length} 道错题），保持节奏！
-            </span>
+            onOpenBeginnerGuide && (
+              <button
+                type="button"
+                onClick={onOpenBeginnerGuide}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
+              >
+                去导入 9 大节点
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            )
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => onNavigateTab("mistakes")}
-          className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
-            dueMistakes.length > 0
-              ? "bg-rose-600 text-white hover:bg-rose-700"
-              : "border border-emerald-200 bg-white text-emerald-700 hover:bg-emerald-100"
-          }`}
-        >
-          {dueMistakes.length > 0 ? "立即去刷错题" : "打开错题与真题库"}
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-xs">
+          <div className="flex items-center gap-2.5">
+            <Award className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span className="text-slate-700">
+              复试与调剂冲刺：
+              <strong className="ml-1 text-slate-900">
+                清单 {retestSummary ? `${retestSummary.done}/${retestSummary.total}` : "0/8"} 项
+              </strong>
+              {retestSummary?.totalScore !== null && retestSummary?.totalScore !== undefined && (
+                <span className="ml-2 rounded bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                  已录初试 {retestSummary.totalScore} 分
+                </span>
+              )}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateTab("retest")}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+          >
+            进入复试与调剂
+            <ArrowRight className="h-3 w-3" />
+          </button>
+        </div>
       </div>
 
-      {/* SVG 数据图表区 */}
-      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
+      {/* 首屏优先区：左今日安排速览 + 右今日待办快捷打卡 */}
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* 今日安排表速览 */}
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-6">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 text-emerald-600" />
+              <h2 className="text-base font-bold text-slate-900">今日安排速览</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab("schedule")}
+              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+            >
+              编辑时间轴 / AI 排程 →
+            </button>
+          </div>
+
+          <div className="mt-3.5 space-y-2">
+            {todayBlocks.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 py-8 text-center">
+                <p className="text-xs text-slate-500">今天还没有安排时间块</p>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab("schedule")}
+                  className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  去生成今日安排表
+                </button>
+              </div>
+            ) : (
+              todayBlocks.slice(0, 6).map((blk) => (
+                <div
+                  key={blk.id}
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs transition ${
+                    blk.completed
+                      ? "border-slate-100 bg-slate-50/70 opacity-70"
+                      : "border-slate-200/80 bg-white"
+                  }`}
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onToggleDailyBlock(blk.id)}
+                      className="shrink-0"
+                    >
+                      {blk.completed ? (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-500" />
+                      ) : (
+                        <Circle className="h-4 w-4 text-slate-300 hover:text-indigo-500" />
+                      )}
+                    </button>
+                    <span className="shrink-0 font-mono font-semibold text-slate-600">
+                      {blk.startTime}–{blk.endTime}
+                    </span>
+                    <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                      {blk.subjectCategory}
+                    </span>
+                    <span
+                      className={`truncate font-medium ${
+                        blk.completed ? "text-slate-400 line-through" : "text-slate-900"
+                      }`}
+                    >
+                      {blk.title}
+                    </span>
+                  </div>
+                  {!blk.completed && blk.subjectCategory !== "休息" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cat: SubjectCategory =
+                          blk.subjectCategory === "通用" ||
+                          blk.subjectCategory === "休息"
+                            ? "专业课"
+                            : blk.subjectCategory;
+                        const dur = Math.max(
+                          25,
+                          timeToMinutes(blk.endTime) - timeToMinutes(blk.startTime),
+                        );
+                        onStartBlockFocus(cat, dur);
+                      }}
+                      className="shrink-0 rounded-lg bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                    >
+                      专注
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* 今日待办快捷打卡 */}
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ClipboardCheck className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-base font-bold text-slate-900">
+                {quickCheckTasks.isTodayScope ? "今日待办快捷打卡" : "近期未完成待办打卡"}
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigateTab("schedule")}
+              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+            >
+              管理日程 / 白噪音自习 →
+            </button>
+          </div>
+
+          <div className="mt-3.5 space-y-2">
+            {quickCheckTasks.items.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-500">
+                <span>今日暂无待办任务，可使用阶段倒推一键生成本周计划。</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigateTab("schedule")}
+                  className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700"
+                >
+                  去生成本周阶段任务
+                </button>
+              </div>
+            ) : (
+              quickCheckTasks.items.slice(0, 6).map((task) => (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => onToggleTask(task.id)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition ${
+                    task.completed
+                      ? "border-slate-100 bg-slate-50/70 opacity-70"
+                      : "border-slate-200/80 bg-white hover:border-indigo-200"
+                  }`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {task.completed ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                    ) : (
+                      <Circle className="h-4 w-4 shrink-0 text-slate-300" />
+                    )}
+                    <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                      {task.subjectCategory}
+                    </span>
+                    <span
+                      className={`truncate font-medium ${
+                        task.completed ? "text-slate-400 line-through" : "text-slate-900"
+                      }`}
+                    >
+                      {task.title}
+                    </span>
+                  </div>
+                  <span className="shrink-0 text-[11px] text-slate-400">
+                    {task.estimatedMinutes} 分钟
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 第二区：模考走势与专注热力图 */}
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* 左：模考总分趋势折线图 */}
         <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -722,8 +1076,8 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* 下半区：左各科掌握率 + 右今日安排表速览 */}
-      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
+      {/* 第三区：各科进度与刷题正确率双栏 */}
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* 各科进度 */}
         <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-6">
           <div className="flex items-center justify-between">
@@ -741,154 +1095,211 @@ export function DashboardView({
           </div>
 
           <div className="mt-4 space-y-3">
-            {subjects.map((sub) => {
-              const mastered = sub.topics.filter((t) => t.status === "mastered").length;
-              const pct =
-                sub.topics.length > 0
-                  ? Math.round((mastered / sub.topics.length) * 100)
-                  : 0;
-              const latestMock =
-                sub.mockExams.length > 0
-                  ? [...sub.mockExams].sort((a, b) => b.date.localeCompare(a.date))[0]
-                  : null;
-              return (
-                <button
-                  key={sub.id}
-                  type="button"
-                  onClick={() => onNavigateTab("subjects")}
-                  className="block w-full rounded-xl border border-slate-200/80 p-3.5 text-left transition hover:border-indigo-200 hover:bg-slate-50/60"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: sub.color }}
-                      />
-                      <span className="text-xs font-bold text-slate-900">
-                        {sub.code} {sub.name}
-                      </span>
-                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                        {sub.stage}
-                      </span>
-                    </div>
-                    <span className="text-xs font-semibold text-slate-700">
-                      目标 {sub.targetScore}/{sub.fullScore}
-                      {latestMock && (
-                        <span className="ml-2 text-slate-400">
-                          · 最新模考 {latestMock.score}
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  <div className="mt-2 flex items-center gap-2.5">
-                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${pct}%`,
-                          backgroundColor: sub.color,
-                        }}
-                      />
-                    </div>
-                    <span className="w-20 text-right text-[11px] font-medium text-slate-500">
-                      {mastered}/{sub.topics.length} 章 ({pct}%)
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* 今日安排表速览 */}
-        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Clock className="h-4 w-4 text-emerald-600" />
-              <h2 className="text-base font-bold text-slate-900">今日安排速览</h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab("schedule")}
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
-            >
-              编辑时间轴 / AI 排程 →
-            </button>
-          </div>
-
-          <div className="mt-4 space-y-2">
-            {todayBlocks.length === 0 ? (
+            {subjects.length === 0 ? (
               <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 py-10 text-center">
-                <p className="text-xs text-slate-500">今天还没有安排时间块</p>
+                <p className="text-xs text-slate-500">
+                  尚未生成个人考试科目（设定目标院校后按真实考纲自动生成）
+                </p>
                 <button
                   type="button"
-                  onClick={() => onNavigateTab("schedule")}
+                  onClick={() => onNavigateTab("profile")}
                   className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
                 >
-                  去生成今日安排表
+                  完善个人信息并匹配科目
                 </button>
               </div>
             ) : (
-              todayBlocks.slice(0, 6).map((blk) => (
-                <div
-                  key={blk.id}
-                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs transition ${
-                    blk.completed
-                      ? "border-slate-100 bg-slate-50/70 opacity-70"
-                      : "border-slate-200/80 bg-white"
-                  }`}
-                >
-                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => onToggleDailyBlock(blk.id)}
-                      className="shrink-0"
-                    >
-                      {blk.completed ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                      ) : (
-                        <Circle className="h-4 w-4 text-slate-300 hover:text-indigo-500" />
-                      )}
-                    </button>
-                    <span className="shrink-0 font-mono font-semibold text-slate-600">
-                      {blk.startTime}–{blk.endTime}
-                    </span>
-                    <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
-                      {blk.subjectCategory}
-                    </span>
-                    <span
-                      className={`truncate font-medium ${
-                        blk.completed ? "text-slate-400 line-through" : "text-slate-900"
-                      }`}
-                    >
-                      {blk.title}
-                    </span>
-                  </div>
-                  {!blk.completed && blk.subjectCategory !== "休息" && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const cat: SubjectCategory =
-                          blk.subjectCategory === "通用" ||
-                          blk.subjectCategory === "休息"
-                            ? "专业课"
-                            : blk.subjectCategory;
-                        const dur = Math.max(
-                          25,
-                          timeToMinutes(blk.endTime) - timeToMinutes(blk.startTime),
-                        );
-                        onStartBlockFocus(cat, dur);
-                      }}
-                      className="shrink-0 rounded-lg bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
-                    >
-                      专注
-                    </button>
-                  )}
-                </div>
-              ))
+              subjects.map((sub) => {
+                const mastered = sub.topics.filter((t) => t.status === "mastered").length;
+                const pct =
+                  sub.topics.length > 0
+                    ? Math.round((mastered / sub.topics.length) * 100)
+                    : 0;
+                const latestMock =
+                  sub.mockExams.length > 0
+                    ? [...sub.mockExams].sort((a, b) => b.date.localeCompare(a.date))[0]
+                    : null;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => onNavigateTab("subjects")}
+                    className="block w-full rounded-xl border border-slate-200/80 p-3.5 text-left transition hover:border-indigo-200 hover:bg-slate-50/60"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{ backgroundColor: sub.color }}
+                        />
+                        <span className="text-xs font-bold text-slate-900">
+                          {sub.code} {sub.name}
+                        </span>
+                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                          {sub.stage}
+                        </span>
+                      </div>
+                      <span className="text-xs font-semibold text-slate-700">
+                        目标 {sub.targetScore}/{sub.fullScore}
+                        {latestMock && (
+                          <span className="ml-2 text-slate-400">
+                            · 最新模考 {latestMock.score}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="mt-2 flex items-center gap-2.5">
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full transition-all"
+                          style={{
+                            width: `${pct}%`,
+                            backgroundColor: sub.color,
+                          }}
+                        />
+                      </div>
+                      <span className="w-20 text-right text-[11px] font-medium text-slate-500">
+                        {mastered}/{sub.topics.length} 章 ({pct}%)
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
             )}
           </div>
         </div>
+
+        {/* 各科题库覆盖与正确率对比 */}
+        <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="h-4 w-4 text-indigo-600" />
+              <h2 className="text-base font-bold text-slate-900">
+                各科刷题覆盖与正确率
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onQuickOpenMockExam}
+              className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+            >
+              <Timer className="h-3.5 w-3.5" />
+              进入限时模考
+            </button>
+          </div>
+
+          <div className="mt-4 space-y-3">
+            {subjectBankMetrics.map((m) => (
+              <div
+                key={m.cat}
+                className="rounded-xl border border-slate-200/80 bg-slate-50/60 px-3.5 py-2.5 text-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-900">{m.cat}</span>
+                    <span className="text-[11px] text-slate-500">
+                      已刷 {m.attempted} / {m.totalQuestions} 题（覆盖 {m.coveragePct}%）
+                    </span>
+                  </div>
+                  <span
+                    className={`font-bold ${
+                      m.accuracy === null
+                        ? "text-slate-400"
+                        : m.accuracy >= 80
+                          ? "text-emerald-600"
+                          : m.accuracy >= 60
+                            ? "text-indigo-600"
+                            : "text-rose-600"
+                    }`}
+                  >
+                    {m.accuracy !== null ? `正确率 ${m.accuracy}%` : "未开始刷题"}
+                  </span>
+                </div>
+                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      m.accuracy === null
+                        ? "bg-slate-300"
+                        : m.accuracy >= 80
+                          ? "bg-emerald-500"
+                          : m.accuracy >= 60
+                            ? "bg-indigo-500"
+                            : "bg-rose-500"
+                    }`}
+                    style={{
+                      width: `${m.accuracy !== null ? m.accuracy : 0}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 第四区：错题归因分布诊断（桌面端双列紧凑展示） */}
+      <div className="mt-4 rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BookMarked className="h-4 w-4 text-rose-600" />
+            <h2 className="text-base font-bold text-slate-900">错题归因分布诊断</h2>
+            {mistakeReasonStats.topTag && (
+              <span className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-800">
+                头号丢分：{mistakeReasonStats.topTag.tag}（{mistakeReasonStats.topTag.count} 题）
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onQuickStartDueFlashcards}
+            className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+          >
+            <Brain className="h-3.5 w-3.5" />
+            {dueMistakes.length > 0
+              ? `沉浸刷到期卡 (${dueMistakes.length})`
+              : "沉浸翻卡背诵"}
+          </button>
+        </div>
+
+        {mistakes.length === 0 ? (
+          <div className="mt-4 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 py-8 text-center">
+            <p className="text-xs text-slate-500">
+              暂无收录错题，完成刷题或模考后可一键批量导入错题本
+            </p>
+            <button
+              type="button"
+              onClick={onQuickOpenMockExam}
+              className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              去做一套题检验薄弱点
+            </button>
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-x-6 gap-y-2.5 sm:grid-cols-2">
+            {mistakeReasonStats.counts.map((item) => {
+              const barWidth =
+                item.count > 0
+                  ? Math.max(8, Math.round((item.count / mistakeReasonStats.maxCount) * 100))
+                  : 0;
+              return (
+                <div key={item.tag} className="flex items-center gap-3 text-xs">
+                  <span className="w-16 shrink-0 font-medium text-slate-600">
+                    {item.tag}
+                  </span>
+                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-rose-500 transition-all"
+                      style={{ width: `${barWidth}%` }}
+                    />
+                  </div>
+                  <span className="w-12 text-right font-mono text-[11px] font-semibold text-slate-600">
+                    {item.count} 题
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

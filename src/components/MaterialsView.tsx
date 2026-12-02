@@ -41,6 +41,8 @@ interface MaterialsViewProps {
   materials: StudyMaterial[];
   onChangeMaterials: (next: StudyMaterial[], toastMsg?: string) => void;
   onRequestDeleteMaterial: (material: StudyMaterial) => void;
+  onOpenResourceSearch?: () => void;
+  onOpenSmartComposer?: (localPdfPath?: string, materialTitle?: string) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -70,6 +72,8 @@ export function MaterialsView({
   materials,
   onChangeMaterials,
   onRequestDeleteMaterial,
+  onOpenResourceSearch,
+  onOpenSmartComposer,
   onNotify,
 }: MaterialsViewProps) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -152,7 +156,7 @@ export function MaterialsView({
   const subjectChips = ["all", ...SUBJECT_CATEGORIES, "通用"];
 
   return (
-    <div className="mx-auto max-w-7xl px-7 py-6">
+    <div className="mx-auto max-w-7xl px-6 py-5 lg:px-8">
       {/* 顶部标题 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -161,14 +165,36 @@ export function MaterialsView({
             集中整理各科教材、真题卷、视频讲义、错题本与官方网盘/网页入口，追踪复习完成度
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setModalState({ open: true })}
-          className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700"
-        >
-          <Plus className="h-4 w-4" />
-          新增资料
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onOpenSmartComposer && (
+            <button
+              type="button"
+              onClick={() => onOpenSmartComposer()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
+            >
+              <Sparkles className="h-4 w-4" />
+              去智能组卷 / 导出 PDF
+            </button>
+          )}
+          {onOpenResourceSearch && (
+            <button
+              type="button"
+              onClick={onOpenResourceSearch}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
+            >
+              <Globe className="h-4 w-4" />
+              全网搜真题 / 资料
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setModalState({ open: true })}
+            className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+          >
+            <Plus className="h-4 w-4" />
+            新增资料
+          </button>
+        </div>
       </div>
 
       {/* 4 个核心统计卡 */}
@@ -381,6 +407,18 @@ export function MaterialsView({
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-500">复习进度：{mat.progress}%</span>
                     <div className="flex items-center gap-1.5">
+                      {(mat.type === "历年真题" || /\.pdf$/i.test(mat.location)) &&
+                        onOpenSmartComposer && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onOpenSmartComposer(mat.location, mat.title)
+                            }
+                            className="rounded-lg bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
+                          >
+                            去组卷
+                          </button>
+                        )}
                       {mat.progress < 100 && (
                         <button
                           type="button"

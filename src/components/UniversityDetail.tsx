@@ -164,7 +164,7 @@ export function UniversityDetail({
   }, [sortedStats]);
 
   return (
-    <div className="mx-auto max-w-7xl px-7 py-6">
+    <div className="mx-auto max-w-7xl px-6 py-5 lg:px-8">
       {/* 顶部返回与快捷操作栏 */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button

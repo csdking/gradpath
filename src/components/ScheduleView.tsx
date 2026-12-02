@@ -1,21 +1,29 @@
 import {
+  Bell,
+  BellOff,
   CalendarCheck2,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
   Edit3,
   Flag,
   Flame,
+  Headphones,
   Pause,
   Play,
   Plus,
   RotateCcw,
+  Sparkles,
   Timer,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { generateId } from "../db/storage";
-import { getTodayStr } from "../db/studySeed";
+import { addDaysStr, getTodayStr } from "../db/studySeed";
 import { useModalEscape } from "../hooks/useModalEscape";
 import {
   formatClock,
@@ -27,12 +35,21 @@ import {
   type AiConfig,
   type DailyTimeBlock,
   type ExamMilestone,
+  type ExamTarget,
   type FocusStats,
   type ScheduleTask,
   type SubjectCategory,
   type SubjectItem,
   type TaskPriority,
 } from "../types/study";
+import {
+  AMBIENT_NOISE_PRESETS,
+  getAmbientState,
+  setAmbientVolume,
+  startAmbientNoise,
+  stopAmbientNoise,
+  type AmbientNoiseId,
+} from "../utils/ambientNoise";
 import { DailyPlannerPanel } from "./DailyPlannerPanel";
 import { ScheduleCalendarPanel } from "./ScheduleCalendarPanel";
 
@@ -42,6 +59,7 @@ interface ScheduleViewProps {
   subjects: SubjectItem[];
   aiConfig: AiConfig;
   activeGoalInfo?: string;
+  examTarget?: ExamTarget;
   milestones: ExamMilestone[];
   focusStats: FocusStats;
   pomodoro: PomodoroController;
@@ -73,6 +91,7 @@ export function ScheduleView({
   subjects,
   aiConfig,
   activeGoalInfo,
+  examTarget,
   milestones,
   focusStats,
   pomodoro,
@@ -101,6 +120,183 @@ export function ScheduleView({
     open: boolean;
     editing?: ExamMilestone;
   }>({ open: false });
+
+  // 离线白噪音自习室状态
+  const [noiseState, setNoiseState] = useState(() => getAmbientState());
+  const [syncNoiseWithPomodoro, setSyncNoiseWithPomodoro] = useState(true);
+  const [noiseNotice, setNoiseNotice] = useState<string | null>(null);
+  const prevPomodoroRunningRef = useRef(pomodoro.running);
+
+  useEffect(() => {
+    const prevRunning = prevPomodoroRunningRef.current;
+    prevPomodoroRunningRef.current = pomodoro.running;
+    if (!syncNoiseWithPomodoro || prevRunning === pomodoro.running) return;
+
+    if (pomodoro.running) {
+      const res = startAmbientNoise(noiseState.preset, noiseState.volume);
+      setNoiseState(getAmbientState());
+      if (!res.ok && res.reason) setNoiseNotice(res.reason);
+    } else {
+      stopAmbientNoise();
+      setNoiseState(getAmbientState());
+    }
+  }, [pomodoro.running, syncNoiseWithPomodoro, noiseState.preset, noiseState.volume]);
+
+  const handleToggleNoise = () => {
+    setNoiseNotice(null);
+    if (noiseState.playing) {
+      stopAmbientNoise();
+      setNoiseState(getAmbientState());
+      return;
+    }
+    const res = startAmbientNoise(noiseState.preset, noiseState.volume);
+    setNoiseState(getAmbientState());
+    if (!res.ok && res.reason) {
+      setNoiseNotice(res.reason);
+    }
+  };
+
+  const handleSelectNoisePreset = (preset: AmbientNoiseId) => {
+    setNoiseNotice(null);
+    if (noiseState.playing) {
+      const res = startAmbientNoise(preset, noiseState.volume);
+      setNoiseState(getAmbientState());
+      if (!res.ok && res.reason) setNoiseNotice(res.reason);
+    } else {
+      setNoiseState((prev) => ({ ...prev, preset }));
+    }
+  };
+
+  const handleVolumeChange = (vol: number) => {
+    setAmbientVolume(vol);
+    setNoiseState((prev) => ({ ...prev, volume: vol }));
+  };
+
+  // 阶段倒推周规划状态与方案计算
+  const [weeklyPlanOpen, setWeeklyPlanOpen] = useState(false);
+
+  const stageWeeklyPlan = useMemo(() => {
+    const daysLeft = examTarget?.date
+      ? Math.max(0, diffDaysFromToday(examTarget.date))
+      : 120;
+    const phaseMeta =
+      daysLeft > 180
+        ? {
+            name: "基础夯实期",
+            badgeCls: "bg-sky-50 text-sky-700 border border-sky-200",
+            focus: "通读教材讲义 + 搭建框架体系 + 高频词汇第一轮",
+            mathHint: "精刷基础例题，建立核心概念笔记本",
+            englishHint: "每日核心词汇 40 词 + 长难句结构拆分",
+            majorHint: "通读目标专业课指定书目并整理章节大纲",
+            politicsHint: "本周可暂轻投入，仅浏览马原基本框架",
+          }
+        : daysLeft > 90
+          ? {
+              name: "暑期强化期",
+              badgeCls: "bg-indigo-50 text-indigo-700 border border-indigo-200",
+              focus: "题型专题训练 + 重难点二刷 + 建立跨章串联",
+              mathHint: "专题强化 60 分钟/天 + 错题原因归类",
+              englishHint: "精读近十年阅读真题（每日 2 篇全精翻）",
+              majorHint: "二轮巩固高频考点章节，开始背诵核心名词",
+              politicsHint: "每日 30 分钟选择题强化（马原与史纲）",
+            }
+          : daysLeft > 30
+            ? {
+                name: "真题攻坚期",
+                badgeCls: "bg-amber-50 text-amber-800 border border-amber-200",
+                focus: "近十年套卷限时模拟 + 错题回溯 + 作文/主观题动笔",
+                mathHint: "本周完成 2 套真题限时测 + 复盘卡壳题",
+                englishHint: "大小作文模板打磨 + 完形/新题型专项保分",
+                majorHint: "近五年真题模拟作答 + 整理大题答题采分点",
+                politicsHint: "政治多选题查漏补缺 + 时政热点梳理",
+              }
+            : {
+                name: "考前冲刺期",
+                badgeCls: "bg-rose-50 text-rose-700 border border-rose-200",
+                focus: "全真踩点模考 + 押题背诵 + 艾宾浩斯到期错题清零",
+                mathHint: "保持手感，每日限时选填快刷 + 错题本复盘",
+                englishHint: "考前作文模板默写踩点 + 高频词保温",
+                majorHint: "专业课全卷 3 小时全真演练 + 核心简答背诵",
+                politicsHint: "背诵分析题核心语料 + 二刷错题库选择题",
+              };
+
+    const pickSub = (cat: SubjectCategory, fallbackName: string) =>
+      subjects.find((s) => s.category === cat)?.name || fallbackName;
+
+    const suggestions: Array<{
+      title: string;
+      subjectCategory: SubjectCategory | "通用";
+      date: string;
+      estimatedMinutes: number;
+      priority: TaskPriority;
+    }> = [
+      {
+        title: `[${phaseMeta.name}] ${pickSub("数学", "数学")}：${phaseMeta.mathHint}`,
+        subjectCategory: "数学",
+        date: addDaysStr(0),
+        estimatedMinutes: 60,
+        priority: "high",
+      },
+      {
+        title: `[${phaseMeta.name}] ${pickSub("英语", "英语")}：${phaseMeta.englishHint}`,
+        subjectCategory: "英语",
+        date: addDaysStr(1),
+        estimatedMinutes: 45,
+        priority: "high",
+      },
+      {
+        title: `[${phaseMeta.name}] ${pickSub("专业课", "专业课")}：${phaseMeta.majorHint}`,
+        subjectCategory: "专业课",
+        date: addDaysStr(2),
+        estimatedMinutes: 75,
+        priority: "high",
+      },
+      {
+        title: `[${phaseMeta.name}] ${pickSub("政治", "政治")}：${phaseMeta.politicsHint}`,
+        subjectCategory: "政治",
+        date: addDaysStr(3),
+        estimatedMinutes: 35,
+        priority: "medium",
+      },
+      {
+        title: `[${phaseMeta.name}] 本周复盘：翻卡清零到期错题并总结薄弱点`,
+        subjectCategory: "通用",
+        date: addDaysStr(4),
+        estimatedMinutes: 40,
+        priority: "medium",
+      },
+    ];
+
+    return { daysLeft, phaseMeta, suggestions };
+  }, [examTarget?.date, subjects]);
+
+  const handleGenerateWeeklyPlanTasks = () => {
+    const existingKeys = new Set(tasks.map((t) => `${t.date}__${t.title.trim()}`));
+    const toCreate: ScheduleTask[] = [];
+    for (const sug of stageWeeklyPlan.suggestions) {
+      const key = `${sug.date}__${sug.title.trim()}`;
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      toCreate.push({
+        id: generateId("task"),
+        title: sug.title,
+        subjectCategory: sug.subjectCategory,
+        date: sug.date,
+        estimatedMinutes: sug.estimatedMinutes,
+        priority: sug.priority,
+        completed: false,
+        note: `由「${stageWeeklyPlan.phaseMeta.name}」阶段倒推自动生成`,
+      });
+    }
+    if (toCreate.length === 0) {
+      onChangeTasks(tasks, "本周阶段建议任务已全部在清单中，无需重复生成");
+      return;
+    }
+    onChangeTasks(
+      [...toCreate, ...tasks],
+      `已按「${stageWeeklyPlan.phaseMeta.name}」生成 ${toCreate.length} 条本周任务（已切至待办可打卡）`,
+    );
+  };
 
   const todayStats = useMemo(() => {
     const todayTasks = tasks.filter((t) => t.date === today);
@@ -191,7 +387,7 @@ export function ScheduleView({
   };
 
   return (
-    <div className="mx-auto max-w-7xl px-7 py-6">
+    <div className="mx-auto max-w-7xl px-6 py-5 lg:px-8">
       {/* 顶部标题 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -203,7 +399,7 @@ export function ScheduleView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex flex-wrap items-center rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+          <div className="flex shrink-0 flex-nowrap items-center overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
             {[
               { key: "timeline", label: "每日安排表" },
               { key: "week", label: "周视图" },
@@ -214,7 +410,7 @@ export function ScheduleView({
                 key={tab.key}
                 type="button"
                 onClick={() => setPlannerMode(tab.key as typeof plannerMode)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                   plannerMode === tab.key
                     ? "bg-indigo-600 text-white"
                     : "text-slate-600 hover:bg-slate-100"
@@ -232,6 +428,62 @@ export function ScheduleView({
             </span>
           </div>
         </div>
+      </div>
+
+      {/* 阶段倒推周规划建议卡 */}
+      <div className="mt-4 rounded-2xl border border-slate-200/90 bg-white px-5 py-3.5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs">
+            <span className={`rounded-full px-2.5 py-0.5 font-bold ${stageWeeklyPlan.phaseMeta.badgeCls}`}>
+              {stageWeeklyPlan.phaseMeta.name}（距初试 {stageWeeklyPlan.daysLeft} 天）
+            </span>
+            <span className="font-medium text-slate-700">
+              本周重心：{stageWeeklyPlan.phaseMeta.focus}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setWeeklyPlanOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              {weeklyPlanOpen ? "收起周计划预览" : "查看 5 项建议"}
+              {weeklyPlanOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleGenerateWeeklyPlanTasks}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              一键生成本周阶段任务
+            </button>
+          </div>
+        </div>
+
+        {weeklyPlanOpen && (
+          <div className="mt-3 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-3">
+            {stageWeeklyPlan.suggestions.map((sug) => (
+              <div
+                key={`${sug.date}-${sug.title}`}
+                className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs"
+              >
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span className="font-semibold text-indigo-700">{sug.subjectCategory}</span>
+                  <span>
+                    {sug.date} · {sug.estimatedMinutes} 分钟
+                  </span>
+                </div>
+                <div className="mt-1 font-medium text-slate-800">{sug.title}</div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* 上半区：周/月日历全宽展示，每日时间轴/待办清单与番茄钟左右分栏 */}
@@ -293,60 +545,65 @@ export function ScheduleView({
             </div>
           </div>
 
-          {/* 快速添加任务栏（支持选日期） */}
+          {/* 快速添加任务栏（两行自适应，窄屏下输入不被挤压截断） */}
           <form
             onSubmit={handleAddTask}
-            className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3"
+            className="mt-4 space-y-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3"
           >
             <input
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               placeholder="输入复习任务（如：刷完2024年数二选择题）"
-              className="min-w-[190px] flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
             />
-            <select
-              value={newSubject}
-              onChange={(e) => setNewSubject(e.target.value as SubjectCategory | "通用")}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
-            >
-              {[...SUBJECT_CATEGORIES, "通用"].map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-            <input
-              type="date"
-              value={newDate}
-              onChange={(e) => setNewDate(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
-              title="计划日期"
-            />
-            <input
-              type="number"
-              min={5}
-              max={360}
-              value={newMinutes}
-              onChange={(e) => setNewMinutes(e.target.value)}
-              className="w-14 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
-              title="预计耗时(分钟)"
-            />
-            <select
-              value={newPriority}
-              onChange={(e) => setNewPriority(e.target.value as TaskPriority)}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
-            >
-              <option value="high">高优</option>
-              <option value="medium">常规</option>
-              <option value="low">补充</option>
-            </select>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              添加
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={newSubject}
+                onChange={(e) => setNewSubject(e.target.value as SubjectCategory | "通用")}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+              >
+                {[...SUBJECT_CATEGORIES, "通用"].map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="date"
+                value={newDate}
+                onChange={(e) => setNewDate(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
+                title="计划日期"
+              />
+              <div className="flex items-center gap-1">
+                <input
+                  type="number"
+                  min={5}
+                  max={360}
+                  value={newMinutes}
+                  onChange={(e) => setNewMinutes(e.target.value)}
+                  className="w-16 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
+                  title="预计耗时(分钟)"
+                />
+                <span className="text-[11px] text-slate-500">分钟</span>
+              </div>
+              <select
+                value={newPriority}
+                onChange={(e) => setNewPriority(e.target.value as TaskPriority)}
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
+              >
+                <option value="high">高优</option>
+                <option value="medium">常规</option>
+                <option value="low">补充</option>
+              </select>
+              <button
+                type="submit"
+                className="ml-auto inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                添加
+              </button>
+            </div>
           </form>
 
           {/* 任务列表 */}
@@ -526,6 +783,140 @@ export function ScheduleView({
                   </button>
                 )}
               </div>
+
+              {/* 到点提醒开关（铃声 + 桌面通知） */}
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={pomodoro.toggleSound}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                      pomodoro.soundEnabled
+                        ? "bg-indigo-600 text-white hover:bg-indigo-700"
+                        : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    {pomodoro.soundEnabled ? (
+                      <Volume2 className="h-3 w-3" />
+                    ) : (
+                      <VolumeX className="h-3 w-3" />
+                    )}
+                    到点铃声：{pomodoro.soundEnabled ? "开" : "关"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={pomodoro.testChime}
+                    title="试听番茄钟完成提示音"
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-medium text-slate-600 hover:bg-slate-100"
+                  >
+                    试听
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={pomodoro.toggleDesktopNotify}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition ${
+                    pomodoro.desktopNotifyEnabled
+                      ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                      : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {pomodoro.desktopNotifyEnabled ? (
+                    <Bell className="h-3 w-3" />
+                  ) : (
+                    <BellOff className="h-3 w-3" />
+                  )}
+                  桌面通知：{pomodoro.desktopNotifyEnabled ? "开" : "关"}
+                </button>
+              </div>
+            </div>
+
+            {/* 离线白噪音自习室 */}
+            <div className="mt-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+                  <Headphones className="h-3.5 w-3.5 text-indigo-600" />
+                  <span>离线白噪音自习室</span>
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                    零外链合成
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleNoise}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                    noiseState.playing
+                      ? "bg-indigo-600 text-white hover:bg-indigo-700"
+                      : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  {noiseState.playing ? (
+                    <>
+                      <Volume2 className="h-3 w-3" />
+                      播放中（静音）
+                    </>
+                  ) : (
+                    <>
+                      <VolumeX className="h-3 w-3" />
+                      开启环境音
+                    </>
+                  )}
+                </button>
+              </div>
+
+              <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {AMBIENT_NOISE_PRESETS.map((p) => {
+                  const selected = noiseState.preset === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      title={p.desc}
+                      onClick={() => handleSelectNoisePreset(p.id)}
+                      className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                        selected
+                          ? "border-indigo-500 bg-indigo-50 text-indigo-700"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-600">
+                <label className="flex items-center gap-2">
+                  <span>音量</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(noiseState.volume * 100)}
+                    onChange={(e) =>
+                      handleVolumeChange(Number.parseInt(e.target.value, 10) / 100)
+                    }
+                    className="h-1.5 w-24 cursor-pointer accent-indigo-600"
+                  />
+                  <span className="w-7 font-mono text-[10px] text-slate-500">
+                    {Math.round(noiseState.volume * 100)}%
+                  </span>
+                </label>
+
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={syncNoiseWithPomodoro}
+                    onChange={(e) => setSyncNoiseWithPomodoro(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-indigo-600"
+                  />
+                  <span>随番茄钟自动启停</span>
+                </label>
+              </div>
+
+              {noiseNotice && (
+                <div className="mt-2 text-[11px] text-amber-700">{noiseNotice}</div>
+              )}
             </div>
           </div>
 

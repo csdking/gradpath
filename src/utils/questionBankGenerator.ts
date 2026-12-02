@@ -55,7 +55,8 @@ function extractBatchAnswersFromText(rawText: string): {
   if (
     answerHeaderMatch &&
     answerHeaderMatch.index !== undefined &&
-    answerHeaderMatch.index > 30
+    answerHeaderMatch.index > 30 &&
+    !/\n\s*[A-D][.、．\s]/i.test(answerHeaderMatch[1])
   ) {
     bodyText = normalized.slice(0, answerHeaderMatch.index).trim();
     answerSection = answerHeaderMatch[1].trim();

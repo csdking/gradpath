@@ -22,4 +22,28 @@ export default defineConfig({
       ignored: ["**/src-tauri/**"],
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (
+            id.includes("node_modules") &&
+            (id.includes("/react/") || id.includes("/react-dom/") || id.includes("/scheduler/"))
+          ) {
+            return "vendor-react";
+          }
+          if (id.includes("node_modules") && id.includes("lucide-react")) {
+            return "vendor-icons";
+          }
+          if (
+            id.includes("node_modules") &&
+            id.includes("pdfjs-dist") &&
+            !id.includes("worker")
+          ) {
+            return "vendor-pdf";
+          }
+        },
+      },
+    },
+  },
 });

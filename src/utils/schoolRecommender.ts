@@ -453,6 +453,8 @@ function calcSchoolDifficulty(entry: CatalogUniversityEntry): number {
   else if (entry.tags.includes("211")) diff += 11;
   else if (entry.tags.includes("双一流")) diff += 6;
   else if (entry.tags.includes("双非强势")) diff += 2;
+  else if (entry.tags.includes("省属一本")) diff += 0;
+  else if (entry.tags.includes("公办本科")) diff -= 4;
 
   if (["清华", "北大", "上交", "复旦", "浙大", "中科大", "南大", "人大"].includes(entry.shortName)) {
     diff += 9;

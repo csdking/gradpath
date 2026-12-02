@@ -1,21 +1,27 @@
 import {
   AlertCircle,
+  ArrowLeft,
   BookMarked,
+  Brain,
   CalendarClock,
+  CalendarPlus,
   CheckCircle2,
   ClipboardCheck,
+  Download,
   Edit3,
+  Eye,
   FileCheck2,
   ImagePlus,
   Layers,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
   TrendingUp,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { generateId } from "../db/storage";
 import {
   calcNextReviewDate,
@@ -23,6 +29,7 @@ import {
   getTodayStr,
 } from "../db/studySeed";
 import { useModalEscape } from "../hooks/useModalEscape";
+import type { BankQuestion, QuestionBankPack } from "../types/questionBank";
 import {
   MISTAKE_REASON_TAGS,
   PAST_PAPER_ROUNDS,
@@ -34,14 +41,30 @@ import {
   type PastPaperRound,
   type SubjectCategory,
 } from "../types/study";
+import { exportExamPaperPdf } from "../utils/examPaperPdfExport";
 
 interface MistakesViewProps {
   mistakes: MistakeItem[];
   pastPapers: PastPaperRecord[];
+  autoStartFlashcardToken?: string | null;
+  onConsumeFlashcardToken?: () => void;
   onChangeMistakes: (next: MistakeItem[], toastMsg?: string) => void;
   onChangePastPapers: (next: PastPaperRecord[], toastMsg?: string) => void;
   onRequestDeleteMistake: (item: MistakeItem) => void;
   onRequestDeletePastPaper: (item: PastPaperRecord) => void;
+  onImportMistakeReviewBank?: (pack: QuestionBankPack) => void;
+  onPushDueMistakesToSchedule?: (dueCount: number, summary: string) => void;
+  onNotify?: (msg: string) => void;
+}
+
+interface FlashcardSession {
+  queue: MistakeItem[];
+  index: number;
+  flipped: boolean;
+  scopeLabel: string;
+  finished: boolean;
+  forgotIds: string[];
+  stats: { forgot: number; fuzzy: number; mastered: number };
 }
 
 const MASTERY_META: Record<MistakeMastery, { label: string; cls: string }> = {
@@ -87,13 +110,21 @@ function compressImageToDataUrl(file: Blob): Promise<string> {
 export function MistakesView({
   mistakes,
   pastPapers,
+  autoStartFlashcardToken,
+  onConsumeFlashcardToken,
   onChangeMistakes,
   onChangePastPapers,
   onRequestDeleteMistake,
   onRequestDeletePastPaper,
+  onImportMistakeReviewBank,
+  onPushDueMistakesToSchedule,
+  onNotify,
 }: MistakesViewProps) {
   const today = getTodayStr();
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [subTab, setSubTab] = useState<"mistakes" | "papers">("mistakes");
+  const [flashcardSession, setFlashcardSession] =
+    useState<FlashcardSession | null>(null);
 
   // 错题筛选状态
   const [searchQuery, setSearchQuery] = useState("");
@@ -206,6 +237,241 @@ export function MistakesView({
     onChangeMistakes(next, exists ? "已更新错题记录" : "已收录到错题本");
   };
 
+  const startFlashcardSession = (queue: MistakeItem[], scopeLabel: string) => {
+    if (queue.length === 0) return;
+    setSubTab("mistakes");
+    setFlashcardSession({
+      queue,
+      index: 0,
+      flipped: false,
+      scopeLabel,
+      finished: false,
+      forgotIds: [],
+      stats: { forgot: 0, fuzzy: 0, mastered: 0 },
+    });
+  };
+
+  const handleExportMistakeReviewPdf = async () => {
+    if (exportingPdf) return;
+    const pool =
+      dueMistakeList.length > 0
+        ? dueMistakeList
+        : filteredMistakes.filter((m) => m.mastery !== "mastered");
+    const targetList = (pool.length > 0 ? pool : filteredMistakes).slice(0, 20);
+    if (targetList.length === 0) {
+      onNotify?.("当前没有可导出的错题");
+      return;
+    }
+    setExportingPdf(true);
+    try {
+      const questions: BankQuestion[] = targetList.map((m) => {
+        const rawAnalysis = (m.analysis || "").trim();
+        const rawNote = (m.note || "").trim();
+        const reasonPrefix = `错因归类：${m.reasonTags.join(" / ") || "待复盘"}`;
+        const stdMatch = rawAnalysis.match(
+          /^【?(?:标准答案|参考答案|答案)】?\s*[:：]?\s*([^\n]+)(?:\n([\s\S]*))?$/,
+        );
+        let parsedAnswer = rawNote || "见下方错因与解析复盘";
+        let parsedAnalysis = `${reasonPrefix}${rawAnalysis ? `。${rawAnalysis}` : ""}`;
+        if (stdMatch) {
+          parsedAnswer = stdMatch[1].trim();
+          const rest = (stdMatch[2] || "").trim();
+          const noteSuffix =
+            rawNote && !rest.includes(rawNote) ? `（笔记：${rawNote}）` : "";
+          parsedAnalysis = `${reasonPrefix}${rest ? `。${rest}` : ""}${noteSuffix}`;
+        }
+        return {
+          id: generateId("q"),
+          type: "short",
+          subjectCategory: m.subjectCategory,
+          chapter: m.chapter || "高频错题",
+          stem: `【${m.subjectCategory} · ${m.chapter}】${m.question}${m.source ? `（来源：${m.source}）` : ""}`,
+          options: [],
+          answer: parsedAnswer,
+          analysis: parsedAnalysis,
+          difficulty: "medium",
+          tags: [...m.reasonTags, "错题重练"],
+          sourceRef: m.source || "错题本",
+          imageDataUrl: m.imageDataUrl?.startsWith("data:image/")
+            ? m.imageDataUrl
+            : undefined,
+        };
+      });
+      const title = `研路错题重练卷 · ${today}`;
+      await exportExamPaperPdf(questions, {
+        title,
+        subjectLabel: subjectFilter === "全部" ? "多科高频错题" : subjectFilter,
+        durationMinutes: Math.max(20, targetList.length * 4),
+        fullScore: targetList.length * 10,
+        includeAnswersSection: true,
+        includeShortAnswerLines: true,
+        subtitleNote: `共精选 ${targetList.length} 道错题生成笔试重练卷（文末含参考复盘要点）`,
+      });
+      if (onImportMistakeReviewBank) {
+        onImportMistakeReviewBank({
+          id: generateId("bank"),
+          title,
+          subjectCategory: subjectFilter === "全部" ? "专业课" : subjectFilter,
+          origin: "imported",
+          description: `从错题本精选 ${targetList.length} 道错题生成（支持在线刷题与重练）`,
+          author: "错题本生成",
+          tags: ["错题重练", today],
+          version: "1.0.0",
+          createdAt: today,
+          updatedAt: today,
+          questions,
+        });
+      }
+      onNotify?.(`已导出「${title}.pdf」（共 ${targetList.length} 题）`);
+    } catch (err) {
+      onNotify?.(
+        `导出错题卷 PDF 失败：${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!autoStartFlashcardToken) return;
+    const dueQueue = mistakes.filter(
+      (m) => m.mastery !== "mastered" && m.nextReviewDate <= today,
+    );
+    const unmasteredQueue = mistakes.filter((m) => m.mastery !== "mastered");
+    const targetQueue =
+      dueQueue.length > 0
+        ? dueQueue
+        : unmasteredQueue.length > 0
+          ? unmasteredQueue
+          : mistakes;
+    const label =
+      dueQueue.length > 0
+        ? "今日到期艾宾浩斯错题"
+        : unmasteredQueue.length > 0
+          ? "全部未攻克错题"
+          : "全部错题回顾";
+    if (targetQueue.length > 0) {
+      startFlashcardSession(targetQueue, label);
+    } else {
+      setSubTab("mistakes");
+    }
+    onConsumeFlashcardToken?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStartFlashcardToken]);
+
+  const handleRateFlashcard = (rating: "forgot" | "fuzzy" | "mastered") => {
+    if (!flashcardSession || flashcardSession.finished) return;
+    const rawCurr = flashcardSession.queue[flashcardSession.index];
+    if (!rawCurr) return;
+    const curr = mistakes.find((m) => m.id === rawCurr.id) ?? rawCurr;
+
+    let nextStage = curr.reviewStage;
+    let nextMastery: MistakeMastery = curr.mastery;
+    if (rating === "forgot") {
+      nextStage = 0;
+      nextMastery = "unmastered";
+    } else if (rating === "fuzzy") {
+      nextStage = Math.min(
+        EBBINGHAUS_INTERVALS.length - 1,
+        Math.max(1, curr.reviewStage + 1),
+      );
+      nextMastery = "reviewing";
+    } else {
+      nextStage = Math.min(
+        EBBINGHAUS_INTERVALS.length - 1,
+        Math.max(4, curr.reviewStage + 2),
+      );
+      nextMastery = "mastered";
+    }
+
+    const nextDate = calcNextReviewDate(nextStage, today);
+    const updated: MistakeItem = {
+      ...curr,
+      reviewStage: nextStage,
+      reviewCount: curr.reviewCount + 1,
+      nextReviewDate: nextDate,
+      mastery: nextMastery,
+      updatedAt: today,
+    };
+
+    const nextMistakes = mistakes.map((m) => (m.id === updated.id ? updated : m));
+    const ratingMsg =
+      rating === "forgot"
+        ? `已标「没记住」，安排明日（${nextDate}）重刷`
+        : rating === "fuzzy"
+          ? `已标「模糊」，推算至 ${nextDate} 再巩固`
+          : "已标记「已掌握」攻克归档";
+    onChangeMistakes(nextMistakes, ratingMsg);
+
+    const nextForgotIds =
+      rating === "forgot" && !flashcardSession.forgotIds.includes(curr.id)
+        ? [...flashcardSession.forgotIds, curr.id]
+        : flashcardSession.forgotIds;
+    const nextStats = {
+      ...flashcardSession.stats,
+      [rating]: flashcardSession.stats[rating] + 1,
+    };
+    const nextIdx = flashcardSession.index + 1;
+    const isFinished = nextIdx >= flashcardSession.queue.length;
+
+    setFlashcardSession({
+      ...flashcardSession,
+      index: isFinished ? flashcardSession.index : nextIdx,
+      flipped: false,
+      finished: isFinished,
+      forgotIds: nextForgotIds,
+      stats: nextStats,
+    });
+  };
+
+  useEffect(() => {
+    if (
+      !flashcardSession ||
+      flashcardSession.finished ||
+      mistakeModal.open ||
+      previewImgUrl
+    ) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setFlashcardSession(null);
+        return;
+      }
+      if (e.code === "Space" || e.key === " ") {
+        e.preventDefault();
+        setFlashcardSession((prev) =>
+          prev && !prev.finished ? { ...prev, flipped: !prev.flipped } : prev,
+        );
+        return;
+      }
+      if (!flashcardSession.flipped) return;
+      if (e.key === "1") {
+        e.preventDefault();
+        handleRateFlashcard("forgot");
+      } else if (e.key === "2") {
+        e.preventDefault();
+        handleRateFlashcard("fuzzy");
+      } else if (e.key === "3") {
+        e.preventDefault();
+        handleRateFlashcard("mastered");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [flashcardSession, mistakeModal.open, previewImgUrl, mistakes]);
+
   // 真题列表与趋势数据
   const visiblePapers = useMemo(() => {
     return pastPapers
@@ -273,8 +539,287 @@ export function MistakesView({
     onChangePastPapers(next, exists ? "已更新真题记录" : "已登记历年真题刷题记录");
   };
 
+  const dueMistakeList = useMemo(
+    () =>
+      mistakes.filter((m) => m.mastery !== "mastered" && m.nextReviewDate <= today),
+    [mistakes, today],
+  );
+
+  if (flashcardSession) {
+    const rawCard = flashcardSession.queue[flashcardSession.index];
+    const currCard = rawCard
+      ? mistakes.find((m) => m.id === rawCard.id) ?? rawCard
+      : null;
+    const progressCount = flashcardSession.finished
+      ? flashcardSession.queue.length
+      : flashcardSession.index + 1;
+    const progressPct = Math.round(
+      (progressCount / Math.max(1, flashcardSession.queue.length)) * 100,
+    );
+
+    return (
+      <div className="mx-auto max-w-4xl space-y-5 px-7 py-6">
+        {/* 沉浸背诵顶栏 */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-5 py-3.5 shadow-xs">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setFlashcardSession(null)}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              返回错题列表
+            </button>
+            <div>
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <Brain className="h-4 w-4 text-indigo-600" />
+                <span>沉浸式翻卡背诵 · {flashcardSession.scopeLabel}</span>
+              </div>
+              <div className="text-[11px] text-slate-500">
+                快捷键：Space 翻面 · 1 没记住 / 2 模糊 / 3 已掌握 · Esc 退出
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="rounded-lg bg-indigo-50 px-2.5 py-1 font-mono text-xs font-bold text-indigo-700">
+              {progressCount} / {flashcardSession.queue.length}
+            </span>
+          </div>
+        </div>
+
+        {/* 进度条 */}
+        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+          <div
+            className="h-full rounded-full bg-indigo-600 transition-all"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+
+        {flashcardSession.finished || !currCard ? (
+          <div className="rounded-3xl border border-slate-200/80 bg-white p-8 text-center shadow-sm">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600">
+              <CheckCircle2 className="h-6 w-6" />
+            </div>
+            <h2 className="mt-4 text-xl font-bold text-slate-900">
+              本轮翻卡背诵已完成！
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              共回顾 {flashcardSession.queue.length} 张记忆卡片，系统已按艾宾浩斯遗忘曲线重排下次复习日
+            </p>
+
+            <div className="mx-auto mt-5 grid max-w-md grid-cols-3 gap-3 text-xs">
+              <div className="rounded-2xl border border-rose-200 bg-rose-50 p-3">
+                <div className="text-slate-500">没记住</div>
+                <div className="mt-1 text-lg font-extrabold text-rose-700">
+                  {flashcardSession.stats.forgot}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3">
+                <div className="text-slate-500">模糊巩固</div>
+                <div className="mt-1 text-lg font-extrabold text-amber-700">
+                  {flashcardSession.stats.fuzzy}
+                </div>
+              </div>
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3">
+                <div className="text-slate-500">已掌握</div>
+                <div className="mt-1 text-lg font-extrabold text-emerald-700">
+                  {flashcardSession.stats.mastered}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              {flashcardSession.forgotIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const retryQueue = mistakes.filter((m) =>
+                      flashcardSession.forgotIds.includes(m.id),
+                    );
+                    startFlashcardSession(retryQueue, "重点重刷没记住的卡片");
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  立即重刷没记住的 {flashcardSession.forgotIds.length} 题
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setFlashcardSession(null)}
+                className="rounded-xl border border-slate-200 bg-white px-5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                返回错题本列表
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-3xl border border-slate-200/90 bg-white p-7 shadow-sm">
+            {/* 卡片元信息 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-lg bg-indigo-50 px-2.5 py-1 font-bold text-indigo-700">
+                  {currCard.subjectCategory}
+                </span>
+                <span className="font-semibold text-slate-800">{currCard.chapter}</span>
+                {currCard.source && (
+                  <span className="text-slate-400">· {currCard.source}</span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {currCard.reasonTags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-600"
+                  >
+                    #{tag}
+                  </span>
+                ))}
+                <span
+                  className={`rounded-full px-2 py-0.5 font-semibold ${MASTERY_META[currCard.mastery].cls}`}
+                >
+                  {MASTERY_META[currCard.mastery].label} · 第 {currCard.reviewCount} 次
+                </span>
+              </div>
+            </div>
+
+            {/* 正面：题干与题图 */}
+            <div
+              onClick={() => {
+                if (!flashcardSession.flipped) {
+                  setFlashcardSession({ ...flashcardSession, flipped: true });
+                }
+              }}
+              className={`mt-5 min-h-[160px] rounded-2xl border border-slate-200/80 bg-slate-50/70 p-5 ${
+                !flashcardSession.flipped
+                  ? "cursor-pointer transition hover:border-indigo-300"
+                  : ""
+              }`}
+            >
+              <div className="mb-2 text-[11px] font-bold tracking-wide text-indigo-600 uppercase">
+                卡片正面 · 先回忆解题思路与关键要点
+              </div>
+              <div className="whitespace-pre-wrap text-base leading-relaxed font-medium text-slate-900">
+                {currCard.question}
+              </div>
+
+              {currCard.imageDataUrl && (
+                <div className="mt-4">
+                  <div className="logo-surface inline-block overflow-hidden rounded-xl border border-slate-200 p-1.5">
+                    <img
+                      src={currCard.imageDataUrl}
+                      alt="错题原图"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPreviewImgUrl(currCard.imageDataUrl!);
+                      }}
+                      className="max-h-60 cursor-zoom-in rounded-lg object-contain"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* 背面或翻面提示 */}
+            {!flashcardSession.flipped ? (
+              <div className="mt-6 flex flex-col items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFlashcardSession({ ...flashcardSession, flipped: true })
+                  }
+                  className="inline-flex items-center gap-2 rounded-2xl bg-indigo-600 px-7 py-3 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
+                >
+                  <Eye className="h-4 w-4" />
+                  翻看答案与解析（Space）
+                </button>
+                <span className="text-[11px] text-slate-400">
+                  也可直接点击上方题干区域翻面
+                </span>
+              </div>
+            ) : (
+              <div className="mt-5 space-y-4">
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+                  <div className="flex items-center justify-between text-xs font-bold text-emerald-800">
+                    <span>卡片背面 · 标准解析与反思</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFlashcardSession({ ...flashcardSession, flipped: false })
+                      }
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-700"
+                    >
+                      翻回正面
+                    </button>
+                  </div>
+                  <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">
+                    {currCard.analysis || "暂无解析，建议点击列表编辑补充。"}
+                  </div>
+                  {currCard.note && (
+                    <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3.5 py-2 text-xs text-amber-900">
+                      <span className="font-bold">我的反思：</span>
+                      {currCard.note}
+                    </div>
+                  )}
+                </div>
+
+                {/* 艾宾浩斯三档自评 */}
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    onClick={() => handleRateFlashcard("forgot")}
+                    className="flex flex-col items-center rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-center transition hover:bg-rose-100"
+                  >
+                    <span className="text-xs font-bold text-rose-700">
+                      1 · 没记住
+                    </span>
+                    <span className="mt-0.5 text-[11px] text-rose-600">
+                      重置为明日重刷（1 天后）
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRateFlashcard("fuzzy")}
+                    className="flex flex-col items-center rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-center transition hover:bg-amber-100"
+                  >
+                    <span className="text-xs font-bold text-amber-800">
+                      2 · 模糊需巩固
+                    </span>
+                    <span className="mt-0.5 text-[11px] text-amber-700">
+                      推进 1 档艾宾浩斯间隔
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRateFlashcard("mastered")}
+                    className="flex flex-col items-center rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-center transition hover:bg-emerald-100"
+                  >
+                    <span className="text-xs font-bold text-emerald-700">
+                      3 · 完全掌握
+                    </span>
+                    <span className="mt-0.5 text-[11px] text-emerald-600">
+                      标记为已攻克归档
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {previewImgUrl && (
+          <ImageLightboxModal
+            src={previewImgUrl}
+            onClose={() => setPreviewImgUrl(null)}
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className="mx-auto max-w-7xl px-7 py-6">
+    <div className="mx-auto max-w-7xl px-6 py-5 lg:px-8">
       {/* 顶部标题与双 Tab 切换 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -326,14 +871,59 @@ export function MistakesView({
           </div>
 
           {subTab === "mistakes" ? (
-            <button
-              type="button"
-              onClick={() => setMistakeModal({ open: true })}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
-            >
-              <Plus className="h-4 w-4" />
-              录入错题
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={
+                  dueMistakeList.length === 0 && filteredMistakes.length === 0
+                }
+                onClick={() => {
+                  if (dueMistakeList.length > 0) {
+                    startFlashcardSession(dueMistakeList, "今日到期艾宾浩斯错题");
+                  } else {
+                    startFlashcardSession(filteredMistakes, "当前筛选错题列表");
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Brain className="h-4 w-4" />
+                {dueMistakeList.length > 0
+                  ? `沉浸背诵到期 (${dueMistakeList.length})`
+                  : `沉浸翻卡背诵 (${filteredMistakes.length})`}
+              </button>
+              <button
+                type="button"
+                disabled={exportingPdf || filteredMistakes.length === 0}
+                onClick={() => void handleExportMistakeReviewPdf()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <Download className="h-4 w-4" />
+                {exportingPdf ? "导出中..." : "导出错题卷 PDF"}
+              </button>
+              {onPushDueMistakesToSchedule && dueMistakeList.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const topChapters = Array.from(
+                      new Set(dueMistakeList.slice(0, 3).map((m) => m.chapter)),
+                    ).join("、");
+                    onPushDueMistakesToSchedule(dueMistakeList.length, topChapters);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                >
+                  <CalendarPlus className="h-4 w-4" />
+                  推到期错题至日程
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setMistakeModal({ open: true })}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700"
+              >
+                <Plus className="h-4 w-4" />
+                录入错题
+              </button>
+            </div>
           ) : (
             <button
               type="button"

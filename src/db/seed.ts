@@ -13,8 +13,8 @@ const RAW_SEED_UNIVERSITIES: University[] = [
     targetLevel: "none",
     badgeColor: "#4f46e5",
     logoUrl: "/logos/zju.svg",
-    officialUrl: "https://www.grs.zju.edu.cn/",
-    admissionGuideUrl: "https://www.grs.zju.edu.cn/yjszs/",
+    officialUrl: "https://yjsy.zju.edu.cn/",
+    admissionGuideUrl: "http://www.grs.zju.edu.cn/yjszs/",
     updatedAt: "2026-11-28",
     policy: {
       retestRatio: "一般 1:1.2 ~ 1:1.4（按学院专业微调）",
@@ -250,7 +250,7 @@ const RAW_SEED_UNIVERSITIES: University[] = [
     badgeColor: "#059669",
     logoUrl: "/logos/hust.png",
     officialUrl: "https://gszs.hust.edu.cn/",
-    admissionGuideUrl: "https://gszs.hust.edu.cn/zsxx/sszs.htm",
+    admissionGuideUrl: "https://gszs.hust.edu.cn/",
     updatedAt: "2026-11-27",
     policy: {
       retestRatio: "一般 1:1.2 ~ 1:1.3（差额比例友好）",
@@ -342,8 +342,8 @@ const RAW_SEED_UNIVERSITIES: University[] = [
     targetLevel: "none",
     badgeColor: "#7c3aed",
     logoUrl: "/logos/nuaa.png",
-    officialUrl: "https://yzb.nuaa.edu.cn/",
-    admissionGuideUrl: "https://yzb.nuaa.edu.cn/",
+    officialUrl: "http://www.graduate.nuaa.edu.cn/",
+    admissionGuideUrl: "http://www.graduate.nuaa.edu.cn/",
     updatedAt: "2026-11-25",
     policy: {
       retestRatio: "约 1:1.2 ~ 1:1.3（不低于 1:1.2）",
@@ -499,7 +499,7 @@ const RAW_SEED_UNIVERSITIES: University[] = [
     badgeColor: "#e11d48",
     logoUrl: "/logos/ynu.png",
     officialUrl: "http://www.grs.ynu.edu.cn/",
-    admissionGuideUrl: "http://www.grs.ynu.edu.cn/zsgz/sszs.htm",
+    admissionGuideUrl: "http://www.grs.ynu.edu.cn/",
     updatedAt: "2026-11-22",
     policy: {
       retestRatio: "一般 1:1.2 ~ 1:1.4",
@@ -577,7 +577,7 @@ const RAW_SEED_UNIVERSITIES: University[] = [
     badgeColor: "#7c3aed",
     logoUrl: "/logos/tsinghua.svg",
     officialUrl: "https://yz.tsinghua.edu.cn/",
-    admissionGuideUrl: "https://yz.tsinghua.edu.cn/zsjz.htm",
+    admissionGuideUrl: "https://yz.tsinghua.edu.cn/",
     updatedAt: "2026-11-30",
     policy: {
       retestRatio: "一般 1:1.2 ~ 1:1.5（按院系及方向划线）",
@@ -874,7 +874,7 @@ const RAW_SEED_UNIVERSITIES: University[] = [
     badgeColor: "#059669",
     logoUrl: "/logos/whu.png",
     officialUrl: "https://gs.whu.edu.cn/",
-    admissionGuideUrl: "https://gs.whu.edu.cn/zsxx/",
+    admissionGuideUrl: "https://gs.whu.edu.cn/",
     updatedAt: "2026-11-30",
     policy: {
       retestRatio: "一般 1:1.2 ~ 1:1.5",

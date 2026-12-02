@@ -136,9 +136,12 @@ export function setUpdateMirrorPrefix(prefix: string): void {
   writeLocalFlag(KEY_MIRROR_PREFIX, prefix.trim());
 }
 
+export function getBuildAppVersion(): string {
+  return typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__ ? __APP_VERSION__ : "0.2.1";
+}
+
 export async function getCurrentAppVersion(): Promise<string> {
-  const fallback =
-    typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__ ? __APP_VERSION__ : "0.1.0";
+  const fallback = getBuildAppVersion();
   if (!isTauriRuntime()) return fallback;
   try {
     const { getVersion } = await import("@tauri-apps/api/app");

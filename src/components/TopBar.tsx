@@ -171,9 +171,9 @@ export function TopBar({
   const ThemeIcon = themeMeta.icon;
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-slate-200/80 bg-white/95 px-4 backdrop-blur-sm lg:px-6">
+    <header className="@container sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-3 backdrop-blur-sm lg:px-5">
       {/* 左侧：折叠开关 + 模块标识 + 倒计时胶囊 + 主目标胶囊 */}
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <button
           type="button"
           onClick={onToggleSidebar}
@@ -190,7 +190,7 @@ export function TopBar({
 
         <span
           className={`shrink-0 whitespace-nowrap text-xs font-semibold text-slate-500 ${
-            sidebarCollapsed ? "hidden sm:inline" : "hidden xl:inline"
+            sidebarCollapsed ? "hidden @[640px]:inline" : "hidden @[1140px]:inline"
           }`}
         >
           {NAV_TAB_TITLES[activeTab]}
@@ -210,7 +210,7 @@ export function TopBar({
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:brightness-105"
           >
             <CalendarClock className="h-3.5 w-3.5 shrink-0 text-indigo-100" />
-            <span className="hidden lg:inline">{examTarget.label}</span>
+            <span className="hidden @[760px]:inline">{examTarget.label}</span>
             <span className="font-bold">{daysLeft} 天</span>
             <Edit3 className="h-3 w-3 shrink-0 text-indigo-200" />
           </button>
@@ -275,12 +275,12 @@ export function TopBar({
 
         {/* 当前主目标胶囊 */}
         {activeGoalSummary ? (
-          <div className="hidden shrink-0 items-center gap-1.5 rounded-full border border-slate-200/80 bg-slate-50 py-0.5 pr-1 pl-1.5 md:flex">
+          <div className="hidden min-w-0 max-w-full shrink items-center gap-1.5 overflow-hidden rounded-full border border-slate-200/80 bg-slate-50 py-0.5 pr-1 pl-1.5 @[520px]:flex">
             <button
               type="button"
               onClick={() => onOpenGoalUniversity(activeGoalSummary.universityId)}
               title={`查看主目标院校：${activeGoalSummary.name} · ${activeGoalSummary.majorLabel}`}
-              className="flex min-w-0 items-center gap-1.5 text-left transition hover:opacity-80"
+              className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-left transition hover:opacity-80"
             >
               <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-md">
                 <span className="scale-[0.56]">
@@ -293,7 +293,7 @@ export function TopBar({
                   />
                 </span>
               </span>
-              <span className="max-w-[120px] truncate whitespace-nowrap text-xs font-semibold text-slate-800 lg:max-w-[170px] xl:max-w-[220px]">
+              <span className="min-w-0 max-w-[160px] truncate whitespace-nowrap text-xs font-semibold text-slate-800 @[1080px]:max-w-[220px] @[1260px]:max-w-[280px]">
                 {activeGoalSummary.shortName || activeGoalSummary.name} · {activeGoalSummary.majorLabel}
               </span>
             </button>
@@ -311,7 +311,7 @@ export function TopBar({
             type="button"
             onClick={onNavigateProfile}
             title="前往「我的信息」设定目标院校"
-            className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-dashed border-slate-300 px-2.5 py-1 text-xs font-medium text-indigo-600 transition hover:bg-indigo-50 md:inline-flex"
+            className="hidden min-w-0 max-w-full items-center gap-1 truncate whitespace-nowrap rounded-full border border-dashed border-slate-300 px-2.5 py-1 text-xs font-medium text-indigo-600 transition hover:bg-indigo-50 @[520px]:inline-flex"
           >
             <Target className="h-3.5 w-3.5 shrink-0" />
             <span>+ 设定主目标</span>
@@ -326,11 +326,11 @@ export function TopBar({
           onClick={onOpenCommandPalette}
           aria-label="全局搜索或命令面板"
           title="全局搜索 / 命令面板（Ctrl/Cmd + K）"
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200/90 bg-slate-50 px-2.5 text-xs text-slate-600 transition hover:border-indigo-300 hover:bg-white hover:text-slate-900"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200/90 bg-slate-50 px-2 text-xs text-slate-600 transition hover:border-indigo-300 hover:bg-white hover:text-slate-900 @[1120px]:px-2.5"
         >
           <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-          <span className="hidden xl:inline">搜索 / 命令</span>
-          <kbd className="hidden rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-400 ring-1 ring-slate-200 sm:inline">
+          <span className="hidden @[1120px]:inline">搜索 / 命令</span>
+          <kbd className="hidden rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-400 ring-1 ring-slate-200 @[560px]:inline">
             {isMac ? "⌘K" : "Ctrl+K"}
           </kbd>
         </button>
@@ -350,10 +350,10 @@ export function TopBar({
           onClick={onOpenBeginnerGuide}
           aria-label="打开考研新手村与全年路线图"
           title="考研新手村 · 5 分钟扫盲与全年路线图"
-          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
+          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100 @[700px]:px-2.5"
         >
           <HelpCircle className="h-3.5 w-3.5 shrink-0" />
-          <span className="hidden sm:inline">新手村</span>
+          <span className="hidden @[700px]:inline">新手村</span>
         </button>
 
         <button
@@ -361,10 +361,10 @@ export function TopBar({
           onClick={onOpenAiConfig}
           aria-label="打开 AI 服务设置"
           title={aiEnabled ? "AI 服务：已接入外部模型" : "AI 服务：内置离线智能引擎"}
-          className="relative inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+          className="relative inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 @[1180px]:px-2.5"
         >
           <Bot className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-          <span className="hidden xl:inline">AI 设置</span>
+          <span className="hidden @[1180px]:inline">AI 设置</span>
           <span
             className={`h-1.5 w-1.5 shrink-0 rounded-full ${
               aiEnabled ? "bg-emerald-500" : "bg-slate-300"
@@ -377,10 +377,10 @@ export function TopBar({
           onClick={onOpenSearchConfig}
           aria-label="打开搜索引擎 API 设置"
           title={`搜索引擎 API：${searchProviderLabel || "免 Key 开源"}`}
-          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 @[1180px]:px-2.5"
         >
           <Settings2 className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-          <span className="hidden xl:inline">搜索 API</span>
+          <span className="hidden @[1180px]:inline">搜索 API</span>
         </button>
 
         <button
@@ -396,10 +396,10 @@ export function TopBar({
                   ? `已开启云盘目录同步${syncLastAt ? ` · 上次 ${new Date(syncLastAt).toLocaleString("zh-CN")}` : ""}`
                   : "配置 WebDAV / 云盘目录同步或导入导出 JSON 备份"
           }
-          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-2.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 @[1180px]:px-2.5"
         >
           <Cloud className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-          <span className="hidden xl:inline">云同步</span>
+          <span className="hidden @[1180px]:inline">云同步</span>
           {hasRemoteSyncUpdate ? (
             <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-bold text-amber-700">
               更新
@@ -432,14 +432,14 @@ export function TopBar({
           aria-pressed={copilotOpen}
           aria-label="打开或收起研路 AI 副驾"
           title="研路 AI 副驾（快捷键 Ctrl/Cmd + J）：问功能、搜题库、今日诊断"
-          className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-xs font-semibold transition ${
+          className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-semibold transition @[620px]:px-3 ${
             copilotOpen
               ? "bg-indigo-700 text-white ring-2 ring-indigo-300"
               : "bg-indigo-600 text-white hover:bg-indigo-700"
           }`}
         >
           <Bot className="h-3.5 w-3.5 shrink-0" />
-          <span>AI 副驾</span>
+          <span className="hidden @[620px]:inline">AI 副驾</span>
           <span
             className={`h-1.5 w-1.5 shrink-0 rounded-full ${
               aiEnabled ? "bg-emerald-300" : "bg-amber-300"

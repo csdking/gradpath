@@ -98,7 +98,7 @@ function deriveHomepageUrl(officialUrl: string, name: string): string {
 
 const RAW_CATALOG: RawCatalogTuple[] = [
   // 北京
-  ["10003", "清华大学", "清华", ["tsinghua", "thu"], "北京", "北京", "A区", ["985", "211", "双一流", "34所自划线"], "https://yz.tsinghua.edu.cn/", "https://yz.tsinghua.edu.cn/zsjz.htm", "#7c3aed"],
+  ["10003", "清华大学", "清华", ["tsinghua", "thu"], "北京", "北京", "A区", ["985", "211", "双一流", "34所自划线"], "https://yz.tsinghua.edu.cn/", "https://yz.tsinghua.edu.cn/", "#7c3aed"],
   ["10001", "北京大学", "北大", ["pku", "peking"], "北京", "北京", "A区", ["985", "211", "双一流", "34所自划线"], "https://admission.pku.edu.cn/", "https://admission.pku.edu.cn/zsxx/sszs/", "#e11d48"],
   ["10002", "中国人民大学", "人大", ["ruc"], "北京", "北京", "A区", ["985", "211", "双一流", "34所自划线"], "https://pgs.ruc.edu.cn/", "https://pgs.ruc.edu.cn/", "#e11d48"],
   ["10006", "北京航空航天大学", "北航", ["buaa"], "北京", "北京", "A区", ["985", "211", "双一流", "34所自划线"], "https://yzb.buaa.edu.cn/", "https://yzb.buaa.edu.cn/", "#0284c7"],
@@ -144,7 +144,7 @@ const RAW_CATALOG: RawCatalogTuple[] = [
   ["10270", "上海师范大学", "上师大", ["shnu"], "上海", "上海", "A区", ["省属一本", "公办本科"], "https://yjsc.shnu.edu.cn/", "https://yjsc.shnu.edu.cn/", "#059669"],
 
   // 浙江 & 江苏
-  ["10335", "浙江大学", "浙大", ["zju"], "浙江", "杭州", "A区", ["985", "211", "双一流", "34所自划线"], "https://www.grs.zju.edu.cn/", "https://www.grs.zju.edu.cn/yjszs/", "#4f46e5"],
+  ["10335", "浙江大学", "浙大", ["zju"], "浙江", "杭州", "A区", ["985", "211", "双一流", "34所自划线"], "https://yjsy.zju.edu.cn/", "http://www.grs.zju.edu.cn/yjszs/", "#4f46e5"],
   ["10336", "杭州电子科技大学", "杭电", ["hdu"], "浙江", "杭州", "A区", ["双非强势"], "https://grs.hdu.edu.cn/", "https://grs.hdu.edu.cn/", "#0284c7"],
   ["10337", "浙江工业大学", "浙工大", ["zjut"], "浙江", "杭州", "A区", ["双非强势"], "https://www.yz.zjut.edu.cn/", "https://www.yz.zjut.edu.cn/", "#059669"],
   ["11646", "宁波大学", "宁大", ["nbu"], "浙江", "宁波", "A区", ["双一流", "双非强势"], "https://yz.nbu.edu.cn/", "https://yz.nbu.edu.cn/", "#0284c7"],
@@ -154,7 +154,7 @@ const RAW_CATALOG: RawCatalogTuple[] = [
   ["10343", "温州医科大学", "温医大", ["wmu"], "浙江", "温州", "A区", ["双非强势", "省属一本"], "https://yjsy.wmu.edu.cn/", "https://yjsy.wmu.edu.cn/", "#0284c7"],
   ["10284", "南京大学", "南大", ["nju"], "江苏", "南京", "A区", ["985", "211", "双一流", "34所自划线"], "https://yzb.nju.edu.cn/", "https://yzb.nju.edu.cn/", "#7c3aed"],
   ["10286", "东南大学", "东大", ["seu"], "江苏", "南京", "A区", ["985", "211", "双一流", "34所自划线"], "https://yzb.seu.edu.cn/", "https://yzb.seu.edu.cn/", "#d97706"],
-  ["10287", "南京航空航天大学", "南航", ["nuaa"], "江苏", "南京", "A区", ["211", "双一流"], "https://www.graduate.nuaa.edu.cn/", "https://www.graduate.nuaa.edu.cn/", "#7c3aed"],
+  ["10287", "南京航空航天大学", "南航", ["nuaa"], "江苏", "南京", "A区", ["211", "双一流"], "http://www.graduate.nuaa.edu.cn/", "http://www.graduate.nuaa.edu.cn/", "#7c3aed"],
   ["10288", "南京理工大学", "南理", ["njust"], "江苏", "南京", "A区", ["211", "双一流"], "https://gs.njust.edu.cn/", "https://gs.njust.edu.cn/", "#7c3aed"],
   ["10285", "苏州大学", "苏大", ["suda"], "江苏", "苏州", "A区", ["211", "双一流"], "https://yjs.suda.edu.cn/", "https://yjs.suda.edu.cn/", "#e11d48"],
   ["10294", "河海大学", "河海", ["hhu"], "江苏", "南京", "A区", ["211", "双一流"], "https://gs.hhu.edu.cn/", "https://gs.hhu.edu.cn/", "#0284c7"],
@@ -202,7 +202,7 @@ const RAW_CATALOG: RawCatalogTuple[] = [
   ["11078", "广州大学", "广大", ["gzhu"], "广东", "广州", "A区", ["双非强势", "省属一本"], "https://yjsy.gzhu.edu.cn/", "https://yjsy.gzhu.edu.cn/", "#4f46e5"],
   ["10560", "汕头大学", "汕大", ["stu"], "广东", "汕头", "A区", ["省属一本", "公办本科"], "https://gs.stu.edu.cn/", "https://gs.stu.edu.cn/", "#0284c7"],
   ["10589", "海南大学", "海大(琼)", ["hainanu"], "海南", "海口", "B区", ["211", "双一流"], "https://ha.hainanu.edu.cn/gs/", "https://ha.hainanu.edu.cn/gs/", "#0284c7"],
-  ["10486", "武汉大学", "武大", ["whu"], "湖北", "武汉", "A区", ["985", "211", "双一流", "34所自划线"], "https://gs.whu.edu.cn/", "https://gs.whu.edu.cn/zsxx/", "#059669"],
+  ["10486", "武汉大学", "武大", ["whu"], "湖北", "武汉", "A区", ["985", "211", "双一流", "34所自划线"], "https://gs.whu.edu.cn/", "https://gs.whu.edu.cn/", "#059669"],
   ["10487", "华中科技大学", "华科", ["hust"], "湖北", "武汉", "A区", ["985", "211", "双一流", "34所自划线"], "https://gszs.hust.edu.cn/", "https://gszs.hust.edu.cn/", "#059669"],
   ["10497", "武汉理工大学", "武理", ["whut"], "湖北", "武汉", "A区", ["211", "双一流"], "https://gd.whut.edu.cn/", "https://gd.whut.edu.cn/", "#0284c7"],
   ["10511", "华中师范大学", "华中师大", ["ccnu"], "湖北", "武汉", "A区", ["211", "双一流"], "https://gs.ccnu.edu.cn/", "https://gs.ccnu.edu.cn/", "#059669"],
@@ -275,7 +275,7 @@ const RAW_CATALOG: RawCatalogTuple[] = [
   ["10730", "兰州大学", "兰大", ["lzu"], "甘肃", "兰州", "B区", ["985", "211", "双一流", "34所自划线"], "https://yz.lzu.edu.cn/", "https://yz.lzu.edu.cn/", "#0284c7"],
   ["10731", "兰州理工大学", "兰理工", ["lut"], "甘肃", "兰州", "B区", ["省属一本", "公办本科"], "https://ge.lut.edu.cn/", "https://ge.lut.edu.cn/", "#4f46e5"],
   ["10736", "西北师范大学", "西北师大", ["nwnu"], "甘肃", "兰州", "B区", ["省属一本", "公办本科"], "https://yjsy.nwnu.edu.cn/", "https://yjsy.nwnu.edu.cn/", "#059669"],
-  ["10673", "云南大学", "云大", ["ynu"], "云南", "昆明", "B区", ["211", "双一流"], "https://www.grs.ynu.edu.cn/", "https://www.grs.ynu.edu.cn/zsgz/sszs.htm", "#d97706"],
+  ["10673", "云南大学", "云大", ["ynu"], "云南", "昆明", "B区", ["211", "双一流"], "http://www.grs.ynu.edu.cn/", "http://www.grs.ynu.edu.cn/", "#d97706"],
   ["10674", "昆明理工大学", "昆工", ["kust"], "云南", "昆明", "B区", ["双非强势"], "https://yjs.kust.edu.cn/", "https://yjs.kust.edu.cn/", "#0284c7"],
   ["10678", "昆明医科大学", "昆医", ["kmmu"], "云南", "昆明", "B区", ["省属一本", "公办本科"], "https://www.kmmu.edu.cn/", "https://www.kmmu.edu.cn/", "#059669"],
   ["10593", "广西大学", "西大(桂)", ["gxu"], "广西", "南宁", "B区", ["211", "双一流"], "https://yjsc.gxu.edu.cn/", "https://yjsc.gxu.edu.cn/", "#059669"],

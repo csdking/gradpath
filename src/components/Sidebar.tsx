@@ -203,7 +203,7 @@ export function Sidebar({
                     : "bg-indigo-50 text-indigo-600 hover:bg-indigo-100"
                 }`}
               >
-                <span>v{appVersion || "0.1.0"}</span>
+                <span>v{appVersion}</span>
                 {hasAppUpdate && (
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500" />
                 )}

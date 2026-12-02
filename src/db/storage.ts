@@ -35,12 +35,27 @@ export function generateId(prefix: string): string {
 }
 
 export async function openExternalUrl(url: string): Promise<void> {
-  const safeUrl = url.trim();
-  if (!safeUrl) return;
+  const raw = url.trim();
+  if (!raw) return;
+  const lower = raw.toLowerCase();
+  if (/^(javascript|data|vbscript):/i.test(lower)) return;
+  const normalized =
+    /^(https?:|mailto:|tel:)/i.test(raw)
+      ? raw
+      : raw.includes(".") && !raw.startsWith("/")
+        ? `https://${raw}`
+        : "";
+  if (!normalized) return;
   if (isTauriRuntime()) {
-    await openUrl(safeUrl);
-  } else {
-    window.open(safeUrl, "_blank", "noopener,noreferrer");
+    try {
+      await openUrl(normalized);
+      return;
+    } catch {
+      // 兜底使用系统浏览器打开，避免受限上下文静默无响应
+    }
+  }
+  if (typeof window !== "undefined") {
+    window.open(normalized, "_blank", "noopener,noreferrer");
   }
 }
 

@@ -123,6 +123,7 @@ import { isAiReady } from "./utils/aiClient";
 import {
   checkAppUpdate,
   getAutoCheckUpdate,
+  getBuildAppVersion,
   getCurrentAppVersion,
   getIgnoredUpdateVersion,
   type AppUpdateCheckResult,
@@ -186,7 +187,7 @@ export function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [backupModalOpen, setBackupModalOpen] = useState(false);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  const [appVersion, setAppVersion] = useState("0.1.0");
+  const [appVersion, setAppVersion] = useState(() => getBuildAppVersion());
   const [updateCheckResult, setUpdateCheckResult] = useState<AppUpdateCheckResult | null>(
     null,
   );

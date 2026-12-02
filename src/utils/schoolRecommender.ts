@@ -4,6 +4,7 @@ import {
   matchMajorRule,
   type CatalogUniversityEntry,
 } from "../db/chinaUniversityCatalog";
+import { findMajorDirectoryEntry } from "../db/majorDirectory";
 import { matchMajorKnowledge } from "../db/majorKnowledgeBase";
 import {
   doesUniversityOfferMajor,
@@ -1191,6 +1192,7 @@ export const COMMON_UNDERGRAD_MAJORS = [
   "通信工程",
   "自动化",
   "电气工程及其自动化",
+  "能源与动力工程",
   "机械工程",
   "车辆工程",
   "土木工程",
@@ -1305,7 +1307,21 @@ const UNDERGRAD_TRACK_RULES: TrackRuleConfig[] = [
   {
     id: "cs",
     label: "计算机 / 软件 / 信息类",
-    keywords: ["计算机", "软件", "网络空间", "信息安全", "大数据", "人工智能", "物联网", "数字媒体", "计科", "网安"],
+    keywords: [
+      "计算机",
+      "软件",
+      "网络空间",
+      "信息安全",
+      "大数据",
+      "数据科学",
+      "人工智能",
+      "智能科学",
+      "物联网",
+      "数字媒体",
+      "区块链",
+      "计科",
+      "网安",
+    ],
     defaultMath: "balanced_math2_self",
     sameGroups: [
       {
@@ -1537,8 +1553,8 @@ const UNDERGRAD_TRACK_RULES: TrackRuleConfig[] = [
   },
   {
     id: "mech_civil",
-    label: "机械 / 车辆 / 材料 / 土木能源类",
-    keywords: ["机械", "车辆", "材料", "土木", "建筑", "能源", "动力", "化工", "环境", "交通", "航空", "航天"],
+    label: "机械 / 车辆 / 材料 / 土木建工类",
+    keywords: ["机械", "车辆", "材料", "土木", "建筑", "化工", "环境", "交通", "航空", "航天"],
     defaultMath: "balanced_math2_self",
     sameGroups: [
       {
@@ -1611,9 +1627,115 @@ const UNDERGRAD_TRACK_RULES: TrackRuleConfig[] = [
     crossGroups: CROSS_HOT_GROUPS,
   },
   {
+    id: "energy_power",
+    label: "能源与动力工程 / 储能 / 热能核能类",
+    keywords: [
+      "能源与动力工程",
+      "能源与环境系统工程",
+      "能源服务工程",
+      "新能源科学与工程",
+      "储能科学与工程",
+      "动力工程",
+      "工程热物理",
+      "热能与动力",
+      "核工程",
+      "建筑环境与能源应用",
+      "能动",
+      "热能",
+      "动力",
+    ],
+    defaultMath: "balanced_math2_self",
+    sameGroups: [
+      {
+        query: "085802 动力工程",
+        label: "085802 动力工程（能源动力专硕）",
+        tag: "本专业首选",
+        examBrief: "英二 · 数二 · 工程热力学/传热学",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "080700 动力工程及工程热物理",
+        label: "080700 动力工程及工程热物理（学硕）",
+        tag: "科研读博向",
+        examBrief: "英一 · 数一 · 工程热力学/传热学",
+        recommendedDegree: "academic",
+        recommendedMath: "hardcore_math1_408",
+      },
+      {
+        query: "085808 储能技术",
+        label: "085808 储能技术（新能源热门）",
+        tag: "储能风口",
+        examBrief: "英二 · 数二 · 电化学/热力学基础",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "085803 核能工程",
+        label: "085803 核能与核技术工程",
+        tag: "核电/能源央企",
+        examBrief: "英二 · 数二 · 核反应堆物理/工程热力学",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+    ],
+    relatedGroups: [
+      {
+        query: "085801 电气工程",
+        label: "085801 电气工程（电网发电相关）",
+        tag: "电力系统相邻",
+        examBrief: "英二 · 数二 · 电路原理",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "085501 机械工程",
+        label: "085501 机械工程（装备/流体机械）",
+        tag: "热力装备微跨",
+        examBrief: "英二 · 数二 · 机械设计/流体力学",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "085406 控制工程",
+        label: "085406 控制工程（新能源控制）",
+        tag: "电控微跨",
+        examBrief: "英二 · 数二 · 自动控制原理",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+    ],
+    crossGroups: [
+      {
+        query: "085404 计算机技术",
+        label: "085404 计算机技术（工科转码）",
+        tag: "热门交叉",
+        examBrief: "英二 · 数二 · 数据结构/408",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "125601 工程管理",
+        label: "125601 工程管理（MEM，应届看年限）",
+        tag: "管理复合",
+        examBrief: "英二 · 199管综",
+        recommendedDegree: "professional",
+        recommendedMath: "balanced_math2_self",
+      },
+      {
+        query: "035101 法律（非法学）",
+        label: "035101 法律（非法学，不考数学）",
+        tag: "热门法考/体制",
+        examBrief: "英一 · 398法硕专业基础 + 498综合",
+        recommendedDegree: "professional",
+        recommendedMath: "avoid_math",
+      },
+    ],
+  },
+  {
     id: "math_stat",
     label: "数学 / 统计 / 物理理学类",
-    keywords: ["数学", "统计", "应用数学", "信息与计算", "物理", "力学", "精算"],
+    keywords: ["数学", "统计", "应用数学", "信息与计算", "物理", "力学", "精算", "地理科学", "地理信息", "大气科学"],
     defaultMath: "balanced_math2_self",
     sameGroups: [
       {
@@ -1904,8 +2026,8 @@ const UNDERGRAD_TRACK_RULES: TrackRuleConfig[] = [
   },
   {
     id: "humanities",
-    label: "中文 / 新传 / 外语人文类",
-    keywords: ["汉语言", "中文", "新闻", "传播", "广告", "广电", "网络与新媒体", "汉语国际"],
+    label: "中文 / 新传 / 人文社科类",
+    keywords: ["汉语言", "中文", "新闻", "传播", "广告", "广电", "网络与新媒体", "汉语国际", "秘书学", "编辑出版", "播音"],
     defaultMath: "avoid_math",
     sameGroups: [
       {
@@ -2090,7 +2212,7 @@ const UNDERGRAD_TRACK_RULES: TrackRuleConfig[] = [
   {
     id: "chem_material",
     label: "材料 / 化工 / 资源环境类",
-    keywords: ["材料", "化学", "化工", "制药", "环境", "冶金", "高分子", "能源", "地质", "矿业", "石油"],
+    keywords: ["材料", "化学", "化工", "制药", "环境", "冶金", "高分子", "新能源材料", "地质", "矿业", "石油"],
     defaultMath: "balanced_math2_self",
     sameGroups: [
       {
@@ -2619,7 +2741,27 @@ export function deriveStep2FromProfile(
         best = t;
       }
     }
-    return best;
+    if (best) return best;
+
+    // 针对全量库中的冷门细分本科专业，借助 833 目录门类前两位兜底映射到相近考研轨道
+    const dirHit = findMajorDirectoryEntry(majorText);
+    const discFallbackMap: Record<string, string> = {
+      "01": "history_phil",
+      "02": "finance_econ",
+      "03": "law",
+      "04": "edu_psych",
+      "05": "humanities",
+      "06": "history_phil",
+      "07": "math_stat",
+      "08": "mech_civil",
+      "09": "agri_bio",
+      "10": "medicine",
+      "12": "mgmt_acct",
+      "13": "art_design",
+      "14": "cs",
+    };
+    const fallbackId = dirHit ? discFallbackMap[dirHit.disciplineCode] : undefined;
+    return fallbackId ? UNDERGRAD_TRACK_RULES.find((t) => t.id === fallbackId) ?? null : null;
   })();
 
   const isAcademicStrong =

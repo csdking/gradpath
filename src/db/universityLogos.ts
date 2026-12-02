@@ -182,14 +182,32 @@ export const UNIVERSITY_LOGO_IDS: Record<string, string> = {
   "石河子大学": "199",
 };
 
+const DYNAMIC_UNIVERSITY_LOGO_IDS = new Map<string, string>();
+
 function normalizeSchoolName(name: string): string {
   return name.trim().replace(/\(/g, "（").replace(/\)/g, "）");
 }
 
+/** 运行时补充注册高校校徽 ID（如来自离线全量专业库或在线核验接口） */
+export function registerDynamicUniversityLogoIds(entries: Record<string, string>): void {
+  for (const [name, sid] of Object.entries(entries)) {
+    const cleanName = name.trim();
+    const cleanId = String(sid || "").trim();
+    if (!cleanName || !cleanId) continue;
+    DYNAMIC_UNIVERSITY_LOGO_IDS.set(cleanName, cleanId);
+    DYNAMIC_UNIVERSITY_LOGO_IDS.set(normalizeSchoolName(cleanName), cleanId);
+  }
+}
+
 /** 根据学校完整名称获取网络高清校徽地址 */
 export function getUniversityNetworkLogoUrl(name: string): string | undefined {
+  const trimmed = name.trim();
   const normalized = normalizeSchoolName(name);
-  const sid = UNIVERSITY_LOGO_IDS[name.trim()] ?? UNIVERSITY_LOGO_IDS[normalized];
+  const sid =
+    UNIVERSITY_LOGO_IDS[trimmed] ??
+    UNIVERSITY_LOGO_IDS[normalized] ??
+    DYNAMIC_UNIVERSITY_LOGO_IDS.get(trimmed) ??
+    DYNAMIC_UNIVERSITY_LOGO_IDS.get(normalized);
   return sid ? `${UNIVERSITY_LOGO_BASE_URL}/${sid}.jpg` : undefined;
 }
 

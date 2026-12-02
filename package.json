@@ -1,6 +1,6 @@
 {
   "name": "gradpath",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "release:bump": "node scripts/bump-version.mjs",
+    "catalog:sync-majors": "node scripts/sync-school-undergrad-majors.mjs",
     "bank-site:sync": "node scripts/build-bank-site.mjs",
     "bank-site:preview": "node scripts/serve-bank-site.mjs"
   },

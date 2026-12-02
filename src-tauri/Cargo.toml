@@ -1,6 +1,6 @@
 [package]
 name = "gradpath"
-version = "0.2.1"
+version = "0.2.2"
 description = "研路 GradPath — 考研院校信息与复习辅助工具"
 authors = ["GradPath Contributors"]
 edition = "2021"

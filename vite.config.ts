@@ -28,6 +28,13 @@ export default defineConfig({
     watch: {
       ignored: ["**/src-tauri/**"],
     },
+    proxy: {
+      "/api/gaokao-static": {
+        target: "https://static-data.gaokao.cn/www/2.0/school",
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/gaokao-static/, ""),
+      },
+    },
   },
   build: {
     rollupOptions: {

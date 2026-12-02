@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { createEmptyStudyState, createSeedStudyState } from "../src/db/studySeed";
 import { runCopilotTurn } from "../src/utils/aiCopilot";
@@ -27,9 +29,16 @@ import {
 import {
   doesUniversityOfferMajor,
   findSchoolMajorRecord,
+  getUndergradMajorsByUniversity,
   getUniversityMajorDbStats,
+  mergeSchoolUndergradMajors,
 } from "../src/db/universityMajorDb";
 import { buildStudyMaterialsFromMajor } from "../src/utils/planSync";
+import {
+  expandOfflineSchoolMajors,
+  parseGaokaoPcSpecialPayload,
+  type OfflineUndergradMajorCatalog,
+} from "../src/utils/schoolMajorLiveSync";
 import { deriveStep2FromProfile } from "../src/utils/schoolRecommender";
 
 test("parseExistingQuestionsFromText: 行内答案解析不截断后续题目，且支持文末集中答案", () => {
@@ -321,6 +330,21 @@ test("chinaUniversityCatalog & universityMajorDb: 450+ 校齐备无重复，360+
   const ncepuEe = findSchoolMajorRecord("华北电力大学", "085801");
   assert.ok(ncepuEe);
   assert.ok(ncepuEe.examMajor.includes("811") || ncepuEe.examMajor.includes("813"));
+
+  // 按高校反查本科对应专业校验（含南京师范大学跨门类工科档案与财经校隔离）
+  const njnuMajors = getUndergradMajorsByUniversity("南京师范大学");
+  const njnuPower = njnuMajors.find((m) => m.name === "能源与动力工程");
+  assert.ok(njnuPower, "南京师范大学应包含能源与动力工程");
+  assert.equal(njnuPower.majorCode, "085802");
+  assert.ok(njnuPower.college.includes("能源与机械工程学院"));
+  assert.ok(njnuMajors.some((m) => m.name === "地理科学"));
+  assert.ok(njnuMajors.some((m) => m.name === "教育学"));
+
+  const sufeMajors = getUndergradMajorsByUniversity("上海财经大学");
+  assert.ok(sufeMajors.some((m) => m.name === "金融学"));
+  assert.ok(sufeMajors.some((m) => m.name === "会计学"));
+  assert.equal(sufeMajors.some((m) => m.name === "临床医学"), false);
+  assert.equal(sufeMajors.some((m) => m.name === "能源与动力工程"), false);
 });
 
 test("schoolRecommender: 第 2 步专业推荐均附带推荐理由、参考书预览与开设校数量", () => {
@@ -366,6 +390,18 @@ test("schoolRecommender: 第 2 步专业推荐均附带推荐理由、参考书�
     crossMajorMode: "same",
   });
   assert.equal(peRes.detectedTrackId, "sports_pe");
+
+  for (const inputMajor of ["动力工程", "能源与动力工程"]) {
+    const powerRes = deriveStep2FromProfile({
+      ...seed.userProfile,
+      undergradSchool: "南京师范大学",
+      undergradMajor: inputMajor,
+      crossMajorMode: "same",
+    });
+    assert.equal(powerRes.detectedTrackId, "energy_power");
+    assert.ok(powerRes.suggestedGroups.some((g) => g.query.includes("085802")));
+    assert.ok(powerRes.suggestedGroups.some((g) => g.query.includes("080700")));
+  }
 });
 
 test("majorKnowledgeBase & planSync: 推荐书单去重且生成合法 MaterialType 与 MaterialStatus", () => {
@@ -397,4 +433,73 @@ test("majorKnowledgeBase & planSync: 推荐书单去重且生成合法 MaterialT
     existingMaterials: created,
   });
   assert.equal(deduped.length, 0);
+});
+
+test("schoolMajorLiveSync: 离线全量专业库覆盖完整、在线载荷解析去重及三层合并无重复", () => {
+  const catalogPath = path.resolve(
+    process.cwd(),
+    "public/data/school-undergrad-majors.json",
+  );
+  const catalog = JSON.parse(
+    readFileSync(catalogPath, "utf8"),
+  ) as OfflineUndergradMajorCatalog;
+
+  assert.ok(catalog.schoolCount >= 570, `离线校数 ${catalog.schoolCount}`);
+  assert.ok(catalog.recordCount >= 25000, `离线总记录数 ${catalog.recordCount}`);
+  assert.ok(Array.isArray(catalog.majors) && catalog.majors.length >= 2000);
+
+  const njnu = expandOfflineSchoolMajors(catalog, "南京师范大学");
+  assert.ok(njnu);
+  assert.ok(njnu.majors.length >= 70, `南京师范大学实际专业数 ${njnu.majors.length}`);
+  assert.ok(njnu.majors.some((m) => m.name === "能源与动力工程"));
+  assert.ok(njnu.majors.some((m) => m.name === "能源与环境系统工程"));
+
+  // 在线 JSON 解析应正确去重并识别国家一流/特色专业
+  const parsed = parseGaokaoPcSpecialPayload({
+    data: {
+      special_detail: {
+        "1": [
+          {
+            special_name: "能源服务工程",
+            level2_name: "工学",
+            level3_name: "能源动力类",
+            code: "0805",
+            nation_first_class: "0",
+            nation_feature: "0",
+          },
+          {
+            special_name: "能源与动力工程",
+            level2_name: "工学",
+            level3_name: "能源动力类",
+            code: "0805",
+            nation_first_class: "1",
+            nation_feature: "0",
+          },
+          {
+            special_name: "能源与动力工程",
+            level2_name: "工学",
+            level3_name: "能源动力类",
+            code: "0805",
+          },
+        ],
+      },
+    },
+  });
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].name, "能源与动力工程");
+  assert.equal(parsed[0].isFeatured, true);
+
+  // 三层合并应将精确考研档案学院与6位码关联到官方专业且不重复
+  const merged = mergeSchoolUndergradMajors("南京师范大学", {
+    liveMajors: parsed,
+    offlineMajors: njnu.majors,
+  });
+  const uniqueNames = new Set(merged.map((x) => x.name));
+  assert.equal(uniqueNames.size, merged.length, "三层合并结果存在重复专业名");
+  const power = merged.find((x) => x.name === "能源与动力工程");
+  assert.ok(power);
+  assert.equal(power.isExact, true);
+  assert.equal(power.majorCode, "085802");
+  assert.ok(power.college.includes("能源与机械工程学院"));
+  assert.ok(merged.some((x) => x.name === "能源与环境系统工程"));
 });

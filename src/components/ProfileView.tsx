@@ -33,6 +33,18 @@ import {
   searchMajorDirectory,
   type FlatMajorDirectoryItem,
 } from "../db/majorDirectory";
+import {
+  mergeSchoolUndergradMajors,
+  resolveCatalogUniversity,
+  type SchoolUndergradMajorOption,
+} from "../db/universityMajorDb";
+import {
+  expandOfflineSchoolMajors,
+  getLiveCachedSchoolMajors,
+  getLoadedOfflineCatalog,
+  loadOfflineUndergradMajorCatalog,
+  syncSchoolUndergradMajorsOnline,
+} from "../utils/schoolMajorLiveSync";
 import type {
   ActiveGoalLink,
   AiConfig,
@@ -161,6 +173,27 @@ export function ProfileView({
   const [schoolSuggestOpen, setSchoolSuggestOpen] = useState(false);
   const [undergradMajorSuggestOpen, setUndergradMajorSuggestOpen] = useState(false);
   const [targetMajorSuggestOpen, setTargetMajorSuggestOpen] = useState(false);
+  const [showAllSchoolMajors, setShowAllSchoolMajors] = useState(false);
+  const [useCommonMajorFallback, setUseCommonMajorFallback] = useState(false);
+  const [selectedDisciplineFilter, setSelectedDisciplineFilter] = useState<string>("all");
+  const [offlineCatalogReady, setOfflineCatalogReady] = useState<boolean>(
+    () => Boolean(getLoadedOfflineCatalog()),
+  );
+  const [liveSyncing, setLiveSyncing] = useState(false);
+  const [liveCacheVersion, setLiveCacheVersion] = useState(0);
+
+  useEffect(() => {
+    if (offlineCatalogReady) return;
+    let cancelled = false;
+    void loadOfflineUndergradMajorCatalog().then((cat) => {
+      if (!cancelled && cat) {
+        setOfflineCatalogReady(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [offlineCatalogReady]);
 
   const [generatingMode, setGeneratingMode] = useState<"offline" | "ai" | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -193,11 +226,96 @@ export function ProfileView({
     return searchCatalogUniversities(q, 6);
   }, [draft.undergradSchool]);
 
+  const matchedUndergradSchool = useMemo(
+    () => resolveCatalogUniversity(draft.undergradSchool),
+    [draft.undergradSchool],
+  );
+
+  const effectiveSchoolName =
+    matchedUndergradSchool?.name ?? draft.undergradSchool.trim();
+
+  const liveSchoolMajorEntry = useMemo(
+    () => (effectiveSchoolName ? getLiveCachedSchoolMajors(effectiveSchoolName) : null),
+    [effectiveSchoolName, liveCacheVersion],
+  );
+
+  const offlineSchoolMajors = useMemo(() => {
+    if (!offlineCatalogReady || !effectiveSchoolName) return [];
+    const cat = getLoadedOfflineCatalog();
+    return expandOfflineSchoolMajors(cat, effectiveSchoolName)?.majors ?? [];
+  }, [offlineCatalogReady, effectiveSchoolName]);
+
+  const schoolUndergradMajors = useMemo<SchoolUndergradMajorOption[]>(() => {
+    if (!effectiveSchoolName) return [];
+    return mergeSchoolUndergradMajors(effectiveSchoolName, {
+      liveMajors: liveSchoolMajorEntry?.majors,
+      offlineMajors: offlineSchoolMajors,
+    });
+  }, [effectiveSchoolName, liveSchoolMajorEntry, offlineSchoolMajors]);
+
+  const disciplineBuckets = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of schoolUndergradMajors) {
+      const d = item.disciplineName || "其他";
+      counts.set(d, (counts.get(d) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([name, count]) => ({ name, count }));
+  }, [schoolUndergradMajors]);
+
+  const visibleQuickSchoolMajors = useMemo(() => {
+    const byDisc =
+      selectedDisciplineFilter === "all"
+        ? schoolUndergradMajors
+        : schoolUndergradMajors.filter((x) => x.disciplineName === selectedDisciplineFilter);
+    return showAllSchoolMajors || selectedDisciplineFilter !== "all"
+      ? byDisc
+      : byDisc.slice(0, 16);
+  }, [schoolUndergradMajors, selectedDisciplineFilter, showAllSchoolMajors]);
+
+  const handleSyncSchoolMajors = async () => {
+    if (!effectiveSchoolName || liveSyncing) return;
+    setLiveSyncing(true);
+    try {
+      const entry = await syncSchoolUndergradMajorsOnline(effectiveSchoolName);
+      setLiveCacheVersion((v) => v + 1);
+      setSelectedDisciplineFilter("all");
+      setUseCommonMajorFallback(false);
+      onNotify(
+        `已联网核验并缓存「${entry.schoolName}」最新官方本科专业共 ${entry.majors.length} 个`,
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : "联网核验高校专业失败，当前仍可继续使用内置全量库与搜索",
+      );
+    } finally {
+      setLiveSyncing(false);
+    }
+  };
+
+  const filteredSchoolUndergradMajors = useMemo<SchoolUndergradMajorOption[]>(() => {
+    if (schoolUndergradMajors.length === 0) return [];
+    const q = draft.undergradMajor.trim().toLowerCase();
+    if (!q) return schoolUndergradMajors.slice(0, 12);
+    return schoolUndergradMajors
+      .filter(
+        (item) =>
+          item.name.toLowerCase().includes(q) ||
+          item.postgradName.toLowerCase().includes(q) ||
+          item.majorCode.toLowerCase().includes(q) ||
+          item.college.toLowerCase().includes(q) ||
+          item.aliases.some((a) => a.toLowerCase().includes(q)),
+      )
+      .slice(0, 10);
+  }, [schoolUndergradMajors, draft.undergradMajor]);
+
   const undergradMajorSuggestions = useMemo<FlatMajorDirectoryItem[]>(() => {
     const q = draft.undergradMajor.trim();
     if (!q) return [];
-    return searchMajorDirectory(q, 8);
-  }, [draft.undergradMajor]);
+    const schoolNames = new Set(filteredSchoolUndergradMajors.map((x) => x.name));
+    return searchMajorDirectory(q, 10).filter((item) => !schoolNames.has(item.name)).slice(0, 8);
+  }, [draft.undergradMajor, filteredSchoolUndergradMajors]);
 
   const majorStats = useMemo(() => getMajorDirectoryStats(), []);
 
@@ -850,8 +968,11 @@ export function ProfileView({
                       onChange={(e) => {
                         applyStep1Change({ undergradSchool: e.target.value });
                         setSchoolSuggestOpen(true);
+                        setShowAllSchoolMajors(false);
+                        setUseCommonMajorFallback(false);
+                        setSelectedDisciplineFilter("all");
                       }}
-                      placeholder="输入院校名自动识别层次，如 南京邮电大学"
+                      placeholder="输入院校名自动识别层次与本校专业，如 南京师范大学"
                       className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
                     />
                     {schoolSuggestOpen && schoolSuggestions.length > 0 && (
@@ -867,6 +988,9 @@ export function ProfileView({
                                 undergradTier: inferTierFromCatalog(entry),
                               });
                               setSchoolSuggestOpen(false);
+                              setShowAllSchoolMajors(false);
+                              setUseCommonMajorFallback(false);
+                              setSelectedDisciplineFilter("all");
                             }}
                             className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-indigo-50"
                           >
@@ -886,7 +1010,9 @@ export function ProfileView({
                     <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                       本科专业名称
                       <span className="ml-1.5 font-normal text-indigo-600">
-                        （支持输入/搜索定位，点选后自动更新第 2 步专业组）
+                        {schoolUndergradMajors.length > 0
+                          ? `（已联动「${matchedUndergradSchool?.shortName || effectiveSchoolName}」共 ${schoolUndergradMajors.length} 个专业，点选同步第 2 步）`
+                          : "（支持输入/搜索定位，点选后自动更新第 2 步专业组）"}
                       </span>
                     </label>
                     <input
@@ -899,63 +1025,268 @@ export function ProfileView({
                         applyStep1Change({ undergradMajor: e.target.value });
                         setUndergradMajorSuggestOpen(true);
                       }}
-                      placeholder="如 软件工程 / 通信工程 / 金融学 / 法学 / 口腔医学"
+                      placeholder={
+                        schoolUndergradMajors.length > 0
+                          ? `搜「${matchedUndergradSchool?.shortName || effectiveSchoolName}」本校专业或直接输入，如 能源与动力工程`
+                          : "如 能源与动力工程 / 软件工程 / 金融学 / 法学 / 口腔医学"
+                      }
                       className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
                     />
-                    {undergradMajorSuggestOpen && undergradMajorSuggestions.length > 0 && (
-                      <div className="absolute z-20 mt-1 max-h-60 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
-                        <div className="border-b border-slate-100 px-3 py-1.5 text-[10px] font-semibold text-slate-400">
-                          匹配专业目录（点击快速定位关联学科）
+                    {undergradMajorSuggestOpen &&
+                      (filteredSchoolUndergradMajors.length > 0 ||
+                        undergradMajorSuggestions.length > 0) && (
+                        <div className="absolute z-20 mt-1 max-h-72 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-lg">
+                          {filteredSchoolUndergradMajors.length > 0 && (
+                            <>
+                              <div className="flex items-center justify-between border-b border-indigo-100 bg-indigo-50/60 px-3 py-1.5 text-[10px] font-semibold text-indigo-700">
+                                <span>
+                                  「{effectiveSchoolName}」本校开设专业（点选关联第 2 步）
+                                </span>
+                                <span>
+                                  {liveSchoolMajorEntry
+                                    ? "联网实时核验"
+                                    : offlineSchoolMajors.length > 0
+                                      ? "官方全量目录"
+                                      : "学科画像目录"}{" "}
+                                  · 匹配 {filteredSchoolUndergradMajors.length} 项
+                                </span>
+                              </div>
+                              {filteredSchoolUndergradMajors.map((item) => (
+                                <button
+                                  key={`school-${item.majorCode}-${item.name}`}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    applyStep1Change({ undergradMajor: item.name });
+                                    setUndergradMajorSuggestOpen(false);
+                                  }}
+                                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-indigo-50"
+                                >
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <span className="truncate font-semibold text-slate-900">
+                                      {item.name}
+                                    </span>
+                                    {item.isFeatured && (
+                                      <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                                        国家一流
+                                      </span>
+                                    )}
+                                    {item.isExact && (
+                                      <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                        本校收录
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="max-w-[52%] shrink-0 truncate text-[10px] text-slate-500">
+                                    {item.college} · {item.majorCode} {item.postgradName}
+                                  </span>
+                                </button>
+                              ))}
+                            </>
+                          )}
+                          {undergradMajorSuggestions.length > 0 && (
+                            <>
+                              <div className="border-y border-slate-100 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold text-slate-400">
+                                全国 {majorStats.majorCount} 专业目录补充（如本校未收录或交叉方向）
+                              </div>
+                              {undergradMajorSuggestions.map((item) => (
+                                <button
+                                  key={`dir-${item.code}-${item.name}`}
+                                  type="button"
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    applyStep1Change({ undergradMajor: item.name });
+                                    setUndergradMajorSuggestOpen(false);
+                                  }}
+                                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-indigo-50"
+                                >
+                                  <span className="font-semibold text-slate-900">
+                                    {item.name}
+                                  </span>
+                                  <span className="shrink-0 text-[10px] text-slate-500">
+                                    {item.disciplineName} · {item.groupName}
+                                  </span>
+                                </button>
+                              ))}
+                            </>
+                          )}
                         </div>
-                        {undergradMajorSuggestions.map((item) => (
+                      )}
+                  </div>
+                </div>
+
+                {/* 本校专业快选 / 通用专业快速点选 */}
+                {schoolUndergradMajors.length > 0 && !useCommonMajorFallback ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <label className="text-[11px] font-semibold text-indigo-700">
+                          {effectiveSchoolName} 本校专业快选（共 {schoolUndergradMajors.length} 个）
+                        </label>
+                        {liveSchoolMajorEntry ? (
+                          <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                            已联网核验 {liveSchoolMajorEntry.syncedAt.slice(5, 10)}
+                          </span>
+                        ) : offlineSchoolMajors.length > 0 ? (
+                          <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                            官方全量 {offlineSchoolMajors.length} 个
+                          </span>
+                        ) : (
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            学科画像 {schoolUndergradMajors.length} 个
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        {effectiveSchoolName.length >= 2 && (
                           <button
-                            key={`${item.code}-${item.name}`}
                             type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault();
-                              applyStep1Change({ undergradMajor: item.name });
-                              setUndergradMajorSuggestOpen(false);
-                            }}
-                            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-indigo-50"
+                            disabled={liveSyncing}
+                            onClick={() => void handleSyncSchoolMajors()}
+                            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60"
+                            title="在线核验并缓存该校当年官方全部本科专业（支持全国近 3000 所高校）"
                           >
-                            <span className="font-semibold text-slate-900">
-                              {item.name}
-                            </span>
-                            <span className="shrink-0 text-[10px] text-slate-500">
-                              {item.disciplineName} · {item.groupName}
-                            </span>
+                            <RefreshCw
+                              className={`h-3 w-3 ${liveSyncing ? "animate-spin" : ""}`}
+                            />
+                            {liveSyncing ? "核验同步中..." : "联网核验最新专业"}
+                          </button>
+                        )}
+                        {schoolUndergradMajors.length > 16 &&
+                          selectedDisciplineFilter === "all" && (
+                            <button
+                              type="button"
+                              onClick={() => setShowAllSchoolMajors((v) => !v)}
+                              className="font-medium text-indigo-600 hover:underline"
+                            >
+                              {showAllSchoolMajors
+                                ? "收起精简"
+                                : `展开全部 (${schoolUndergradMajors.length})`}
+                            </button>
+                          )}
+                        <button
+                          type="button"
+                          onClick={() => setUseCommonMajorFallback(true)}
+                          className="text-slate-500 hover:text-indigo-600 hover:underline"
+                        >
+                          切看全国通用专业
+                        </button>
+                      </div>
+                    </div>
+
+                    {schoolUndergradMajors.length > 16 && disciplineBuckets.length > 1 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDisciplineFilter("all")}
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                            selectedDisciplineFilter === "all"
+                              ? "bg-indigo-600 text-white"
+                              : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                          }`}
+                        >
+                          全部 ({schoolUndergradMajors.length})
+                        </button>
+                        {disciplineBuckets.map((b) => (
+                          <button
+                            key={b.name}
+                            type="button"
+                            onClick={() => setSelectedDisciplineFilter(b.name)}
+                            className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition ${
+                              selectedDisciplineFilter === b.name
+                                ? "bg-indigo-600 text-white"
+                                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                            }`}
+                          >
+                            {b.name} ({b.count})
                           </button>
                         ))}
                       </div>
                     )}
-                  </div>
-                </div>
 
-                {/* 常见本科专业快速点选 */}
-                <div>
-                  <label className="mb-1.5 block text-[11px] font-medium text-slate-500">
-                    常见本科专业快选（点击自动同步第 2 步目标专业组与考纲偏好）
-                  </label>
-                  <div className="flex flex-wrap gap-1.5">
-                    {COMMON_UNDERGRAD_MAJORS.map((m) => {
-                      const active = draft.undergradMajor.trim() === m;
-                      return (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => applyStep1Change({ undergradMajor: m })}
-                          className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition ${
-                            active
-                              ? "border-indigo-500 bg-indigo-50 text-indigo-700"
-                              : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
-                          }`}
-                        >
-                          {m}
-                        </button>
-                      );
-                    })}
+                    <div className="flex flex-wrap gap-1.5">
+                      {visibleQuickSchoolMajors.map((item) => {
+                        const active = draft.undergradMajor.trim() === item.name;
+                        return (
+                          <button
+                            key={`${item.majorCode}-${item.name}`}
+                            type="button"
+                            title={`${item.college} · 对应考研 ${item.majorCode} ${item.postgradName}${item.isFeatured ? " · 国家一流/特色专业" : ""}`}
+                            onClick={() => applyStep1Change({ undergradMajor: item.name })}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition ${
+                              active
+                                ? "border-indigo-500 bg-indigo-50 text-indigo-700"
+                                : "border-slate-200 bg-slate-50 text-slate-700 hover:border-indigo-200 hover:bg-indigo-50/50"
+                            }`}
+                          >
+                            {(item.isExact || item.isFeatured) && (
+                              <span
+                                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                  item.isExact ? "bg-emerald-500" : "bg-amber-500"
+                                }`}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>{item.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div>
+                    <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-[11px] font-medium text-slate-500">
+                        常见本科专业快选（点击自动同步第 2 步目标专业组与考纲偏好）
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        {effectiveSchoolName.length >= 2 && (
+                          <button
+                            type="button"
+                            disabled={liveSyncing}
+                            onClick={() => void handleSyncSchoolMajors()}
+                            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60"
+                          >
+                            <RefreshCw
+                              className={`h-3 w-3 ${liveSyncing ? "animate-spin" : ""}`}
+                            />
+                            {liveSyncing
+                              ? "核验同步中..."
+                              : `联网核验「${effectiveSchoolName}」本校专业`}
+                          </button>
+                        )}
+                        {schoolUndergradMajors.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setUseCommonMajorFallback(false)}
+                            className="font-medium text-indigo-600 hover:underline"
+                          >
+                            返回 {effectiveSchoolName} 本校专业
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {COMMON_UNDERGRAD_MAJORS.map((m) => {
+                        const active = draft.undergradMajor.trim() === m;
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => applyStep1Change({ undergradMajor: m })}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition ${
+                              active
+                                ? "border-indigo-500 bg-indigo-50 text-indigo-700"
+                                : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* 本科院校梯队 */}
                 <div>

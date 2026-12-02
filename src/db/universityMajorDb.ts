@@ -2,9 +2,10 @@ import {
   CHINA_UNIVERSITY_CATALOG,
   type CatalogUniversityEntry,
 } from "./chinaUniversityCatalog";
-import { findMajorDirectoryEntry } from "./majorDirectory";
+import { DISCIPLINE_CATEGORIES, findMajorDirectoryEntry } from "./majorDirectory";
 import { matchMajorKnowledge } from "./majorKnowledgeBase";
 import { EXTRA_EXACT_SCHOOL_MAJOR_TUPLES } from "./universityMajorExactExtra";
+import type { OfficialUndergradMajorItem } from "../utils/schoolMajorLiveSync";
 import type { DegreeType } from "../types/university";
 
 export type SchoolDisciplineProfile =
@@ -771,6 +772,322 @@ export function findUniversitiesOfferingMajor(
 
   hits.sort((a, b) => b.rankScore - a.rankScore);
   return hits.slice(0, limit).map(({ university, record }) => ({ university, record }));
+}
+
+export function resolveCatalogUniversity(
+  schoolNameOrCode: string,
+): CatalogUniversityEntry | null {
+  return resolveCatalogEntry(schoolNameOrCode);
+}
+
+export interface SchoolUndergradMajorOption {
+  name: string;
+  majorCode: string;
+  postgradName: string;
+  college: string;
+  disciplineName: string;
+  isExact: boolean;
+  aliases: string[];
+  categoryName?: string;
+  isFeatured?: boolean;
+  source?: "live" | "official_offline" | "exact_db" | "profile_inferred";
+}
+
+// 硕士专业代码（优先 6 位精确代码，其次 4 位一级学科/专业组前缀）到常见本科专业名称映射
+const POSTGRAD_CODE_TO_UNDERGRAD_NAMES: Record<string, string[]> = {
+  "085802": ["能源与动力工程", "建筑环境与能源应用工程"],
+  "080700": ["能源与动力工程"],
+  "0807": ["能源与动力工程"],
+  "085808": ["储能科学与工程", "能源与动力工程"],
+  "085803": ["核工程与核技术"],
+  "085801": ["电气工程及其自动化"],
+  "0808": ["电气工程及其自动化"],
+  "085404": ["计算机科学与技术"],
+  "0812": ["计算机科学与技术"],
+  "085405": ["软件工程"],
+  "0835": ["软件工程"],
+  "085402": ["通信工程", "电子信息工程"],
+  "085401": ["电子信息工程", "电子科学与技术"],
+  "085403": ["微电子科学与工程", "集成电路设计与集成系统"],
+  "1401": ["集成电路设计与集成系统", "微电子科学与工程"],
+  "085406": ["自动化"],
+  "0811": ["自动化"],
+  "085407": ["测控技术与仪器"],
+  "0804": ["测控技术与仪器"],
+  "085408": ["光电信息科学与工程"],
+  "085410": ["人工智能"],
+  "085411": ["数据科学与大数据技术"],
+  "085412": ["信息安全", "网络空间安全"],
+  "0839": ["网络空间安全"],
+  "085501": ["机械工程", "机械设计制造及其自动化"],
+  "0802": ["机械工程", "机械设计制造及其自动化"],
+  "085502": ["车辆工程"],
+  "085507": ["工业设计"],
+  "085601": ["材料科学与工程"],
+  "0805": ["材料科学与工程"],
+  "085602": ["化学工程与工艺"],
+  "0817": ["化学工程与工艺"],
+  "085701": ["环境工程", "环境科学"],
+  "085901": ["土木工程"],
+  "0814": ["土木工程"],
+  "085100": ["建筑学"],
+  "0813": ["建筑学"],
+  "085300": ["城乡规划"],
+  "0831": ["生物医学工程"],
+  "086001": ["生物工程", "生物技术"],
+  "086003": ["食品科学与工程"],
+  "086100": ["交通运输"],
+  "0823": ["交通运输"],
+  "0824": ["船舶与海洋工程"],
+  "0825": ["航空航天工程", "飞行器设计与工程"],
+  "025100": ["金融学", "金融工程"],
+  "025200": ["应用统计学", "统计学"],
+  "025300": ["税收学"],
+  "025400": ["国际经济与贸易"],
+  "025500": ["保险学"],
+  "0201": ["经济学"],
+  "0202": ["经济学", "金融学"],
+  "125300": ["会计学", "财务管理"],
+  "1201": ["管理科学与工程", "信息管理与信息系统"],
+  "1202": ["工商管理", "市场营销"],
+  "1204": ["行政管理", "公共事业管理"],
+  "035101": ["法学"],
+  "035102": ["法学"],
+  "0301": ["法学"],
+  "0305": ["思想政治教育"],
+  "035200": ["社会工作"],
+  "045101": ["教育学"],
+  "0401": ["教育学"],
+  "045103": ["汉语言文学"],
+  "0501": ["汉语言文学"],
+  "045104": ["数学与应用数学"],
+  "045108": ["英语"],
+  "0502": ["英语"],
+  "0551": ["翻译", "英语"],
+  "045115": ["小学教育"],
+  "045116": ["心理学", "应用心理学"],
+  "045400": ["心理学", "应用心理学"],
+  "0402": ["心理学"],
+  "0452": ["体育教育", "社会体育指导与管理"],
+  "0403": ["体育教育"],
+  "045300": ["汉语国际教育"],
+  "055200": ["新闻学", "传播学"],
+  "0503": ["新闻学", "网络与新媒体"],
+  "0602": ["历史学"],
+  "0651": ["文物与博物馆学", "历史学"],
+  "0701": ["数学与应用数学", "信息与计算科学"],
+  "0702": ["物理学"],
+  "0703": ["化学", "应用化学"],
+  "0705": ["地理科学", "地理信息科学"],
+  "0710": ["生物科学", "生物技术"],
+  "0714": ["统计学"],
+  "1051": ["临床医学"],
+  "1002": ["临床医学"],
+  "1052": ["口腔医学"],
+  "1053": ["预防医学"],
+  "1054": ["护理学"],
+  "1055": ["药学"],
+  "1007": ["药学"],
+  "1056": ["中药学"],
+  "1057": ["中医学"],
+  "1005": ["中医学"],
+  "0901": ["农学"],
+  "0951": ["农学", "园艺"],
+  "0952": ["动物医学"],
+  "0953": ["风景园林"],
+  "1352": ["音乐学", "音乐表演"],
+  "1356": ["美术学", "绘画"],
+  "1357": ["视觉传达设计", "环境设计"],
+  "0101": ["哲学"],
+};
+
+const DISCIPLINE_NAME_BY_CODE = new Map(
+  DISCIPLINE_CATEGORIES.map((d) => [d.code, d.name]),
+);
+
+function mapRecordToUndergradNames(record: SchoolMajorRecord): string[] {
+  const code = record.majorCode;
+  const exactHit = POSTGRAD_CODE_TO_UNDERGRAD_NAMES[code];
+  if (exactHit && exactHit.length > 0) return exactHit;
+
+  const groupHit = POSTGRAD_CODE_TO_UNDERGRAD_NAMES[code.slice(0, 4)];
+  if (groupHit && groupHit.length > 0) return groupHit;
+
+  const cleaned = record.majorName
+    .replace(/（[^）]*）/g, "")
+    .replace(/\([^)]*\)/g, "")
+    .trim();
+  return cleaned ? [cleaned] : [record.majorName];
+}
+
+/**
+ * 按高校反查该校已收录的本科对应专业选项（精确校×专业档案置顶并去重）
+ */
+export function getUndergradMajorsByUniversity(
+  schoolNameOrCode: string,
+): SchoolUndergradMajorOption[] {
+  const records = getUniversityMajorRecords(schoolNameOrCode);
+  if (records.length === 0) return [];
+
+  // 精确档案优先参与命名与归属学院
+  const ordered = [...records].sort((a, b) => Number(b.isExact) - Number(a.isExact));
+  const out: SchoolUndergradMajorOption[] = [];
+  const seenNames = new Set<string>();
+
+  for (const r of ordered) {
+    const dirEntry = findMajorDirectoryEntry(r.majorCode);
+    const disciplineName =
+      dirEntry?.disciplineName ??
+      DISCIPLINE_NAME_BY_CODE.get(r.majorCode.slice(0, 2)) ??
+      "交叉/其他";
+    const undergradNames = mapRecordToUndergradNames(r);
+
+    for (const uName of undergradNames) {
+      if (seenNames.has(uName)) continue;
+      seenNames.add(uName);
+      out.push({
+        name: uName,
+        majorCode: r.majorCode,
+        postgradName: r.majorName,
+        college: r.college,
+        disciplineName,
+        isExact: r.isExact,
+        aliases: [r.majorName, r.majorCode, r.college, disciplineName],
+        source: r.isExact ? "exact_db" : "profile_inferred",
+      });
+    }
+  }
+
+  return out;
+}
+
+function buildOfficialUndergradOption(
+  item: OfficialUndergradMajorItem,
+  source: "live" | "official_offline",
+  exactMatch?: SchoolUndergradMajorOption,
+): SchoolUndergradMajorOption {
+  if (exactMatch) {
+    return {
+      ...exactMatch,
+      disciplineName: item.disciplineName || exactMatch.disciplineName,
+      categoryName: item.categoryName,
+      isFeatured: item.isFeatured,
+      isExact: true,
+      source,
+      aliases: Array.from(
+        new Set([
+          ...exactMatch.aliases,
+          item.categoryName,
+          item.disciplineName,
+          item.categoryCode,
+        ].filter(Boolean)),
+      ),
+    };
+  }
+
+  const dirHit = findMajorDirectoryEntry(item.name);
+  const knowledge = matchMajorKnowledge(item.name);
+  const resolvedCode = dirHit?.code ?? knowledge.code;
+  const resolvedPostgrad = dirHit?.name ?? knowledge.name;
+
+  return {
+    name: item.name,
+    majorCode: resolvedCode,
+    postgradName: resolvedPostgrad,
+    college: item.categoryName || item.disciplineName,
+    disciplineName: item.disciplineName || dirHit?.disciplineName || "其他",
+    isExact: false,
+    isFeatured: item.isFeatured,
+    categoryName: item.categoryName,
+    source,
+    aliases: Array.from(
+      new Set([
+        item.categoryName,
+        item.disciplineName,
+        item.categoryCode,
+        resolvedPostgrad,
+        resolvedCode,
+      ].filter(Boolean)),
+    ),
+  };
+}
+
+/**
+ * 三层智能合并高校本科专业：
+ * 1) 在线最新核验缓存 (liveMajors)
+ * 2) 离线全量官方压缩库 (offlineMajors)
+ * 3) 精确校×专业考研档案 (isExact，补充关联学院与 6 位代码并做到只增不漏)
+ * 若 1 和 2 均无数据（例如纯研究生院或尚未同步），回退至内置学科画像推导列表
+ */
+export function mergeSchoolUndergradMajors(
+  schoolName: string,
+  options?: {
+    liveMajors?: OfficialUndergradMajorItem[];
+    offlineMajors?: OfficialUndergradMajorItem[];
+  },
+): SchoolUndergradMajorOption[] {
+  const dbOptions = getUndergradMajorsByUniversity(schoolName);
+  const exactOnly = dbOptions.filter((x) => x.isExact);
+  const exactByUndergradName = new Map(exactOnly.map((x) => [x.name, x]));
+
+  const liveList = options?.liveMajors ?? [];
+  const offlineList = options?.offlineMajors ?? [];
+  const hasOfficial = liveList.length > 0 || offlineList.length > 0;
+
+  if (!hasOfficial) {
+    return dbOptions;
+  }
+
+  const officialSource: "live" | "official_offline" =
+    liveList.length > 0 ? "live" : "official_offline";
+  const primaryOfficial = liveList.length > 0 ? liveList : offlineList;
+
+  const out: SchoolUndergradMajorOption[] = [];
+  const seenNames = new Set<string>();
+
+  for (const item of primaryOfficial) {
+    const cleanName = item.name.trim();
+    if (!cleanName || seenNames.has(cleanName)) continue;
+    seenNames.add(cleanName);
+    out.push(
+      buildOfficialUndergradOption(
+        item,
+        officialSource,
+        exactByUndergradName.get(cleanName),
+      ),
+    );
+  }
+
+  // 合并补充仅出现在另一层官方列表中的专业（仅当 live 与 offline 同时存在时补缺）
+  if (liveList.length > 0 && offlineList.length > 0) {
+    for (const item of offlineList) {
+      const cleanName = item.name.trim();
+      if (!cleanName || seenNames.has(cleanName)) continue;
+      seenNames.add(cleanName);
+      out.push(
+        buildOfficialUndergradOption(
+          item,
+          "official_offline",
+          exactByUndergradName.get(cleanName),
+        ),
+      );
+    }
+  }
+
+  // 追加未在官方本科列表中命中的精确校×专业档案，确保只增不漏
+  for (const ex of exactOnly) {
+    if (seenNames.has(ex.name)) continue;
+    seenNames.add(ex.name);
+    out.push({ ...ex, source: "exact_db" });
+  }
+
+  out.sort((a, b) => {
+    const rank = (x: SchoolUndergradMajorOption) =>
+      (x.isExact ? 2 : 0) + (x.isFeatured ? 4 : 0);
+    return rank(b) - rank(a);
+  });
+
+  return out;
 }
 
 export function getUniversityMajorDbStats(): {

@@ -12,7 +12,7 @@ import type {
   ExamMilestone,
   ScheduleTask,
 } from "../types/study";
-import { timeToMinutes } from "../utils/aiClient";
+import { timeToMinutes } from "../utils/schedulePlanning";
 
 interface ScheduleCalendarPanelProps {
   mode: "week" | "month";
@@ -128,6 +128,7 @@ export function ScheduleCalendarPanel({
     if (mode === "week") {
       base.setDate(base.getDate() + dir * 7);
     } else {
+      base.setDate(1);
       base.setMonth(base.getMonth() + dir);
     }
     setAnchorDate(formatDate(base));
@@ -146,7 +147,7 @@ export function ScheduleCalendarPanel({
                 : `${monthCells.year}年${monthCells.month}月 · 考研月历视图`}
             </h2>
             <p className="text-xs text-slate-500">
-              点击任意日期格子即可直达当天的「每日安排表（时间轴）」进行精细排程
+              选择日期可添加时间块、待办或查看时间轴
             </p>
           </div>
         </div>
@@ -188,10 +189,12 @@ export function ScheduleCalendarPanel({
             const isToday = day.dateStr === today;
             const isSelected = day.dateStr === selectedDate;
             return (
-              <div
+              <button
                 key={day.dateStr}
+                type="button"
+                aria-label={day.dateStr}
                 onClick={() => onPickDateForTimeline(day.dateStr)}
-                className={`flex min-h-[250px] cursor-pointer flex-col justify-between rounded-xl border p-3 transition hover:border-indigo-300 ${
+                className={`flex min-h-[250px] cursor-pointer flex-col justify-between rounded-xl border p-3 text-left transition hover:border-indigo-300 ${
                   isToday
                     ? "border-indigo-400 bg-indigo-50/40"
                     : isSelected
@@ -261,9 +264,9 @@ export function ScheduleCalendarPanel({
                 </div>
 
                 <div className="mt-3 pt-2 text-right text-[11px] font-semibold text-indigo-600">
-                  去排当日 →
+                  日期操作 →
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -287,6 +290,7 @@ export function ScheduleCalendarPanel({
                 <button
                   key={cell.dateStr}
                   type="button"
+                  aria-label={cell.dateStr}
                   onClick={() => onPickDateForTimeline(cell.dateStr)}
                   className={`flex min-h-[96px] flex-col items-start justify-between rounded-xl border p-2 text-left transition hover:border-indigo-300 ${
                     !cell.inCurrentMonth

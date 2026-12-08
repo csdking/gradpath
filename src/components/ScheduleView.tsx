@@ -1,3 +1,4 @@
+import { calcDaysUntilExam } from "../utils/examMilestones";
 import {
   Bell,
   BellOff,
@@ -21,10 +22,10 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { generateId } from "../db/storage";
-import { addDaysStr, getTodayStr } from "../db/studySeed";
-import { useModalEscape } from "../hooks/useModalEscape";
+import { getTodayStr } from "../db/studySeed";
+import { isTopModal, useCaptureEscape, useModalEscape } from "../hooks/useModalEscape";
 import {
   formatClock,
   POMODORO_PRESETS,
@@ -35,39 +36,43 @@ import {
   type AiConfig,
   type DailyTimeBlock,
   type ExamMilestone,
-  type ExamTarget,
   type FocusStats,
   type ScheduleTask,
   type SubjectCategory,
   type SubjectItem,
   type TaskPriority,
 } from "../types/study";
-import {
-  AMBIENT_NOISE_PRESETS,
-  getAmbientState,
-  setAmbientVolume,
-  startAmbientNoise,
-  stopAmbientNoise,
-  type AmbientNoiseId,
-} from "../utils/ambientNoise";
-import { DailyPlannerPanel } from "./DailyPlannerPanel";
+import { AMBIENT_NOISE_PRESETS } from "../utils/ambientNoise";
+import type { usePomodoroNoise } from "../hooks/usePomodoroNoise";
+import { DailyPlannerPanel, TimeBlockFormModal } from "./DailyPlannerPanel";
 import { ScheduleCalendarPanel } from "./ScheduleCalendarPanel";
+import { TaskScheduleAction } from "./TaskScheduleAction";
+import { ScheduleSubjectSelect } from "./ScheduleSubjectSelect";
+import { buildPlanningContext, buildWeeklyTasks, editLinkedScheduleTask, removeScheduleTask, updateScheduleBlocks, type PlanningData, type PlanningUpdate } from "../utils/schedulePlanning";
 
 interface ScheduleViewProps {
   tasks: ScheduleTask[];
   dailyBlocks: DailyTimeBlock[];
-  subjects: SubjectItem[];
   aiConfig: AiConfig;
   activeGoalInfo?: string;
-  examTarget?: ExamTarget;
   milestones: ExamMilestone[];
   focusStats: FocusStats;
   pomodoro: PomodoroController;
-  onChangeTasks: (next: ScheduleTask[], toastMsg?: string) => void;
-  onChangeDailyBlocks: (next: DailyTimeBlock[], toastMsg?: string) => void;
-  onChangeMilestones: (next: ExamMilestone[], toastMsg?: string) => void;
+  ambientNoise: ReturnType<typeof usePomodoroNoise>;
+  desktopOpen?: boolean;
+  onToggleDesktop?: () => void;
+  planningData: PlanningData;
+  scheduleNavigation?: { date: string; focusTimer?: boolean };
+  onConsumeScheduleNavigation: (request: { date: string; focusTimer?: boolean }) => void;
+  onPomodoroCardVisible: (visible: boolean) => void;
+  onUpdatePlanning: (update: PlanningUpdate) => void;
+  onToggleBlock: (id: string) => void;
+  onToggleTask: (id: string) => void;
+  onScheduleTask: (id: string) => void;
+  onOpenScheduleDate: (date: string) => void;
+  onChangeMilestones: (next: ExamMilestone[], toastMsg?: string, editedId?: string) => void;
   onOpenAiConfig: () => void;
-  onStartBlockFocus: (category: SubjectCategory, durationMinutes: number) => void;
+  onStartBlockFocus: (block: DailyTimeBlock) => void;
 }
 
 const PRIORITY_META: Record<TaskPriority, { label: string; cls: string }> = {
@@ -76,27 +81,31 @@ const PRIORITY_META: Record<TaskPriority, { label: string; cls: string }> = {
   low: { label: "补充", cls: "bg-slate-100 text-slate-600" },
 };
 
+const TASK_CATEGORIES = [...SUBJECT_CATEGORIES, "通用"] as const;
+
 const inputCls =
   "mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none";
-
-function diffDaysFromToday(dateStr: string): number {
-  const today = new Date(`${getTodayStr()}T00:00:00`).getTime();
-  const target = new Date(`${dateStr}T00:00:00`).getTime();
-  return Math.round((target - today) / (1000 * 60 * 60 * 24));
-}
 
 export function ScheduleView({
   tasks,
   dailyBlocks,
-  subjects,
   aiConfig,
   activeGoalInfo,
-  examTarget,
   milestones,
   focusStats,
   pomodoro,
-  onChangeTasks,
-  onChangeDailyBlocks,
+  ambientNoise,
+  desktopOpen,
+  onToggleDesktop,
+  planningData,
+  scheduleNavigation,
+  onConsumeScheduleNavigation,
+  onPomodoroCardVisible,
+  onUpdatePlanning,
+  onToggleBlock,
+  onToggleTask,
+  onScheduleTask,
+  onOpenScheduleDate,
   onChangeMilestones,
   onOpenAiConfig,
   onStartBlockFocus,
@@ -105,12 +114,48 @@ export function ScheduleView({
   const [plannerMode, setPlannerMode] = useState<
     "timeline" | "week" | "month" | "tasks"
   >("timeline");
-  const [selectedDate, setSelectedDate] = useState(today);
+  const [selectedDate, setSelectedDate] = useState(scheduleNavigation?.date ?? today);
+  const timerCard = useRef<HTMLDivElement>(null);
+  const timerOnToday = plannerMode === "timeline" && selectedDate === today;
+  useLayoutEffect(() => {
+    if (!scheduleNavigation) return;
+    if (plannerMode !== "timeline" || selectedDate !== scheduleNavigation.date) {
+      setSelectedDate(scheduleNavigation.date);
+      setPlannerMode("timeline");
+      return;
+    }
+    if (scheduleNavigation.focusTimer) {
+      timerCard.current?.focus({ preventScroll: true });
+      timerCard.current?.scrollIntoView({ block: "center" });
+    }
+    onConsumeScheduleNavigation(scheduleNavigation);
+  }, [onConsumeScheduleNavigation, plannerMode, scheduleNavigation, selectedDate]);
+
+  useLayoutEffect(() => {
+    const card = timerCard.current;
+    if (!timerOnToday || !card) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      onPomodoroCardVisible(entry.isIntersecting && entry.intersectionRatio >= 0.65);
+    }, { threshold: [0, 0.65] });
+    observer.observe(card);
+    return () => {
+      observer.disconnect();
+      onPomodoroCardVisible(false);
+    };
+  }, [onPomodoroCardVisible, timerOnToday]);
+
+  const [calendarDate, setCalendarDate] = useState<string | null>(null);
+  const [calendarBlockDate, setCalendarBlockDate] = useState<string | null>(null);
+  const [calendarTask, setCalendarTask] = useState<ScheduleTask | null>(null);
+  const calendarChooser = useRef<HTMLDivElement>(null);
+  useCaptureEscape(() => setCalendarDate(null), calendarChooser, Boolean(calendarDate));
   const [taskFilter, setTaskFilter] = useState<"today" | "pending" | "completed">("today");
 
   // 快速新建任务表单状态（支持选日期）
   const [newTitle, setNewTitle] = useState("");
-  const [newSubject, setNewSubject] = useState<SubjectCategory | "通用">("数学");
+  const [newSubject, setNewSubject] = useState<Pick<ScheduleTask, "subjectCategory" | "subjectId">>({
+    subjectCategory: "通用",
+  });
   const [newDate, setNewDate] = useState(today);
   const [newMinutes, setNewMinutes] = useState("45");
   const [newPriority, setNewPriority] = useState<TaskPriority>("high");
@@ -121,181 +166,54 @@ export function ScheduleView({
     editing?: ExamMilestone;
   }>({ open: false });
 
-  // 离线白噪音自习室状态
-  const [noiseState, setNoiseState] = useState(() => getAmbientState());
-  const [syncNoiseWithPomodoro, setSyncNoiseWithPomodoro] = useState(true);
-  const [noiseNotice, setNoiseNotice] = useState<string | null>(null);
-  const prevPomodoroRunningRef = useRef(pomodoro.running);
-
-  useEffect(() => {
-    const prevRunning = prevPomodoroRunningRef.current;
-    prevPomodoroRunningRef.current = pomodoro.running;
-    if (!syncNoiseWithPomodoro || prevRunning === pomodoro.running) return;
-
-    if (pomodoro.running) {
-      const res = startAmbientNoise(noiseState.preset, noiseState.volume);
-      setNoiseState(getAmbientState());
-      if (!res.ok && res.reason) setNoiseNotice(res.reason);
-    } else {
-      stopAmbientNoise();
-      setNoiseState(getAmbientState());
-    }
-  }, [pomodoro.running, syncNoiseWithPomodoro, noiseState.preset, noiseState.volume]);
-
-  const handleToggleNoise = () => {
-    setNoiseNotice(null);
-    if (noiseState.playing) {
-      stopAmbientNoise();
-      setNoiseState(getAmbientState());
-      return;
-    }
-    const res = startAmbientNoise(noiseState.preset, noiseState.volume);
-    setNoiseState(getAmbientState());
-    if (!res.ok && res.reason) {
-      setNoiseNotice(res.reason);
-    }
-  };
-
-  const handleSelectNoisePreset = (preset: AmbientNoiseId) => {
-    setNoiseNotice(null);
-    if (noiseState.playing) {
-      const res = startAmbientNoise(preset, noiseState.volume);
-      setNoiseState(getAmbientState());
-      if (!res.ok && res.reason) setNoiseNotice(res.reason);
-    } else {
-      setNoiseState((prev) => ({ ...prev, preset }));
-    }
-  };
-
-  const handleVolumeChange = (vol: number) => {
-    setAmbientVolume(vol);
-    setNoiseState((prev) => ({ ...prev, volume: vol }));
-  };
+  const {
+    noiseState,
+    syncNoiseWithPomodoro,
+    setSyncNoiseWithPomodoro,
+    noiseNotice,
+    handleToggleNoise,
+    handleSelectNoisePreset,
+    handleVolumeChange,
+  } = ambientNoise;
 
   // 阶段倒推周规划状态与方案计算
   const [weeklyPlanOpen, setWeeklyPlanOpen] = useState(false);
 
-  const stageWeeklyPlan = useMemo(() => {
-    const daysLeft = examTarget?.date
-      ? Math.max(0, diffDaysFromToday(examTarget.date))
-      : 120;
-    const phaseMeta =
-      daysLeft > 180
-        ? {
-            name: "基础夯实期",
-            badgeCls: "bg-sky-50 text-sky-700 border border-sky-200",
-            focus: "通读教材讲义 + 搭建框架体系 + 高频词汇第一轮",
-            mathHint: "精刷基础例题，建立核心概念笔记本",
-            englishHint: "每日核心词汇 40 词 + 长难句结构拆分",
-            majorHint: "通读目标专业课指定书目并整理章节大纲",
-            politicsHint: "本周可暂轻投入，仅浏览马原基本框架",
-          }
-        : daysLeft > 90
-          ? {
-              name: "暑期强化期",
-              badgeCls: "bg-indigo-50 text-indigo-700 border border-indigo-200",
-              focus: "题型专题训练 + 重难点二刷 + 建立跨章串联",
-              mathHint: "专题强化 60 分钟/天 + 错题原因归类",
-              englishHint: "精读近十年阅读真题（每日 2 篇全精翻）",
-              majorHint: "二轮巩固高频考点章节，开始背诵核心名词",
-              politicsHint: "每日 30 分钟选择题强化（马原与史纲）",
-            }
-          : daysLeft > 30
-            ? {
-                name: "真题攻坚期",
-                badgeCls: "bg-amber-50 text-amber-800 border border-amber-200",
-                focus: "近十年套卷限时模拟 + 错题回溯 + 作文/主观题动笔",
-                mathHint: "本周完成 2 套真题限时测 + 复盘卡壳题",
-                englishHint: "大小作文模板打磨 + 完形/新题型专项保分",
-                majorHint: "近五年真题模拟作答 + 整理大题答题采分点",
-                politicsHint: "政治多选题查漏补缺 + 时政热点梳理",
-              }
-            : {
-                name: "考前冲刺期",
-                badgeCls: "bg-rose-50 text-rose-700 border border-rose-200",
-                focus: "全真踩点模考 + 押题背诵 + 艾宾浩斯到期错题清零",
-                mathHint: "保持手感，每日限时选填快刷 + 错题本复盘",
-                englishHint: "考前作文模板默写踩点 + 高频词保温",
-                majorHint: "专业课全卷 3 小时全真演练 + 核心简答背诵",
-                politicsHint: "背诵分析题核心语料 + 二刷错题库选择题",
-              };
+  const planning = useMemo(() => buildPlanningContext(planningData, today), [planningData, today]);
+  const suggestions = useMemo(() => {
+    let index = 0;
+    return buildWeeklyTasks(planning, tasks, () => String(++index));
+  }, [planning, tasks]);
 
-    const pickSub = (cat: SubjectCategory, fallbackName: string) =>
-      subjects.find((s) => s.category === cat)?.name || fallbackName;
-
-    const suggestions: Array<{
-      title: string;
-      subjectCategory: SubjectCategory | "通用";
-      date: string;
-      estimatedMinutes: number;
-      priority: TaskPriority;
-    }> = [
-      {
-        title: `[${phaseMeta.name}] ${pickSub("数学", "数学")}：${phaseMeta.mathHint}`,
-        subjectCategory: "数学",
-        date: addDaysStr(0),
-        estimatedMinutes: 60,
-        priority: "high",
-      },
-      {
-        title: `[${phaseMeta.name}] ${pickSub("英语", "英语")}：${phaseMeta.englishHint}`,
-        subjectCategory: "英语",
-        date: addDaysStr(1),
-        estimatedMinutes: 45,
-        priority: "high",
-      },
-      {
-        title: `[${phaseMeta.name}] ${pickSub("专业课", "专业课")}：${phaseMeta.majorHint}`,
-        subjectCategory: "专业课",
-        date: addDaysStr(2),
-        estimatedMinutes: 75,
-        priority: "high",
-      },
-      {
-        title: `[${phaseMeta.name}] ${pickSub("政治", "政治")}：${phaseMeta.politicsHint}`,
-        subjectCategory: "政治",
-        date: addDaysStr(3),
-        estimatedMinutes: 35,
-        priority: "medium",
-      },
-      {
-        title: `[${phaseMeta.name}] 本周复盘：翻卡清零到期错题并总结薄弱点`,
-        subjectCategory: "通用",
-        date: addDaysStr(4),
-        estimatedMinutes: 40,
-        priority: "medium",
-      },
-    ];
-
-    return { daysLeft, phaseMeta, suggestions };
-  }, [examTarget?.date, subjects]);
+  const showPendingTasks = () => {
+    setPlannerMode("tasks");
+    setTaskFilter("pending");
+  };
 
   const handleGenerateWeeklyPlanTasks = () => {
-    const existingKeys = new Set(tasks.map((t) => `${t.date}__${t.title.trim()}`));
-    const toCreate: ScheduleTask[] = [];
-    for (const sug of stageWeeklyPlan.suggestions) {
-      const key = `${sug.date}__${sug.title.trim()}`;
-      if (existingKeys.has(key)) continue;
-      existingKeys.add(key);
-      toCreate.push({
-        id: generateId("task"),
-        title: sug.title,
-        subjectCategory: sug.subjectCategory,
-        date: sug.date,
-        estimatedMinutes: sug.estimatedMinutes,
-        priority: sug.priority,
-        completed: false,
-        note: `由「${stageWeeklyPlan.phaseMeta.name}」阶段倒推自动生成`,
-      });
-    }
-    if (toCreate.length === 0) {
-      onChangeTasks(tasks, "本周阶段建议任务已全部在清单中，无需重复生成");
-      return;
-    }
-    onChangeTasks(
-      [...toCreate, ...tasks],
-      `已按「${stageWeeklyPlan.phaseMeta.name}」生成 ${toCreate.length} 条本周任务（已切至待办可打卡）`,
-    );
+    showPendingTasks();
+    onUpdatePlanning((state) => {
+      const current = buildPlanningContext(state, today);
+      const created = buildWeeklyTasks(current, state.tasks, () => generateId("task"));
+      const message = created.length
+        ? `已生成 ${created.length} 条本周待办${current.overdueTasks.length ? `，另有 ${current.overdueTasks.length} 条逾期可顺延` : ""}`
+        : current.bySubject.length || current.dueMistakes.length
+          ? "本周建议已在待办清单中" : "添加考试科目后即可生成本周任务";
+      return { state: created.length ? { ...state, tasks: [...created, ...state.tasks] } : state, message };
+    });
+  };
+
+  const handleRescheduleOverdue = () => {
+    showPendingTasks();
+    onUpdatePlanning((state) => {
+      const overdue = buildPlanningContext(state, today).overdueTasks;
+      const ids = new Set(overdue.map((task) => task.id));
+      return {
+        state: overdue.length ? { ...state, tasks: state.tasks.map((task) =>
+          ids.has(task.id) ? { ...task, date: today } : task) } : state,
+        message: overdue.length ? `已将 ${overdue.length} 条逾期待办顺延至今天` : "当前没有逾期待办",
+      };
+    });
   };
 
   const todayStats = useMemo(() => {
@@ -329,10 +247,8 @@ export function ScheduleView({
     [milestones],
   );
 
-  const nextUpcomingMilestone = useMemo(
-    () =>
-      sortedMilestones.find((m) => !m.completed && diffDaysFromToday(m.date) >= 0) ?? null,
-    [sortedMilestones],
+  const nextUpcomingMilestone = sortedMilestones.find(
+    (m) => !m.completed && (calcDaysUntilExam(m.date) ?? -1) >= 0,
   );
 
   const handleAddTask = (e: React.FormEvent) => {
@@ -341,35 +257,27 @@ export function ScheduleView({
     const task: ScheduleTask = {
       id: generateId("task"),
       title: newTitle.trim(),
-      subjectCategory: newSubject,
+      ...newSubject,
       date: newDate || today,
-      estimatedMinutes: Math.max(5, Number.parseInt(newMinutes, 10) || 30),
+      estimatedMinutes: Math.max(5, Number.parseInt(newMinutes, 10) || 45),
       priority: newPriority,
       completed: false,
       note: "",
     };
     setNewTitle("");
-    onChangeTasks([task, ...tasks], "已添加到复习清单");
+    onUpdatePlanning((state) => ({ state: { ...state, tasks: [task, ...state.tasks] }, message: "已添加到复习清单" }));
   };
 
   const handleSaveTask = (updated: ScheduleTask) => {
     setEditingTask(null);
-    onChangeTasks(
-      tasks.map((t) => (t.id === updated.id ? updated : t)),
-      "已更新复习任务",
-    );
-  };
-
-  const handleToggleTask = (id: string) => {
-    const next = tasks.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t));
-    onChangeTasks(next);
+    onUpdatePlanning((state) => ({
+      state: editLinkedScheduleTask(state, updated),
+      message: "已更新复习任务",
+    }));
   };
 
   const handleDeleteTask = (id: string) => {
-    onChangeTasks(
-      tasks.filter((t) => t.id !== id),
-      "已移除任务",
-    );
+    onUpdatePlanning((state) => ({ state: removeScheduleTask(state, id), message: "已移除任务" }));
   };
 
   const handleToggleMilestone = (id: string) => {
@@ -434,21 +342,29 @@ export function ScheduleView({
       <div className="mt-4 rounded-2xl border border-slate-200/90 bg-white px-5 py-3.5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
-            <span className={`rounded-full px-2.5 py-0.5 font-bold ${stageWeeklyPlan.phaseMeta.badgeCls}`}>
-              {stageWeeklyPlan.phaseMeta.name}（距初试 {stageWeeklyPlan.daysLeft} 天）
+            <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 font-bold text-indigo-700">
+              {planning.stage}阶段 · {planning.daysLeft === null ? "待设初试日期" : `距初试 ${planning.daysLeft} 天`}
             </span>
             <span className="font-medium text-slate-700">
-              本周重心：{stageWeeklyPlan.phaseMeta.focus}
+              薄弱科目 {planning.weakSubjects.slice(0, 2).map((entry) => entry.subject.name).join("、") || "暂无"}
             </span>
+            <span className="text-slate-600">到期错题 {planning.dueMistakes.length} 道</span>
+            <span className="text-slate-600">逾期待办 {planning.overdueTasks.length} 条</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {planning.overdueTasks.length > 0 && (
+              <button type="button" onClick={handleRescheduleOverdue}
+                className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">
+                逾期待办顺延至今天
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setWeeklyPlanOpen((v) => !v)}
               className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
             >
-              {weeklyPlanOpen ? "收起周计划预览" : "查看 5 项建议"}
+              {weeklyPlanOpen ? "收起周计划预览" : `查看 ${suggestions.length} 项建议`}
               {weeklyPlanOpen ? (
                 <ChevronUp className="h-3.5 w-3.5" />
               ) : (
@@ -466,11 +382,16 @@ export function ScheduleView({
           </div>
         </div>
 
+        {planning.milestones.length > 0 && (
+          <p className="mt-2 text-xs text-slate-600">
+            临近里程碑 · {planning.milestones.slice(0, 3).map((item) => `${item.date} ${item.title}`).join(" · ")}
+          </p>
+        )}
         {weeklyPlanOpen && (
           <div className="mt-3 grid grid-cols-1 gap-2 border-t border-slate-100 pt-3 sm:grid-cols-2 lg:grid-cols-3">
-            {stageWeeklyPlan.suggestions.map((sug) => (
+            {suggestions.map((sug) => (
               <div
-                key={`${sug.date}-${sug.title}`}
+                key={sug.id}
                 className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs"
               >
                 <div className="flex items-center justify-between text-[11px] text-slate-500">
@@ -495,32 +416,30 @@ export function ScheduleView({
             dailyBlocks={dailyBlocks}
             tasks={tasks}
             milestones={milestones}
-            onPickDateForTimeline={(dateStr) => {
-              setSelectedDate(dateStr);
-              setPlannerMode("timeline");
-            }}
+            onPickDateForTimeline={setCalendarDate}
           />
         </div>
       ) : (
-      <div className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12">
+      <div className={`mt-5 grid grid-cols-1 gap-5 ${timerOnToday ? "lg:grid-cols-12" : ""}`}>
         {/* 左侧主面板 */}
         {plannerMode === "timeline" ? (
-          <div className="lg:col-span-7">
+          <div className={timerOnToday ? "lg:col-span-7" : undefined}>
             <DailyPlannerPanel
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
               dailyBlocks={dailyBlocks}
-              subjects={subjects}
               tasks={tasks}
               aiConfig={aiConfig}
               activeGoalInfo={activeGoalInfo}
-              onChangeDailyBlocks={onChangeDailyBlocks}
+              planningData={planningData}
+              onUpdatePlanning={onUpdatePlanning}
+              onToggleBlock={onToggleBlock}
               onOpenAiConfig={onOpenAiConfig}
               onStartBlockFocus={onStartBlockFocus}
             />
           </div>
         ) : (
-        <div className="flex flex-col rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-7">
+        <div className="flex flex-col rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-bold text-slate-900">每日复习待办清单</h2>
             <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
@@ -557,17 +476,9 @@ export function ScheduleView({
               className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
             />
             <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={newSubject}
-                onChange={(e) => setNewSubject(e.target.value as SubjectCategory | "通用")}
-                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700"
-              >
-                {[...SUBJECT_CATEGORIES, "通用"].map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <ScheduleSubjectSelect categories={TASK_CATEGORIES} subjects={planningData.subjects}
+                value={newSubject} onChange={setNewSubject}
+                className="max-w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700" />
               <input
                 type="date"
                 value={newDate}
@@ -614,7 +525,7 @@ export function ScheduleView({
               </div>
             ) : (
               visibleTasks.map((t) => {
-                const pMeta = PRIORITY_META[t.priority];
+                const pMeta = PRIORITY_META[t.priority] ?? PRIORITY_META.medium;
                 return (
                   <div
                     key={t.id}
@@ -627,7 +538,7 @@ export function ScheduleView({
                     <div className="flex min-w-0 items-start gap-3">
                       <button
                         type="button"
-                        onClick={() => handleToggleTask(t.id)}
+                        onClick={() => onToggleTask(t.id)}
                         className="mt-0.5 shrink-0 text-indigo-600 transition hover:scale-110"
                         title={t.completed ? "标为未完成" : "标为已完成"}
                       >
@@ -658,6 +569,8 @@ export function ScheduleView({
                           <span className="text-slate-400">
                             {t.date} · 预计 {t.estimatedMinutes} 分钟
                           </span>
+                          <TaskScheduleAction task={t} blocks={dailyBlocks} referenceDate={today}
+                            onSchedule={onScheduleTask} onOpen={onOpenScheduleDate} />
                         </div>
                       </div>
                     </div>
@@ -689,7 +602,7 @@ export function ScheduleView({
         )}
 
         {/* 右侧番茄专注钟（使用全局状态，切页不中断） */}
-        <div className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-5">
+        {timerOnToday && <div className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-5">
           <div>
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -711,6 +624,11 @@ export function ScheduleView({
               </select>
             </div>
 
+            {onToggleDesktop && <button type="button" onClick={onToggleDesktop} aria-pressed={desktopOpen}
+              className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700">
+              {desktopOpen ? "关闭悬浮番茄钟" : "打开桌面悬浮番茄钟"}
+            </button>}
+
             {/* 预设档位 */}
             <div className="mt-4 grid grid-cols-3 gap-2">
               {POMODORO_PRESETS.map((p) => (
@@ -730,12 +648,16 @@ export function ScheduleView({
             </div>
 
             {/* 大号倒计时展示区 */}
-            <div className="mt-5 rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-6 text-center text-white">
+            <div ref={timerCard} tabIndex={-1} aria-label="完整番茄钟"
+              className="mt-5 rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-6 text-center text-white">
               <div className="text-xs font-medium text-indigo-200">
                 {pomodoro.running
                   ? `正在专注 · ${pomodoro.focusSubject}`
-                  : `${pomodoro.currentPreset.label} · 准备就绪`}
+                  : `${pomodoro.currentPreset.label} · ${pomodoro.isDirty ? "已暂停" : "准备就绪"}`}
               </div>
+              {pomodoro.binding && <div className="mt-1 truncate text-sm" title={pomodoro.binding.title}>
+                时间块 · {pomodoro.binding.title}
+              </div>}
               <div className="mt-2 font-mono text-5xl font-bold tracking-wider">
                 {formatClock(pomodoro.secondsLeft)}
               </div>
@@ -942,7 +864,7 @@ export function ScheduleView({
               </div>
             </div>
           </div>
-        </div>
+        </div>}
       </div>
       )}
 
@@ -955,7 +877,7 @@ export function ScheduleView({
             {nextUpcomingMilestone && (
               <span className="rounded-full bg-indigo-50 px-3 py-0.5 text-xs font-semibold text-indigo-700">
                 下一节点：{nextUpcomingMilestone.title}（还有{" "}
-                {diffDaysFromToday(nextUpcomingMilestone.date)} 天）
+                {calcDaysUntilExam(nextUpcomingMilestone.date)} 天）
               </span>
             )}
           </div>
@@ -971,16 +893,16 @@ export function ScheduleView({
 
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
           {sortedMilestones.map((ms) => {
-            const diff = diffDaysFromToday(ms.date);
+            const diff = calcDaysUntilExam(ms.date);
             const diffText =
-              diff > 0 ? `还有 ${diff} 天` : diff === 0 ? "就是今天" : `已过 ${Math.abs(diff)} 天`;
+              diff === null ? "日期无效" : diff > 0 ? `还有 ${diff} 天` : diff === 0 ? "就是今天" : `已过 ${Math.abs(diff)} 天`;
             return (
               <div
                 key={ms.id}
                 className={`flex flex-col justify-between rounded-xl border p-4 transition ${
                   ms.completed
                     ? "border-slate-100 bg-slate-50/70"
-                    : diff >= 0 && diff <= 21
+                    : diff !== null && diff >= 0 && diff <= 21
                       ? "border-indigo-200 bg-indigo-50/40"
                       : "border-slate-200/80 bg-white"
                 }`}
@@ -1035,7 +957,7 @@ export function ScheduleView({
                     className={`font-semibold ${
                       ms.completed
                         ? "text-emerald-600"
-                        : diff >= 0
+                        : diff !== null && diff >= 0
                           ? "text-indigo-700"
                           : "text-slate-400"
                     }`}
@@ -1066,9 +988,44 @@ export function ScheduleView({
         </div>
       </section>
 
+      {calendarDate && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-900/40 p-4"
+          onClick={() => setCalendarDate(null)}>
+          <div ref={calendarChooser} data-capture-escape role="dialog" aria-modal="true" aria-label="日期快捷操作"
+            onClick={(event) => event.stopPropagation()} className="w-full max-w-sm space-y-3 rounded-2xl bg-white p-5">
+            <h3 className="font-bold">{calendarDate}</h3>
+            <div className="grid gap-2">
+              <button type="button" autoFocus className="rounded-xl bg-indigo-50 p-2 text-sm font-medium text-indigo-700"
+                onClick={() => { setCalendarBlockDate(calendarDate); setCalendarDate(null); }}>为该日添加时间块</button>
+              <button type="button" className="rounded-xl bg-indigo-50 p-2 text-sm font-medium text-indigo-700"
+                onClick={() => {
+                  setCalendarTask({ id: generateId("task"), title: "", subjectCategory: "通用", date: calendarDate,
+                    estimatedMinutes: 45, priority: "high", completed: false, note: "" });
+                  setCalendarDate(null);
+                }}>为该日添加待办</button>
+              <button type="button" className="rounded-xl border border-slate-200 p-2 text-sm"
+                onClick={() => { setSelectedDate(calendarDate); setPlannerMode("timeline"); setCalendarDate(null); }}>查看当天时间轴</button>
+              <button type="button" className="rounded-xl border border-slate-200 p-2 text-sm"
+                onClick={() => setCalendarDate(null)}>取消</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {calendarBlockDate && <TimeBlockFormModal defaultDate={calendarBlockDate} existingBlocks={dailyBlocks}
+        subjects={planningData.subjects} onClose={() => setCalendarBlockDate(null)} onSave={(block) => {
+          setCalendarBlockDate(null);
+          onUpdatePlanning((state) => ({ state: updateScheduleBlocks(state, [...state.dailyBlocks, block]), message: "已添加时间块" }));
+        }} />}
+      {calendarTask && <TaskEditModal initial={calendarTask} creating subjects={planningData.subjects}
+        onClose={() => setCalendarTask(null)} onSave={(task) => {
+          setCalendarTask(null);
+          onUpdatePlanning((state) => ({ state: { ...state, tasks: [task, ...state.tasks] }, message: "已添加到复习清单" }));
+        }} />}
+
       {editingTask && (
         <TaskEditModal
           initial={editingTask}
+          subjects={planningData.subjects}
           onClose={() => setEditingTask(null)}
           onSave={handleSaveTask}
         />
@@ -1087,6 +1044,7 @@ export function ScheduleView({
             onChangeMilestones(
               next,
               exists ? `已更新节点「${ms.title}」` : `已添加时间节点「${ms.title}」`,
+              exists ? ms.id : undefined,
             );
           }}
         />
@@ -1097,18 +1055,23 @@ export function ScheduleView({
 
 function TaskEditModal({
   initial,
+  creating = false,
+  subjects,
   onClose,
   onSave,
 }: {
   initial: ScheduleTask;
+  creating?: boolean;
+  subjects: SubjectItem[];
   onClose: () => void;
   onSave: (task: ScheduleTask) => void;
 }) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
+  const submitted = useRef(false);
   const [title, setTitle] = useState(initial.title);
-  const [subjectCategory, setSubjectCategory] = useState<SubjectCategory | "通用">(
-    initial.subjectCategory,
-  );
+  const [subject, setSubject] = useState<Pick<ScheduleTask, "subjectCategory" | "subjectId">>({
+    subjectCategory: initial.subjectCategory, subjectId: initial.subjectId,
+  });
   const [date, setDate] = useState(initial.date);
   const [estimatedMinutes, setEstimatedMinutes] = useState(String(initial.estimatedMinutes));
   const [priority, setPriority] = useState<TaskPriority>(initial.priority);
@@ -1116,13 +1079,16 @@ function TaskEditModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitted.current || !isTopModal(layer)) return;
     if (!title.trim()) return;
+    submitted.current = true;
     onSave({
       ...initial,
       title: title.trim(),
-      subjectCategory,
+      subjectCategory: subject.subjectCategory,
+      subjectId: subject.subjectId,
       date: date || getTodayStr(),
-      estimatedMinutes: Math.max(5, Number.parseInt(estimatedMinutes, 10) || 30),
+      estimatedMinutes: Math.max(5, Number.parseInt(estimatedMinutes, 10) || 45),
       priority,
       note: note.trim(),
     });
@@ -1133,12 +1099,12 @@ function TaskEditModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-labelledby="task-form-title"
         className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-          <h3 className="text-base font-bold text-slate-900">编辑复习任务</h3>
+          <h3 id="task-form-title" className="text-base font-bold text-slate-900">{creating ? "添加复习任务" : "编辑复习任务"}</h3>
           <button
             type="button"
             onClick={onClose}
@@ -1160,19 +1126,8 @@ function TaskEditModal({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-xs font-medium text-slate-700">所属科目</label>
-              <select
-                value={subjectCategory}
-                onChange={(e) =>
-                  setSubjectCategory(e.target.value as SubjectCategory | "通用")
-                }
-                className={inputCls}
-              >
-                {[...SUBJECT_CATEGORIES, "通用"].map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <ScheduleSubjectSelect categories={TASK_CATEGORIES} subjects={subjects}
+                value={subject} onChange={setSubject} className={inputCls} />
             </div>
             <div>
               <label className="text-xs font-medium text-slate-700">计划日期</label>
@@ -1226,7 +1181,7 @@ function TaskEditModal({
               type="submit"
               className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
             >
-              保存修改
+              {creating ? "确认添加" : "保存修改"}
             </button>
           </div>
         </form>
@@ -1244,7 +1199,8 @@ function MilestoneModal({
   onClose: () => void;
   onSave: (ms: ExamMilestone) => void;
 }) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
+  const submitted = useRef(false);
   const [title, setTitle] = useState(initial?.title ?? "");
   const [date, setDate] = useState(initial?.date ?? getTodayStr());
   const [category, setCategory] = useState<ExamMilestone["category"]>(
@@ -1254,7 +1210,9 @@ function MilestoneModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitted.current || !isTopModal(layer)) return;
     if (!title.trim() || !date) return;
+    submitted.current = true;
     onSave({
       id: initial?.id ?? generateId("ms"),
       title: title.trim(),
@@ -1270,12 +1228,12 @@ function MilestoneModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-labelledby="milestone-form-title"
         className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-          <h3 className="text-base font-bold text-slate-900">
+          <h3 id="milestone-form-title" className="text-base font-bold text-slate-900">
             {initial ? "编辑考研时间节点" : "新增考研时间节点"}
           </h3>
           <button

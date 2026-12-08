@@ -24,9 +24,13 @@ export interface BankQuestion {
   sourceRef?: string;
   imageDataUrl?: string;
   preferImageDisplay?: boolean;
+  sourceMistakeId?: string;
+  practiceSource?: { bankId: string; questionId: string };
 }
 
 export interface QuestionBankPack {
+  examSubjectId?: string;
+  examFullScore?: number;
   id: string;
   title: string;
   subjectCategory: SubjectCategory | "通用";
@@ -37,9 +41,17 @@ export interface QuestionBankPack {
   tags: string[];
   materialSourceNote?: string;
   remoteId?: string;
+  mistakeReviewScope?: string;
+  topicPracticeScope?: string;
   createdAt: string;
   updatedAt: string;
   questions: BankQuestion[];
+}
+
+export interface QuestionRoundRecord {
+  round: number;
+  isCorrect: boolean;
+  answeredAt: string;
 }
 
 export interface QuestionAttempt {
@@ -50,6 +62,8 @@ export interface QuestionAttempt {
   attemptCount: number;
   wrongCount: number;
   updatedAt: string;
+  roundHistory?: QuestionRoundRecord[];
+  lastAnsweredAt?: string;
 }
 
 export interface RemoteBankSource {

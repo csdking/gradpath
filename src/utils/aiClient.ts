@@ -1,3 +1,7 @@
+import { isAiReady, isLocalEndpoint } from "./aiConfig";
+import { parseHttpJson, requestHttpStream, requestHttpText } from "./runtimeHttp";
+import { createChatCompletionStream } from "./chatCompletionStream";
+import { redactCredentialText } from "./errorMessage";
 import {
   findCatalogUniversity,
   matchMajorRule,
@@ -8,9 +12,7 @@ import { getTodayStr } from "../db/studySeed";
 import type {
   AiConfig,
   DailyTimeBlock,
-  ScheduleTask,
-  SubjectCategory,
-  SubjectItem,
+  StudyState,
 } from "../types/study";
 import {
   BADGE_COLORS,
@@ -22,99 +24,25 @@ import {
   type UniversityTag,
 } from "../types/university";
 
-export interface AiProviderPreset {
-  id: string;
-  providerLabel: string;
-  baseUrl: string;
-  model: string;
-  requiresKey: boolean;
-  hint: string;
-}
+import {
+  applyGeneratedSchedule, blockMinutes, blockRange, buffered, buildPlanningContext, eligibleSchedulingTasks, findTimeSlot,
+  minutesToTime, preferredSubjectWindow, resolvePlanningSubject, retainedScheduleBlocks, scheduleBlockKey,
+  subjectStudyTitle, taskMinutes, timeToMinutes,
+  validateScheduleBlocks, type PlanningData, type ScheduleApplyMode, type ScheduleConstraints, type WindowPreference,
+} from "./schedulePlanning";
 
-export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
-  {
-    id: "deepseek",
-    providerLabel: "DeepSeek",
-    baseUrl: "https://api.deepseek.com/v1",
-    model: "deepseek-chat",
-    requiresKey: true,
-    hint: "性价比高，中文考研政策与排程理解稳定",
-  },
-  {
-    id: "qwen",
-    providerLabel: "通义千问 (DashScope)",
-    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    model: "qwen-plus",
-    requiresKey: true,
-    hint: "阿里云百炼 OpenAI 兼容接口",
-  },
-  {
-    id: "kimi",
-    providerLabel: "Kimi (Moonshot)",
-    baseUrl: "https://api.moonshot.cn/v1",
-    model: "moonshot-v1-8k",
-    requiresKey: true,
-    hint: "长文本简章解析能力强",
-  },
-  {
-    id: "zhipu",
-    providerLabel: "智谱 GLM",
-    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-    model: "glm-4-flash",
-    requiresKey: true,
-    hint: "GLM-4-Flash 响应速度快",
-  },
-  {
-    id: "openai",
-    providerLabel: "OpenAI / 中转站",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
-    requiresKey: true,
-    hint: "标准 OpenAI 接口或任意兼容代理地址",
-  },
-  {
-    id: "ollama",
-    providerLabel: "本地 Ollama（免 Key）",
-    baseUrl: "http://127.0.0.1:11434/v1",
-    model: "qwen2.5:7b",
-    requiresKey: false,
-    hint: "本机离线大模型，无需联网和 API Key",
-  },
-];
-
-export function isLocalEndpoint(baseUrl: string): boolean {
-  const lower = baseUrl.trim().toLowerCase();
-  return (
-    lower.includes("127.0.0.1") ||
-    lower.includes("localhost") ||
-    lower.includes("0.0.0.0")
-  );
-}
-
-export function isAiReady(config: AiConfig): boolean {
-  if (!config.enabled || !config.baseUrl.trim() || !config.model.trim()) return false;
-  return isLocalEndpoint(config.baseUrl) || config.apiKey.trim().length > 0;
-}
-
-export async function detectLocalOllama(): Promise<{
+export async function detectLocalOllama(signal?: AbortSignal): Promise<{
   running: boolean;
   models: string[];
   baseUrl: string;
 }> {
   const baseUrl = "http://127.0.0.1:11434/v1";
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 2500);
   try {
-    const resp = await fetch("http://127.0.0.1:11434/api/tags", {
-      method: "GET",
-      signal: controller.signal,
-    });
+    const resp = await requestHttpText("http://127.0.0.1:11434/api/tags", { timeoutMs: 2_500, signal });
     if (!resp.ok) {
       return { running: false, models: [], baseUrl };
     }
-    const json = (await resp.json()) as {
-      models?: Array<{ name?: string; model?: string }>;
-    };
+    const json = parseHttpJson<{ models?: Array<{ name?: string; model?: string }> }>(resp.body);
     const models = Array.isArray(json.models)
       ? json.models
           .map((m) => (m.name || m.model || "").trim())
@@ -126,9 +54,8 @@ export async function detectLocalOllama(): Promise<{
       baseUrl,
     };
   } catch {
+    signal?.throwIfAborted();
     return { running: false, models: [], baseUrl };
-  } finally {
-    window.clearTimeout(timer);
   }
 }
 
@@ -136,6 +63,27 @@ function normalizeEndpoint(baseUrl: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, "");
   if (trimmed.endsWith("/chat/completions")) return trimmed;
   return `${trimmed}/chat/completions`;
+}
+
+export async function streamChatCompletion(
+  config: AiConfig, systemPrompt: string, userPrompt: string,
+  options: { signal?: AbortSignal; onContent: (part: string) => void },
+) {
+  const key = config.apiKey.trim();
+  const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream, application/json" };
+  if (key) headers.Authorization = `Bearer ${key}`;
+  const stream = createChatCompletionStream((part) => {
+    options.signal?.throwIfAborted();
+    options.onContent(part);
+  });
+  await requestHttpStream(normalizeEndpoint(config.baseUrl), {
+    method: "POST", headers, signal: options.signal, secrets: [key],
+    body: JSON.stringify({
+      model: config.model.trim(), temperature: 0.25, stream: true,
+      messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }],
+    }),
+  }, stream.write);
+  stream.finish();
 }
 
 type ChatContentPart =
@@ -146,45 +94,32 @@ async function callChatCompletionWithMessages(
   config: AiConfig,
   messages: Array<{ role: "system" | "user"; content: string | ChatContentPart[] }>,
   timeoutMs = 28000,
+  signal?: AbortSignal,
 ): Promise<string> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const headers: Record<string, string> = {
-      "Content-Type": "application/json",
-    };
-    if (config.apiKey.trim()) {
-      headers.Authorization = `Bearer ${config.apiKey.trim()}`;
-    }
-    const resp = await fetch(normalizeEndpoint(config.baseUrl), {
-      method: "POST",
-      headers,
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: config.model.trim(),
-        temperature: 0.25,
-        messages,
-      }),
-    });
-
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => "");
-      throw new Error(`HTTP ${resp.status}：${errText.slice(0, 140) || "接口调用失败"}`);
-    }
-    const json = (await resp.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = json.choices?.[0]?.message?.content;
-    if (!content) throw new Error("模型未返回有效文本内容");
-    return content;
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw new Error("请求超时，请检查网络或模型地址");
-    }
-    throw err;
-  } finally {
-    window.clearTimeout(timer);
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const key = config.apiKey.trim();
+  if (key) headers.Authorization = `Bearer ${key}`;
+  const secrets = [key];
+  const response = await requestHttpText(normalizeEndpoint(config.baseUrl), {
+    method: "POST",
+    headers,
+    timeoutMs,
+    signal,
+    secrets,
+    body: JSON.stringify({ model: config.model.trim(), temperature: 0.25, messages }),
+  });
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}：模型接口调用失败，请检查地址、模型与访问权限`);
   }
+  let json: { choices?: Array<{ message?: { content?: string } }> };
+  try {
+    json = JSON.parse(response.body);
+  } catch {
+    throw new Error("模型接口返回内容不是有效 JSON");
+  }
+  const content = json.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || !content) throw new Error("模型未返回有效文本内容");
+  return content;
 }
 
 async function callChatCompletion(
@@ -192,6 +127,7 @@ async function callChatCompletion(
   systemPrompt: string,
   userPrompt: string,
   timeoutMs = 28000,
+  signal?: AbortSignal,
 ): Promise<string> {
   return callChatCompletionWithMessages(
     config,
@@ -200,6 +136,7 @@ async function callChatCompletion(
       { role: "user", content: userPrompt },
     ],
     timeoutMs,
+    signal,
   );
 }
 
@@ -221,7 +158,7 @@ function extractJsonBlock<T>(rawText: string): T {
   const lastBracket = sliced.lastIndexOf("]");
   const end = Math.max(lastBrace, lastBracket);
   const finalJson = end > 0 ? sliced.slice(0, end + 1) : sliced;
-  return JSON.parse(finalJson) as T;
+  return parseHttpJson<T>(finalJson);
 }
 
 export async function callAiJson<T>(
@@ -229,8 +166,9 @@ export async function callAiJson<T>(
   systemPrompt: string,
   userPrompt: string,
   timeoutMs = 32000,
+  signal?: AbortSignal,
 ): Promise<T> {
-  const rawReply = await callChatCompletion(config, systemPrompt, userPrompt, timeoutMs);
+  const rawReply = await callChatCompletion(config, systemPrompt, userPrompt, timeoutMs, signal);
   return extractJsonBlock<T>(rawReply);
 }
 
@@ -240,13 +178,17 @@ export async function callAiMultimodalJson<T>(
   userPrompt: string,
   imageDataUrls: string[],
   timeoutMs = 42000,
+  signal?: AbortSignal,
 ): Promise<T> {
+  signal?.throwIfAborted();
   if (imageDataUrls.length === 0) {
-    return callAiJson<T>(config, systemPrompt, userPrompt, timeoutMs);
+    return callAiJson<T>(config, systemPrompt, userPrompt, timeoutMs, signal);
   }
+  const { resolveImage } = await import("./mediaStore");
+  const images = await Promise.all(imageDataUrls.slice(0, 4).map((source) => resolveImage(source)));
   const parts: ChatContentPart[] = [
     { type: "text", text: userPrompt },
-    ...imageDataUrls.slice(0, 4).map((url) => ({
+    ...images.map((url) => ({
       type: "image_url" as const,
       image_url: { url },
     })),
@@ -259,13 +201,14 @@ export async function callAiMultimodalJson<T>(
         { role: "user", content: parts },
       ],
       timeoutMs,
+      signal,
     );
     return extractJsonBlock<T>(rawReply);
   } catch (err) {
     const msg = err instanceof Error ? err.message : "";
     if (msg.includes("400") || msg.toLowerCase().includes("image") || msg.toLowerCase().includes("multimodal")) {
       throw new Error(
-        `当前模型（${config.model}）可能不支持图片视觉输入，请切换支持视觉的模型（如 gpt-4o-mini / qwen-vl-plus / glm-4v），或补充文字目录后重试。`,
+        `当前模型（${redactCredentialText(config.model, [config.apiKey])}）可能不支持图片视觉输入，请切换支持视觉的模型（如 gpt-4o-mini / qwen-vl-plus / glm-4v），或补充文字目录后重试。`,
       );
     }
     throw err;
@@ -293,7 +236,7 @@ export async function testAiConnection(
     return {
       ok: true,
       latencyMs,
-      message: `连接成功（耗时 ${latencyMs} ms，返回：${reply.trim().slice(0, 24)}）`,
+      message: `连接成功（耗时 ${latencyMs} ms，返回：${redactCredentialText(reply.trim(), [config.apiKey]).slice(0, 24)}）`,
     };
   } catch (err) {
     return {
@@ -603,7 +546,7 @@ ${guideText.slice(0, 6500)}
     const rawReply = await callChatCompletion(aiConfig, systemPrompt, userPrompt);
     const parsed = extractJsonBlock<AiUniversityJsonPayload>(rawReply);
     const pick = (nextVal: string | undefined, fallbackVal: string) =>
-      nextVal && nextVal.trim() ? nextVal.trim() : fallbackVal;
+      typeof nextVal === "string" && nextVal.trim() ? redactCredentialText(nextVal.trim(), [aiConfig.apiKey]) : fallbackVal;
 
     const mergedStats: AdmissionStat[] =
       Array.isArray(parsed.stats) && parsed.stats.length > 0
@@ -632,7 +575,7 @@ ${guideText.slice(0, 6500)}
     const mergedMajor: Major = {
       ...baseMajor,
       college: pick(parsed.major?.college, baseMajor.college),
-      code: pick(parsed.major?.code, baseMajor.code),
+      code: typeof parsed.major?.code === "string" && parsed.major.code.trim() ? parsed.major.code.trim() : baseMajor.code,
       name: pick(parsed.major?.name, baseMajor.name),
       degreeType:
         parsed.major?.degreeType === "学硕" || parsed.major?.degreeType === "专硕"
@@ -657,10 +600,10 @@ ${guideText.slice(0, 6500)}
       regionZone:
         matchedCatalog?.regionZone ??
         (parsed.regionZone === "B区" ? "B区" : parsed.regionZone === "A区" ? "A区" : baseUniv.regionZone),
-      officialUrl: matchedCatalog?.officialUrl ?? pick(parsed.officialUrl, baseUniv.officialUrl),
+      officialUrl: matchedCatalog?.officialUrl ?? (parsed.officialUrl?.trim() || baseUniv.officialUrl),
       admissionGuideUrl:
         matchedCatalog?.admissionGuideUrl ??
-        pick(parsed.admissionGuideUrl, baseUniv.admissionGuideUrl),
+        (parsed.admissionGuideUrl?.trim() || baseUniv.admissionGuideUrl),
       policy: {
         retestRatio: pick(parsed.policy?.retestRatio, baseUniv.policy.retestRatio),
         scoreWeight: pick(parsed.policy?.scoreWeight, baseUniv.policy.scoreWeight),
@@ -694,9 +637,9 @@ ${guideText.slice(0, 6500)}
   }
 }
 
-export type ScheduleIntensity = "balanced" | "intensive" | "light";
+export type ScheduleIntensity = NonNullable<NonNullable<StudyState["schedulePreferences"]>["intensity"]>;
 
-export interface DailyScheduleRequest {
+export interface DailyScheduleRequest extends PlanningData {
   date: string;
   wakeTime: string;
   sleepTime: string;
@@ -704,8 +647,7 @@ export interface DailyScheduleRequest {
   lunchBreakEnd: string;
   intensity: ScheduleIntensity;
   userNote: string;
-  subjects: SubjectItem[];
-  tasks: ScheduleTask[];
+  applyMode?: ScheduleApplyMode;
   existingCompletedBlocks?: DailyTimeBlock[];
   activeGoalInfo?: string;
 }
@@ -715,21 +657,6 @@ export interface DailyScheduleResponse {
   engine: "local" | "ai";
   rationale: string;
   warning?: string;
-}
-
-export function timeToMinutes(hhmm: string): number {
-  const [hStr, mStr] = hhmm.split(":");
-  const h = Number.parseInt(hStr ?? "", 10);
-  const m = Number.parseInt(mStr ?? "", 10);
-  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
-  return h * 60 + m;
-}
-
-export function minutesToTime(totalMin: number): string {
-  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(totalMin)));
-  const h = String(Math.floor(clamped / 60)).padStart(2, "0");
-  const m = String(clamped % 60).padStart(2, "0");
-  return `${h}:${m}`;
 }
 
 function parseUserBusySlots(note: string): Array<{ start: number; end: number; label: string }> {
@@ -762,366 +689,216 @@ function parseUserBusySlots(note: string): Array<{ start: number; end: number; l
   return slots;
 }
 
-export function buildLocalDailySchedule(
-  req: DailyScheduleRequest,
-): DailyScheduleResponse {
-  const startMin = Math.max(360, timeToMinutes(req.wakeTime) + 30);
-  const endMin = Math.min(23 * 60 + 45, timeToMinutes(req.sleepTime) - 30);
-  const lunchStart = timeToMinutes(req.lunchBreakStart);
-  const lunchEnd = timeToMinutes(req.lunchBreakEnd);
-  const dinnerStart = 18 * 60;
-  const dinnerEnd = 19 * 60;
 
-  // 构建不可排程占用区间
-  const blocked: Array<{ start: number; end: number }> = [
-    { start: lunchStart, end: lunchEnd },
-    { start: dinnerStart, end: dinnerEnd },
-  ];
-
-  for (const b of req.existingCompletedBlocks ?? []) {
-    if (b.date === req.date) {
-      blocked.push({
-        start: timeToMinutes(b.startTime),
-        end: timeToMinutes(b.endTime),
-      });
-    }
-  }
-  const userBusy = parseUserBusySlots(req.userNote);
-  for (const u of userBusy) {
-    blocked.push({ start: u.start, end: u.end });
-  }
-
-  blocked.sort((a, b) => a.start - b.start);
-
-  // 合并重叠区间后提取空闲窗口
-  const mergedBlocked: Array<{ start: number; end: number }> = [];
-  for (const seg of blocked) {
-    if (seg.end <= seg.start) continue;
-    const last = mergedBlocked[mergedBlocked.length - 1];
-    if (!last || seg.start > last.end) {
-      mergedBlocked.push({ ...seg });
-    } else {
-      last.end = Math.max(last.end, seg.end);
-    }
-  }
-
-  const freeWindows: Array<{ start: number; end: number }> = [];
-  let cursor = startMin;
-  for (const blk of mergedBlocked) {
-    if (blk.start > cursor + 25) {
-      freeWindows.push({ start: cursor, end: Math.min(endMin, blk.start) });
-    }
-    cursor = Math.max(cursor, blk.end);
-  }
-  if (cursor + 25 < endMin) {
-    freeWindows.push({ start: cursor, end: endMin });
-  }
-
-  // 根据备考规律与当前未掌握章节、待办组装候选学习单元
-  const pendingTasks = req.tasks.filter((t) => !t.completed && t.date === req.date);
-  const subjectsByCat = new Map<SubjectCategory, SubjectItem>();
-  for (const s of req.subjects) {
-    if (!subjectsByCat.has(s.category)) subjectsByCat.set(s.category, s);
-  }
-
-  const findNextTopicTitle = (cat: SubjectCategory, fallbackTitle: string): string => {
-    const sub = subjectsByCat.get(cat);
-    if (!sub) return fallbackTitle;
-    const unfinished =
-      sub.topics.find((t) => t.status === "in_progress") ??
-      sub.topics.find((t) => t.status === "todo");
-    return unfinished ? `${sub.name}：${unfinished.title}` : `${sub.name}综合复习与刷题`;
-  };
-
-  const focusHint = req.userNote.trim();
-  const blockLenScale = req.intensity === "intensive" ? 1.15 : req.intensity === "light" ? 0.78 : 1;
-
-  interface CandidateUnit {
-    title: string;
-    category: SubjectCategory | "通用";
-    duration: number;
-    note: string;
-    preferWindow: "morning" | "afternoon" | "evening" | "any";
-  }
-
-  const candidates: CandidateUnit[] = [];
-
-  for (const task of pendingTasks.slice(0, 3)) {
-    const cat = task.subjectCategory === "通用" ? "通用" : task.subjectCategory;
-    candidates.push({
-      title: task.title,
-      category: cat,
-      duration: Math.max(35, Math.min(120, Math.round(task.estimatedMinutes * blockLenScale))),
-      note: task.note || "优先完成今日既定待办任务",
-      preferWindow: cat === "数学" ? "morning" : cat === "专业课" ? "afternoon" : "any",
-    });
-  }
-
-  if (subjectsByCat.has("英语")) {
-    candidates.push({
-      title: "考研核心词汇打卡 + 长难句/阅读精读",
-      category: "英语",
-      duration: Math.round(55 * blockLenScale),
-      note: "晨间语感最佳，重点积累熟词僻义与阅读逻辑",
-      preferWindow: "morning",
-    });
-  }
-
-  if (subjectsByCat.has("数学")) {
-    candidates.push({
-      title: findNextTopicTitle("数学", "数学核心题型专练与错题推导"),
-      category: "数学",
-      duration: Math.round(135 * blockLenScale),
-      note: focusHint.includes("数") ? `结合需求：${focusHint}` : "上午高强度运算时段，建议整块练习不间断",
-      preferWindow: "morning",
-    });
-  }
-
-  if (subjectsByCat.has("专业课")) {
-    candidates.push({
-      title: findNextTopicTitle("专业课", "专业课核心章节精讲与大题训练"),
-      category: "专业课",
-      duration: Math.round(130 * blockLenScale),
-      note: focusHint.includes("专业") || focusHint.includes("408")
-        ? `结合需求：${focusHint}`
-        : "下午整块时间攻克核心难点与真题大题",
-      preferWindow: "afternoon",
-    });
-  }
-
-  if (subjectsByCat.has("英语")) {
-    candidates.push({
-      title: findNextTopicTitle("英语", "英语作文模板整理与新题型训练"),
-      category: "英语",
-      duration: Math.round(65 * blockLenScale),
-      note: "傍晚切换思维，保持每日输出与真题手感",
-      preferWindow: "afternoon",
-    });
-  }
-
-  if (subjectsByCat.has("政治")) {
-    candidates.push({
-      title: findNextTopicTitle("政治", "政治选择题刷题复盘与核心原理背诵"),
-      category: "政治",
-      duration: Math.round(75 * blockLenScale),
-      note: "晚间适合梳理马原/史纲框架与错题选项辨析",
-      preferWindow: "evening",
-    });
-  }
-
-  candidates.push({
-    title: "今日错题回顾 + 明日进度检查",
-    category: "通用",
-    duration: 45,
-    note: "睡前复盘当日薄弱点，保持节奏稳健",
-    preferWindow: "evening",
-  });
-
-  // 若用户在备注中强调重点复习某科，提高其时长配比
-  for (const unit of candidates) {
-    if (
-      (focusHint.includes("数学") || focusHint.includes("高数")) &&
-      unit.category === "数学"
-    ) {
-      unit.duration = Math.min(165, Math.round(unit.duration * 1.15));
-    }
-    if (
-      (focusHint.includes("专业") || focusHint.includes("408")) &&
-      unit.category === "专业课"
-    ) {
-      unit.duration = Math.min(165, Math.round(unit.duration * 1.15));
-    }
-  }
-
-  const generated: DailyTimeBlock[] = [];
-  let unitIdx = 0;
-
-  for (const win of freeWindows) {
-    let winCursor = win.start;
-    while (winCursor + 30 <= win.end && unitIdx < candidates.length) {
-      const unit = candidates[unitIdx];
-      unitIdx += 1;
-      const available = win.end - winCursor;
-      const actualDur = Math.min(unit.duration, available);
-      if (actualDur < 25) break;
-
-      generated.push({
-        id: generateId("blk"),
-        date: req.date,
-        startTime: minutesToTime(winCursor),
-        endTime: minutesToTime(winCursor + actualDur),
-        title: unit.title,
-        subjectCategory: unit.category,
-        completed: false,
-        source: "ai",
-        note: unit.note,
-      });
-
-      winCursor += actualDur + 10; // 每个时段之间预留 10 分钟休息衔接
-    }
-  }
-
-  const busyDesc =
-    userBusy.length > 0
-      ? `已自动避开你填写的 ${userBusy.length} 段占用时间`
-      : "已按早中晚黄金记忆规律排布";
-  const goalDesc = req.activeGoalInfo ? `围绕当前目标「${req.activeGoalInfo}」科目权重生成` : "已结合当前各科阶段生成";
-
+export function dailyScheduleConstraints(req: DailyScheduleRequest): ScheduleConstraints {
   return {
-    blocks: generated,
-    engine: "local",
-    rationale: `${goalDesc}，${busyDesc}（含 10 分钟课间缓冲）。`,
+    window: {
+      start: Math.max(360, timeToMinutes(req.wakeTime) + 30),
+      end: Math.min(1425, timeToMinutes(req.sleepTime) - 30),
+    },
+    occupied: [
+      { start: timeToMinutes(req.lunchBreakStart), end: timeToMinutes(req.lunchBreakEnd) },
+      { start: 1080, end: 1140 },
+      ...parseUserBusySlots(req.userNote.slice(0, 1000)),
+    ].filter((range) => range.end > range.start),
   };
 }
 
-interface AiScheduleJsonPayload {
-  rationale?: string;
-  blocks?: Array<{
-    startTime?: string;
-    endTime?: string;
-    title?: string;
-    subjectCategory?: SubjectCategory | "通用" | "休息";
-    note?: string;
-  }>;
+interface CandidateUnit {
+  ref: string;
+  title: string;
+  subjectCategory: DailyTimeBlock["subjectCategory"];
+  subjectId?: string;
+  linkedTaskId?: string;
+  duration: number;
+  note: string;
+  preferWindow: WindowPreference;
 }
 
-const VALID_TIME_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
-
-function padTime(t: string): string {
-  const m = t.trim().match(VALID_TIME_RE);
-  if (!m) return "09:00";
-  return `${m[1].padStart(2, "0")}:${m[2]}`;
+function prepareDailySchedule(req: DailyScheduleRequest, baseline?: DailyTimeBlock[]) {
+  const dailyBlocks = req.dailyBlocks ?? req.existingCompletedBlocks ?? [];
+  const retained = retainedScheduleBlocks(dailyBlocks, req.date, req.applyMode ?? "replace_uncompleted", baseline);
+  const context = buildPlanningContext({ ...req, dailyBlocks }, req.date);
+  const constraints = dailyScheduleConstraints(req);
+  const availableTasks = eligibleSchedulingTasks(req.tasks, req.date, retained);
+  const candidates: CandidateUnit[] = availableTasks.map((task, index) => {
+    const subject = resolvePlanningSubject(req.subjects, task.subjectCategory, task.subjectId, task.title);
+    return {
+      ref: "T" + (index + 1), linkedTaskId: task.id, subjectId: subject?.id,
+      title: task.title, subjectCategory: task.subjectCategory, duration: taskMinutes(task),
+      note: task.note || (task.date < req.date ? "承接逾期待办" : "完成既定待办"),
+      preferWindow: subject ? preferredSubjectWindow(subject) : "any",
+    };
+  });
+  const subjectUnits: CandidateUnit[] = [];
+  const scale = { light: 0.72, balanced: 1, intensive: 1.2 }[req.intensity];
+  const stageMinutes = { 基础: 65, 强化: 70, 提升: 80, 冲刺: 90 }[context.stage];
+  const subjectOrder = [...context.bySubject].sort((a, b) =>
+    b.weakness - a.weakness || b.subject.fullScore - a.subject.fullScore);
+  for (const [index, entry] of subjectOrder.entries()) {
+    const subject = entry.subject;
+    const subtotal = stageMinutes + (subject.fullScore > 100 ? 25 : 0) + Math.min(35, entry.weakness);
+    const planned = retained.filter((block) => block.date === req.date && !block.completed &&
+      resolvePlanningSubject(req.subjects, block.subjectCategory, block.subjectId, block.title)?.id === subject.id)
+      .reduce((sum, block) => sum + blockMinutes(block), 0);
+    const taskTime = candidates.filter((unit) => unit.subjectId === subject.id).reduce((sum, unit) => sum + unit.duration, 0);
+    const focusBoost = req.userNote.includes(subject.name) || req.userNote.includes(subject.category) ? 10 : 0;
+    const duration = Math.min(150, Math.round((entry.maintain ? 35 : subtotal + focusBoost) * scale)
+      - entry.completedMinutes - planned - taskTime);
+    if (duration < 20) continue;
+    subjectUnits.push({
+      ref: "S" + (index + 1), title: subjectStudyTitle(entry),
+      subjectCategory: subject.category, subjectId: subject.id, duration,
+      preferWindow: preferredSubjectWindow(subject), note: entry.nextTopic?.note || context.stage + "阶段复习",
+    });
+  }
+  if (context.dueMistakes.length) {
+    const count = context.dueMistakes.length;
+    const subjects = Object.entries(context.dueByCategory).sort((a, b) => b[1] - a[1]);
+    candidates.push({
+      ref: "R1", title: "到期错题复盘 · " + count + " 道", subjectCategory: "通用",
+      duration: Math.min(75, Math.max(20, count * 5)), preferWindow: "evening",
+      note: subjects.map(([category, size]) => category + " " + size + " 道").join("、"),
+    });
+  } else if (context.stage === "提升" || context.stage === "冲刺") {
+    const weak = context.weakSubjects[0];
+    if (weak && weak.completedMinutes < 30) {
+      candidates.push({
+        ref: "R1", title: weak.subject.name + " · 薄弱点回顾", subjectCategory: weak.subject.category,
+        subjectId: weak.subject.id, duration: 30, preferWindow: "evening",
+        note: weak.nextTopic?.title ?? "复核薄弱考点",
+      });
+    }
+  }
+  const knownTitles = new Set(retained.filter((block) => block.date === req.date).map(scheduleBlockKey));
+  return { context, retained, constraints, candidates: [...candidates, ...subjectUnits].filter((unit) =>
+    !knownTitles.has(scheduleBlockKey(unit))) };
 }
 
-export async function generateDailySchedule(
-  req: DailyScheduleRequest,
-  aiConfig: AiConfig,
-): Promise<DailyScheduleResponse> {
-  if (!isAiReady(aiConfig)) {
+function candidateBlock(unit: CandidateUnit, date: string, start: number, end: number): DailyTimeBlock {
+  return {
+    id: generateId("blk"), date, startTime: minutesToTime(start), endTime: minutesToTime(end),
+    title: unit.title, subjectCategory: unit.subjectCategory, subjectId: unit.subjectId,
+    linkedTaskId: unit.linkedTaskId, note: unit.note, completed: false, source: "ai",
+  };
+}
+
+function placeLocalCandidates(req: DailyScheduleRequest, plan: ReturnType<typeof prepareDailySchedule>, seed: DailyTimeBlock[] = [], used = new Set<string>()) {
+  const occupied = [...plan.constraints.occupied,
+    ...plan.retained.filter((block) => block.date === req.date && blockMinutes(block) > 0).map(blockRange),
+    ...seed.map(blockRange)].map((range) => buffered(range));
+  const generated = [...seed];
+  for (const unit of plan.candidates) {
+    if (used.has(unit.ref)) continue;
+    const slot = findTimeSlot(plan.constraints.window, occupied, unit.duration, { prefer: unit.preferWindow });
+    if (!slot) continue;
+    occupied.push(buffered(slot));
+    generated.push(candidateBlock(unit, req.date, slot.start, slot.end));
+  }
+  return validateScheduleBlocks(generated, req.date, plan.retained, req.tasks, plan.constraints)
+    .sort((a, b) => a.startTime.localeCompare(b.startTime));
+}
+
+export function buildLocalDailySchedule(req: DailyScheduleRequest): DailyScheduleResponse {
+  const plan = prepareDailySchedule(req);
+  const blocks = placeLocalCandidates(req, plan);
+  return {
+    blocks, engine: "local",
+    rationale: "按" + plan.context.stage + "阶段、各科实际进度和当日负载安排，已预留 10 分钟间隔。",
+    warning: blocks.length < plan.candidates.length
+      ? "部分事项没有完整空档，已保留在原待办或学习进度中。" : undefined,
+  };
+}
+
+export function applyDailySchedulePreview(state: StudyState, proposed: DailyTimeBlock[], request: DailyScheduleRequest) {
+  const baseline = request.dailyBlocks ?? request.existingCompletedBlocks ?? [];
+  const current = prepareDailySchedule({
+    ...request,
+    subjects: state.subjects, tasks: state.tasks, dailyBlocks: state.dailyBlocks, examTarget: state.examTarget,
+    milestones: state.milestones, mistakes: state.mistakes, materials: state.materials, pastPapers: state.pastPapers,
+    questionBanks: state.questionBanks, questionAttempts: state.questionAttempts, focusMinutesBySubject: state.focusMinutesBySubject,
+  }, baseline);
+  const units = new Map(current.candidates.map((unit) => [scheduleBlockKey(unit), unit]));
+  const candidates = proposed.filter((block) => {
+    const unit = units.get(scheduleBlockKey(block));
+    return unit && unit.title === block.title && unit.subjectCategory === block.subjectCategory &&
+      unit.subjectId === block.subjectId && unit.duration >= blockMinutes(block) &&
+      (!unit.linkedTaskId || unit.duration === blockMinutes(block));
+  });
+  const applied = applyGeneratedSchedule(state, request.date, candidates, request.applyMode ?? "replace_uncompleted",
+    current.constraints, baseline);
+  return { ...applied, skipped: proposed.length - applied.added };
+}
+
+function buildSchedulePrompt(req: DailyScheduleRequest, plan: ReturnType<typeof prepareDailySchedule>) {
+  const ctx = plan.context;
+  const short = (text: string | undefined, max = 75) => text?.slice(0, max) || "";
+  const details = {
+    date: req.date, exam: { label: short(ctx.examTarget?.label), date: ctx.examTarget?.date },
+    daysLeft: ctx.daysLeft, stage: ctx.stage, goal: short(req.activeGoalInfo),
+    mode: req.applyMode ?? "replace_uncompleted", intensity: req.intensity, request: short(req.userNote, 400),
+    milestones: ctx.milestones.slice(0, 6).map((m) => [m.date, short(m.title)]),
+    workload: ctx.days.map((day) => [day.date, day.blockMinutes, day.pendingTaskCount]),
+    due: { count: ctx.dueMistakes.length, categories: ctx.dueByCategory,
+      reasons: Object.entries(ctx.dueByReason).slice(0, 12).map(([reason, count]) => [short(reason, 24), count]) },
+    overdueCount: ctx.overdueTasks.length, completedMinutes: ctx.categoryCompletedMinutes,
+    focusMinutes: ctx.focusMinutesBySubject,
+    subjects: ctx.bySubject.slice(0, 10).map((entry) => ({
+      subject: short(entry.subject.code + " " + entry.subject.name), next: short(entry.nextTopic?.title),
+      mastery: [entry.mastered, entry.inProgress, entry.todo], completed: entry.completedMinutes,
+      score: entry.actualScore, target: entry.subject.targetScore, gap: entry.scoreGap,
+      due: entry.dueMistakes, accuracy: entry.accuracy, unpracticed: entry.unpracticed,
+      materials: entry.inProgressMaterials.slice(0, 2).map((item) => short(item.title, 35)),
+    })),
+    window: [minutesToTime(plan.constraints.window.start), minutesToTime(plan.constraints.window.end)],
+    unavailable: [...plan.constraints.occupied, ...plan.retained.filter((block) => block.date === req.date).map(blockRange)]
+      .slice(0, 40).map((range) => [minutesToTime(range.start), minutesToTime(range.end)]),
+    candidates: plan.candidates.slice(0, 35).map((unit) => [
+      unit.ref, short(unit.title), unit.subjectCategory, unit.duration, unit.preferWindow,
+      short(req.tasks.find((task) => task.id === unit.linkedTaskId)?.date, 10),
+    ]),
+  };
+  return "时段只可使用下列候选编号，T 是既有待办，S 是实际科目，R 是真实复盘候选。优先安排待办，并按建议时长及偏好窗口安排各科学习。\n" + JSON.stringify(details);
+}
+
+export async function generateDailySchedule(req: DailyScheduleRequest, aiConfig: AiConfig, signal?: AbortSignal): Promise<DailyScheduleResponse> {
+  signal?.throwIfAborted();
+  if (!isAiReady(aiConfig)) return buildLocalDailySchedule(req);
+  const plan = prepareDailySchedule(req);
+  if (!plan.candidates.length || !(plan.constraints.window.start < plan.constraints.window.end)) {
     return buildLocalDailySchedule(req);
   }
-
-  const subjectSummary = req.subjects
-    .map((s) => {
-      const pendingTopics = s.topics
-        .filter((t) => t.status !== "mastered")
-        .slice(0, 3)
-        .map((t) => t.title)
-        .join("、");
-      return `- ${s.code} ${s.name}（${s.category}，满分${s.fullScore}，目标${s.targetScore}，阶段:${s.stage}${pendingTopics ? `，待攻克:${pendingTopics}` : ""}）`;
-    })
-    .join("\n");
-
-  const pendingTaskSummary = req.tasks
-    .filter((t) => !t.completed && t.date === req.date)
-    .map((t) => `- [${t.subjectCategory}] ${t.title}（约${t.estimatedMinutes}分钟）`)
-    .join("\n");
-
-  const completedStr = (req.existingCompletedBlocks ?? [])
-    .filter((b) => b.date === req.date)
-    .map((b) => `${b.startTime}-${b.endTime} ${b.title}`)
-    .join("；");
-
-  const systemPrompt =
-    "你是考研时间管理规划师。请输出严格 JSON 对象，不要包含额外说明。所有时间块必须按时间顺序排列、互不重叠、startTime < endTime（24小时制 HH:MM），且绝对不能安排在与【当日已完成不可变动时段】重叠的时间区间内。";
-  const userPrompt = `请为考生制定 ${req.date} 的每日安排表（时间块）：
-- 主目标院校专业：${req.activeGoalInfo || "常规考研规划"}
-- 作息范围：${req.wakeTime} 起床 ~ ${req.sleepTime} 休息，午休 ${req.lunchBreakStart}-${req.lunchBreakEnd}，晚饭建议 18:00-19:00
-- 学习强度：${req.intensity === "intensive" ? "高强度冲刺" : req.intensity === "light" ? "轻松调整" : "均衡高效"}
-- 考生今日特殊要求：${req.userNote || "无特殊限制"}
-- 当日已完成不可变动时段（请严格避开这些时间段）：${completedStr || "无"}
-- 当前备考科目与薄弱点：\n${subjectSummary || "常规四科"}
-- 今日待办任务：\n${pendingTaskSummary || "暂无指定待办"}
-
-请返回 JSON：
-{
-  "rationale": "一句中文说明你的排程思路",
-  "blocks": [
-    {
-      "startTime": "08:00",
-      "endTime": "09:00",
-      "title": "具体学习内容",
-      "subjectCategory": "政治 或 英语 或 数学 或 专业课 或 通用 或 休息",
-      "note": "执行要点"
-    }
-  ]
-}`;
-
   try {
-    const rawReply = await callChatCompletion(aiConfig, systemPrompt, userPrompt);
-    const parsed = extractJsonBlock<AiScheduleJsonPayload>(rawReply);
-    const rawBlocks = Array.isArray(parsed.blocks) ? parsed.blocks : [];
-    const allowedCats = new Set(["政治", "英语", "数学", "专业课", "其他", "通用", "休息"]);
-
-    const cleaned: DailyTimeBlock[] = rawBlocks
-      .filter(
-        (b) =>
-          b.startTime &&
-          b.endTime &&
-          VALID_TIME_RE.test(b.startTime.trim()) &&
-          VALID_TIME_RE.test(b.endTime.trim()) &&
-          b.title &&
-          b.title.trim().length > 0,
-      )
-      .map((b) => {
-        const startTime = padTime(b.startTime!);
-        const endTime = padTime(b.endTime!);
-        const cat =
-          b.subjectCategory && allowedCats.has(b.subjectCategory)
-            ? b.subjectCategory
-            : "通用";
-        return {
-          id: generateId("blk"),
-          date: req.date,
-          startTime,
-          endTime,
-          title: b.title!.trim(),
-          subjectCategory: cat,
-          completed: false,
-          source: "ai" as const,
-          note: b.note?.trim() ?? "",
-        };
-      })
-      .filter((b) => timeToMinutes(b.endTime) > timeToMinutes(b.startTime))
-      .sort((a, b) => timeToMinutes(a.startTime) - timeToMinutes(b.startTime));
-
-    // 去重重叠（含避开当日已完成时段），优先保留更早时段
-    const completedRanges = (req.existingCompletedBlocks ?? [])
-      .filter((b) => b.date === req.date)
-      .map((b) => ({
-        start: timeToMinutes(b.startTime),
-        end: timeToMinutes(b.endTime),
-      }));
-
-    const nonOverlapping: DailyTimeBlock[] = [];
-    for (const blk of cleaned) {
-      const bStart = timeToMinutes(blk.startTime);
-      const bEnd = timeToMinutes(blk.endTime);
-      const hitsCompleted = completedRanges.some(
-        (r) => bStart < r.end && bEnd > r.start,
-      );
-      if (hitsCompleted) continue;
-
-      const prev = nonOverlapping[nonOverlapping.length - 1];
-      if (!prev || bStart >= timeToMinutes(prev.endTime)) {
-        nonOverlapping.push(blk);
-      }
-    }
-
-    if (nonOverlapping.length === 0) {
-      throw new Error("大模型未返回合法时间块");
-    }
-
+    const system = '你是考研排程助手。输出 JSON {"rationale":"一句说明","blocks":[{"ref":"T1","startTime":"08:00","endTime":"08:45"}]}。只使用提供的编号，各编号至多一次，时段互不重叠，避开占用时段，禁止推断未提供的成绩或错题。';
+    const reply = await callChatCompletion(aiConfig, system, buildSchedulePrompt(req, plan), undefined, signal);
+    const parsed = extractJsonBlock<{ rationale?: unknown; blocks?: unknown }>(reply);
+    const byRef = new Map(plan.candidates.slice(0, 35).map((unit) => [unit.ref, unit]));
+    const proposals = (Array.isArray(parsed.blocks) ? parsed.blocks : []).slice(0, 100).flatMap((item: unknown) => {
+      if (!item || typeof item !== "object" || !("ref" in item) || typeof item.ref !== "string" ||
+          !("startTime" in item) || typeof item.startTime !== "string" ||
+          !("endTime" in item) || typeof item.endTime !== "string") return [];
+      const unit = byRef.get(item.ref);
+      const start = timeToMinutes(item.startTime.trim());
+      const end = timeToMinutes(item.endTime.trim());
+      if (!unit || end - start !== unit.duration) return [];
+      return [{ ref: unit.ref, block: candidateBlock(unit, req.date, start, end) }];
+    });
+    const accepted = validateScheduleBlocks(proposals.map((item) => item.block), req.date,
+      plan.retained, req.tasks, plan.constraints);
+    if (!accepted.length) throw new Error("大模型未返回合法时间块");
+    const acceptedIds = new Set(accepted.map((block) => block.id));
+    const used = new Set(proposals.filter((item) => acceptedIds.has(item.block.id)).map((item) => item.ref));
     return {
-      blocks: nonOverlapping,
-      engine: "ai",
-      rationale: parsed.rationale?.trim() || "由本地配置的大模型结合目标院校与个人要求生成。",
+      blocks: placeLocalCandidates(req, plan, accepted, used), engine: "ai",
+      rationale: typeof parsed.rationale === "string"
+        ? redactCredentialText(parsed.rationale.trim().slice(0, 280), [aiConfig.apiKey]) : "已结合备考进度生成。",
     };
-  } catch (err) {
-    const localFallback = buildLocalDailySchedule(req);
+  } catch (error) {
+    signal?.throwIfAborted();
     return {
-      ...localFallback,
-      warning: `大模型调用失败（${err instanceof Error ? err.message : "接口异常"}），已自动使用本地智能排程引擎生成。`,
+      ...buildLocalDailySchedule(req),
+      warning: "大模型排程未能完成（" + redactCredentialText(error instanceof Error ? error.message : "接口异常", [aiConfig.apiKey]) +
+        "），已使用本地智能排程。",
     };
   }
 }

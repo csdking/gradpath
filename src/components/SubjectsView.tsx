@@ -1,5 +1,9 @@
+import { ExamLedgerPanel } from "./ExamLedgerPanel";
+import type { LedgerDraft } from "../utils/examLedgerEditing";
+import { getLatestValidRetestScore } from "../db/studySeed";
+import { renameSubjectTopic } from "../utils/subjectTopics";
+import { type ExamScoreRecord } from "../utils/examScoreLedger";
 import {
-  Award,
   BookOpen,
   CheckCircle2,
   Circle,
@@ -12,29 +16,38 @@ import {
   Search,
   Target,
   Trash2,
-  TrendingUp,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { generateId } from "../db/storage";
-import { getTodayStr } from "../db/studySeed";
-import { useModalEscape } from "../hooks/useModalEscape";
+import { isTopModal, useModalEscape } from "../hooks/useModalEscape";
 import {
   STUDY_STAGES,
   SUBJECT_CATEGORIES,
   type ActiveGoalLink,
-  type MockExamRecord,
   type StudyStage,
   type SubjectCategory,
   type SubjectItem,
+  type StudyState,
   type TopicStatus,
 } from "../types/study";
-import type { University } from "../types/university";
+import type { Major, University } from "../types/university";
+import { buildTopicPractice } from "../utils/multiRoundPractice";
 
 interface SubjectsViewProps {
   subjects: SubjectItem[];
+  practiceData: Pick<StudyState, "questionBanks" | "questionAttempts" | "mistakes">;
+  onStartTopicPractice: (subjectId: string, topicId: string) => void;
+  archivedSubjects?: SubjectItem[];
+  examScores: ExamScoreRecord[];
+  openLedger?: boolean;
+  onLedgerOpened?: () => void;
   universities: University[];
   activeGoal?: ActiveGoalLink | null;
+  planBusy: boolean;
+  onSaveLedgerEntry: (draft: LedgerDraft, editingKey?: string) => Promise<void>;
+  onDeleteLedgerEntry: (record: ExamScoreRecord) => void;
+  onSyncTargetSubjects: (major: Major, university: University) => void;
   onChangeSubjects: (next: SubjectItem[], toastMsg?: string) => void;
   onRequestDeleteSubject: (subject: SubjectItem) => void;
   onSearchSubjectResources?: (subjectQuery: string, schoolName?: string) => void;
@@ -78,31 +91,37 @@ function calcMasteryPct(subject: SubjectItem): number {
   return Math.round((mastered / subject.topics.length) * 100);
 }
 
-function splitSubjectCodeAndName(raw: string, fallbackCode: string): { code: string; name: string } {
-  const trimmed = raw.trim();
-  const match = trimmed.match(/^([A-Za-z0-9]{3,5})\s+(.+)$/);
-  if (match) {
-    return { code: match[1], name: match[2].trim() };
-  }
-  return { code: fallbackCode, name: trimmed || "未命名科目" };
-}
+
 
 export function SubjectsView({
   subjects,
+  practiceData,
+  onStartTopicPractice,
+  archivedSubjects,
+  examScores,
+  openLedger,
+  onLedgerOpened,
   universities,
   activeGoal,
   onChangeSubjects,
+  planBusy,
+  onSyncTargetSubjects,
+  onSaveLedgerEntry,
+  onDeleteLedgerEntry,
   onRequestDeleteSubject,
   onSearchSubjectResources,
 }: SubjectsViewProps) {
+  const { questionAttempts, questionBanks, mistakes } = practiceData;
+  const practiceByTopic = useMemo(() => new Map(buildTopicPractice({ subjects, questionAttempts, questionBanks, mistakes })
+    .map((row) => [row.key, row])), [subjects, questionAttempts, questionBanks, mistakes]);
   const [selectedId, setSelectedId] = useState<string>(subjects[0]?.id ?? "");
+  const [topicRename, setTopicRename] = useState<{ subjectId: string; topicId: string; title: string } | null>(null);
   const [newTopicTitle, setNewTopicTitle] = useState("");
   const [newTopicNote, setNewTopicNote] = useState("");
   const [subjectModal, setSubjectModal] = useState<{
     open: boolean;
     editing?: SubjectItem;
   }>({ open: false });
-  const [mockModalOpen, setMockModalOpen] = useState(false);
 
   useEffect(() => {
     if (!subjects.some((s) => s.id === selectedId)) {
@@ -115,6 +134,10 @@ export function SubjectsView({
     [subjects, selectedId],
   );
 
+  useEffect(() => {
+    setTopicRename(null);
+  }, [activeSubject?.id]);
+
   const benchmarkOptions = useMemo(() => {
     const list: Array<{
       key: string;
@@ -125,10 +148,7 @@ export function SubjectsView({
     }> = [];
     for (const univ of universities) {
       for (const major of univ.majors) {
-        const latestStat =
-          major.stats.length > 0
-            ? [...major.stats].sort((a, b) => b.year - a.year)[0] ?? null
-            : null;
+        const latestStat = getLatestValidRetestScore(major.stats);
         list.push({
           key: `${univ.id}::${major.id}`,
           label: `${univ.shortName} · ${major.code} ${major.name}`,
@@ -179,7 +199,8 @@ export function SubjectsView({
     const masteredCount = allTopics.filter((t) => t.status === "mastered").length;
     const overallProgress =
       allTopics.length > 0 ? Math.round((masteredCount / allTopics.length) * 100) : 0;
-    const totalMocks = subjects.reduce((acc, s) => acc + s.mockExams.length, 0);
+    const activeIds = new Set(subjects.map((subject) => subject.id));
+    const totalMocks = examScores.filter((record) => record.subjectId && activeIds.has(record.subjectId)).length;
     return {
       totalTarget,
       totalFull,
@@ -188,7 +209,7 @@ export function SubjectsView({
       overallProgress,
       totalMocks,
     };
-  }, [subjects]);
+  }, [subjects, examScores]);
 
   const handleSyncFromTarget = () => {
     const major = primaryTargetInfo?.major;
@@ -197,42 +218,7 @@ export function SubjectsView({
       return;
     }
 
-    const candidates: Array<{ category: SubjectCategory; raw: string; full: number; defaultTarget: number; color: string }> = [
-      { category: "政治", raw: major.examPolitics, full: 100, defaultTarget: 72, color: "#e11d48" },
-      { category: "英语", raw: major.examEnglish, full: 100, defaultTarget: 78, color: "#0284c7" },
-      { category: "数学", raw: major.examMath, full: 150, defaultTarget: 125, color: "#4f46e5" },
-      { category: "专业课", raw: major.examMajor, full: 150, defaultTarget: 115, color: "#059669" },
-    ];
-
-    const updated = [...subjects];
-    candidates.forEach((cand, idx) => {
-      const parsed = splitSubjectCodeAndName(cand.raw, `0${idx + 1}`);
-      const existIdx = updated.findIndex((s) => s.category === cand.category);
-      if (existIdx >= 0) {
-        updated[existIdx] = {
-          ...updated[existIdx],
-          code: parsed.code,
-          name: parsed.name,
-        };
-      } else {
-        updated.push({
-          id: generateId("sub"),
-          code: parsed.code,
-          name: parsed.name,
-          category: cand.category,
-          fullScore: cand.full,
-          targetScore: cand.defaultTarget,
-          stage: "基础",
-          color: cand.color,
-          topics: [],
-          mockExams: [],
-        });
-      }
-    });
-    onChangeSubjects(
-      updated,
-      `已同步「${primaryTargetInfo.univ.name} · ${major.name}」的初试科目`,
-    );
+    onSyncTargetSubjects(major, primaryTargetInfo.univ);
   };
 
   const handleChangeStage = (subjectId: string, stage: StudyStage) => {
@@ -277,38 +263,25 @@ export function SubjectsView({
     onChangeSubjects(next, "已添加章节知识点");
   };
 
+  const handleRenameTopic = (event: React.SyntheticEvent) => {
+    event.preventDefault();
+    const title = topicRename?.title.trim();
+    if (!topicRename || !title || activeSubject?.id !== topicRename.subjectId) return;
+    const renamed = renameSubjectTopic(activeSubject, topicRename.topicId, title);
+    setTopicRename(null);
+    if (renamed === activeSubject) return;
+    const next = subjects.map((subject) => subject.id === activeSubject.id ? renamed : subject);
+    onChangeSubjects(next, "已重命名章节");
+  };
+
   const handleDeleteTopic = (subjectId: string, topicId: string) => {
+    if (topicRename?.subjectId === subjectId && topicRename.topicId === topicId) setTopicRename(null);
     const next = subjects.map((s) =>
       s.id === subjectId
         ? { ...s, topics: s.topics.filter((t) => t.id !== topicId) }
         : s,
     );
     onChangeSubjects(next, "已删除知识点");
-  };
-
-  const sortedMockExams = useMemo(() => {
-    if (!activeSubject) return [];
-    return [...activeSubject.mockExams].sort((a, b) => b.date.localeCompare(a.date));
-  }, [activeSubject]);
-
-  const handleAddMockExam = (record: MockExamRecord) => {
-    if (!activeSubject) return;
-    const next = subjects.map((s) =>
-      s.id === activeSubject.id
-        ? { ...s, mockExams: [record, ...s.mockExams] }
-        : s,
-    );
-    setMockModalOpen(false);
-    onChangeSubjects(next, `已记录模考成绩：${record.score} 分`);
-  };
-
-  const handleDeleteMockExam = (subjectId: string, mockId: string) => {
-    const next = subjects.map((s) =>
-      s.id === subjectId
-        ? { ...s, mockExams: s.mockExams.filter((m) => m.id !== mockId) }
-        : s,
-    );
-    onChangeSubjects(next, "已删除模考记录");
   };
 
   const lineDiff =
@@ -332,11 +305,12 @@ export function SubjectsView({
           {primaryTargetInfo?.major && (
             <button
               type="button"
+              disabled={planBusy}
               onClick={handleSyncFromTarget}
               className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              同步「{primaryTargetInfo.univ.shortName}」初试科目
+              {planBusy ? "正在同步初试科目…" : `同步「${primaryTargetInfo.univ.shortName}」初试科目`}
             </button>
           )}
           <button
@@ -456,12 +430,15 @@ export function SubjectsView({
             {subjects.map((sub) => {
               const active = activeSubject?.id === sub.id;
               const pct = calcMasteryPct(sub);
-              const latestMock = sub.mockExams[0];
+              const latestMock = examScores.find((record) => record.subjectId === sub.id);
               return (
                 <button
                   key={sub.id}
                   type="button"
-                  onClick={() => setSelectedId(sub.id)}
+                  onClick={() => {
+                    if (!active) setTopicRename(null);
+                    setSelectedId(sub.id);
+                  }}
                   className={`w-full rounded-2xl border p-4 text-left transition ${
                     active
                       ? "border-indigo-500 bg-white shadow-sm ring-2 ring-indigo-100"
@@ -606,8 +583,10 @@ export function SubjectsView({
                     </div>
                   ) : (
                     activeSubject.topics.map((topic) => {
+                      const practice = practiceByTopic.get(JSON.stringify([activeSubject.id, topic.id]));
                       const meta = TOPIC_STATUS_META[topic.status];
                       const StatusIcon = meta.icon;
+                      const editing = topicRename?.subjectId === activeSubject.id && topicRename.topicId === topic.id;
                       return (
                         <div
                           key={topic.id}
@@ -623,21 +602,70 @@ export function SubjectsView({
                               {meta.label}
                             </button>
                             <div className="min-w-0">
-                              <div
-                                className={`truncate text-sm font-medium ${
-                                  topic.status === "mastered"
-                                    ? "text-slate-500 line-through"
-                                    : "text-slate-800"
-                                }`}
-                              >
-                                {topic.title}
-                              </div>
+                              {editing ? (
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    autoFocus
+                                    required
+                                    aria-label="章节名称"
+                                    value={topicRename.title}
+                                    onChange={(event) => {
+                                      const title = event.target.value;
+                                      setTopicRename((previous) => previous && { ...previous, title });
+                                    }}
+                                    onKeyDown={(event) => {
+                                      if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                                        return;
+                                      }
+                                      if (event.key === "Enter") {
+                                        event.preventDefault();
+                                        handleRenameTopic(event);
+                                      }
+                                      if (event.key === "Escape") {
+                                        event.preventDefault();
+                                        setTopicRename(null);
+                                      }
+                                    }}
+                                    className="min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-sm text-slate-900"
+                                  />
+                                  <button type="button" onClick={handleRenameTopic} disabled={!topicRename.title.trim()} className="text-xs font-semibold text-indigo-700 disabled:opacity-50">
+                                    保存
+                                  </button>
+                                  <button type="button" onClick={() => setTopicRename(null)} className="text-xs text-slate-600">
+                                    取消
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  title="重命名章节"
+                                  aria-label={`重命名章节 ${topic.title}`}
+                                  onClick={() => setTopicRename({ subjectId: activeSubject.id, topicId: topic.id, title: topic.title })}
+                                  className={`flex max-w-full items-center gap-1.5 text-left text-sm font-medium hover:text-indigo-700 ${
+                                    topic.status === "mastered" ? "text-slate-500 line-through" : "text-slate-800"
+                                  }`}
+                                >
+                                  <span className="truncate">{topic.title}</span>
+                                  <Edit3 className="h-3.5 w-3.5 shrink-0" />
+                                </button>
+                              )}
                               {topic.note && (
                                 <div className="truncate text-xs text-slate-400">{topic.note}</div>
                               )}
+                              {practice && practice.light !== "none" && <p className={`mt-1 text-xs font-medium ${
+                                { red: "text-rose-700", yellow: "text-amber-800", green: "text-emerald-700" }[practice.light]}`}>
+                                {{ red: "红灯", yellow: "黄灯", green: "绿灯" }[practice.light]} ·
+                                {practice.accuracy === null ? " 暂无作答" : ` 正确率 ${Math.round(practice.accuracy * 100)}%`}
+                                {` · 待攻克 ${practice.unmastered} 张`}
+                              </p>}
                             </div>
                           </div>
 
+                          {practice && (practice.light === "red" || practice.light === "yellow") &&
+                            <button type="button" onClick={() => onStartTopicPractice(activeSubject.id, topic.id)}
+                              className="rounded-lg border border-indigo-200 px-2.5 py-1.5 text-xs font-semibold text-indigo-700">
+                              15 分钟定向补漏小卷
+                            </button>}
                           <button
                             type="button"
                             onClick={() => handleDeleteTopic(activeSubject.id, topic.id)}
@@ -678,126 +706,22 @@ export function SubjectsView({
                 </form>
               </div>
 
-              {/* 真题与模考成绩记录 */}
-              <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <TrendingUp className="h-4 w-4 text-indigo-600" />
-                    <h3 className="text-base font-bold text-slate-900">真题与模拟考成绩台账</h3>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setMockModalOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    记录模考成绩
-                  </button>
-                </div>
-
-                {activeSubject.mockExams.length === 0 ? (
-                  <div className="mt-4 rounded-xl border border-dashed border-slate-200 py-8 text-center text-xs text-slate-400">
-                    暂无真题或模拟考记录，点击右上角「记录模考成绩」开始跟踪成绩曲线。
-                  </div>
-                ) : (
-                  <>
-                    {/* 平均分/最高分汇总 */}
-                    <div className="mt-3 grid grid-cols-3 gap-3">
-                      {(() => {
-                        const scores = activeSubject.mockExams.map((m) => m.score);
-                        const avg = Math.round(
-                          scores.reduce((a, b) => a + b, 0) / scores.length,
-                        );
-                        const max = Math.max(...scores);
-                        return (
-                          <>
-                            <div className="rounded-xl bg-slate-50 p-3">
-                              <div className="text-[11px] text-slate-500">模考平均分</div>
-                              <div className="mt-0.5 text-lg font-bold text-slate-900">
-                                {avg} 分
-                              </div>
-                            </div>
-                            <div className="rounded-xl bg-slate-50 p-3">
-                              <div className="text-[11px] text-slate-500">历史最高分</div>
-                              <div className="mt-0.5 text-lg font-bold text-emerald-700">
-                                {max} 分
-                              </div>
-                            </div>
-                            <div className="rounded-xl bg-slate-50 p-3">
-                              <div className="text-[11px] text-slate-500">距目标分差值</div>
-                              <div className="mt-0.5 flex items-center gap-1 text-lg font-bold text-indigo-700">
-                                <Award className="h-4 w-4" />
-                                {avg - activeSubject.targetScore >= 0
-                                  ? `+${avg - activeSubject.targetScore}`
-                                  : avg - activeSubject.targetScore}{" "}
-                                分
-                              </div>
-                            </div>
-                          </>
-                        );
-                      })()}
-                    </div>
-
-                    <div className="mt-4 space-y-2.5">
-                      {sortedMockExams.map((m) => {
-                        const pct = Math.min(100, Math.round((m.score / m.fullScore) * 100));
-                        const reached = m.score >= activeSubject.targetScore;
-                        return (
-                          <div
-                            key={m.id}
-                            className="rounded-xl border border-slate-100 bg-slate-50/70 p-3.5"
-                          >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
-                                <span className="text-sm font-semibold text-slate-900">
-                                  {m.title}
-                                </span>
-                                <span className="rounded bg-white px-2 py-0.5 text-[11px] text-slate-500">
-                                  {m.date} · 用时 {m.durationMin} 分钟
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-2.5">
-                                <span
-                                  className={`rounded-lg px-2.5 py-0.5 text-xs font-bold ${
-                                    reached
-                                      ? "bg-emerald-50 text-emerald-700"
-                                      : "bg-indigo-50 text-indigo-700"
-                                  }`}
-                                >
-                                  {m.score} / {m.fullScore} 分
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteMockExam(activeSubject.id, m.id)}
-                                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </div>
-
-                            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                              <div
-                                className={`h-full rounded-full ${
-                                  reached ? "bg-emerald-500" : "bg-indigo-500"
-                                }`}
-                                style={{ width: `${pct}%` }}
-                              />
-                            </div>
-                            {m.note && (
-                              <div className="mt-2 text-xs text-slate-500">复盘：{m.note}</div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                )}
-              </div>
             </div>
           )}
         </div>
       )}
+
+      <ExamLedgerPanel
+        archivedSubjects={archivedSubjects}
+        subjects={subjects}
+        activeSubject={activeSubject}
+        openAll={openLedger}
+        onOpened={onLedgerOpened}
+        records={examScores}
+        blocked={planBusy}
+        onSave={onSaveLedgerEntry}
+        onDelete={onDeleteLedgerEntry}
+      />
 
       {/* 新增/编辑科目弹窗 */}
       {subjectModal.open && (
@@ -816,15 +740,6 @@ export function SubjectsView({
         />
       )}
 
-      {/* 新增真题模考成绩弹窗 */}
-      {mockModalOpen && activeSubject && (
-        <MockExamFormModal
-          subjectName={activeSubject.name}
-          defaultFullScore={activeSubject.fullScore}
-          onClose={() => setMockModalOpen(false)}
-          onSave={handleAddMockExam}
-        />
-      )}
     </div>
   );
 }
@@ -838,7 +753,8 @@ function SubjectFormModal({
   onClose: () => void;
   onSave: (item: SubjectItem) => void;
 }) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
+  const submitted = useRef(false);
   const [code, setCode] = useState(initial?.code ?? "");
   const [name, setName] = useState(initial?.name ?? "");
   const [category, setCategory] = useState<SubjectCategory>(initial?.category ?? "专业课");
@@ -849,7 +765,9 @@ function SubjectFormModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitted.current || !isTopModal(layer)) return;
     if (!name.trim()) return;
+    submitted.current = true;
     onSave({
       id: initial?.id ?? generateId("sub"),
       code: code.trim() || "000",
@@ -869,12 +787,12 @@ function SubjectFormModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-labelledby="subject-form-title"
         className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-          <h3 className="text-base font-bold text-slate-900">
+          <h3 id="subject-form-title" className="text-base font-bold text-slate-900">
             {initial ? `编辑科目 · ${initial.name}` : "新增考试科目"}
           </h3>
           <button
@@ -986,153 +904,6 @@ function SubjectFormModal({
               className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
             >
               保存科目
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
-
-function MockExamFormModal({
-  subjectName,
-  defaultFullScore,
-  onClose,
-  onSave,
-}: {
-  subjectName: string;
-  defaultFullScore: number;
-  onClose: () => void;
-  onSave: (record: MockExamRecord) => void;
-}) {
-  useModalEscape(onClose);
-  const [title, setTitle] = useState("");
-  const [score, setScore] = useState("");
-  const [fullScore, setFullScore] = useState(String(defaultFullScore));
-  const [durationMin, setDurationMin] = useState("170");
-  const [date, setDate] = useState(getTodayStr());
-  const [note, setNote] = useState("");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    if (!title.trim() || !score.trim()) return;
-    const parsedFull = Math.max(10, Number.parseFloat(fullScore) || defaultFullScore);
-    const parsedScore = Number.parseFloat(score);
-    if (Number.isNaN(parsedScore) || parsedScore < 0 || parsedScore > parsedFull) {
-      setErrorMsg(`实得分数必须在 0 ～ ${parsedFull} 分之间`);
-      return;
-    }
-    onSave({
-      id: generateId("mock"),
-      title: title.trim(),
-      score: parsedScore,
-      fullScore: parsedFull,
-      durationMin: Math.max(1, Number.parseInt(durationMin, 10) || 120),
-      date: date || getTodayStr(),
-      note: note.trim(),
-    });
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-          <h3 className="text-base font-bold text-slate-900">记录模考成绩 · {subjectName}</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-        <form onSubmit={handleSubmit} className="space-y-3.5 px-6 py-5">
-          <div>
-            <label className="text-xs font-medium text-slate-700">试卷名称 *</label>
-            <input
-              required
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="例如：2025年真题自测 / 张宇四套卷第1套"
-              className={inputCls}
-            />
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="text-xs font-medium text-slate-700">实得分数 *</label>
-              <input
-                type="number"
-                step="0.5"
-                required
-                value={score}
-                onChange={(e) => setScore(e.target.value)}
-                placeholder="120"
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-slate-700">满分</label>
-              <input
-                type="number"
-                value={fullScore}
-                onChange={(e) => setFullScore(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-slate-700">用时(分)</label>
-              <input
-                type="number"
-                value={durationMin}
-                onChange={(e) => setDurationMin(e.target.value)}
-                className={inputCls}
-              />
-            </div>
-          </div>
-          <div>
-            <label className="text-xs font-medium text-slate-700">模考日期</label>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className={inputCls}
-            />
-          </div>
-          <div>
-            <label className="text-xs font-medium text-slate-700">复盘总结</label>
-            <input
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              placeholder="记录丢分知识点或时间分配问题..."
-              className={inputCls}
-            />
-          </div>
-          {errorMsg && (
-            <p className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-600">
-              {errorMsg}
-            </p>
-          )}
-          <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              取消
-            </button>
-            <button
-              type="submit"
-              className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
-            >
-              保存成绩
             </button>
           </div>
         </form>

@@ -1,3 +1,9 @@
+import { nativeSaveFile } from "./nativeSaveFile";
+import { invoke } from "@tauri-apps/api/core";
+import { isTauriRuntime } from "./runtimeHttp";
+import { resolveImage } from "./mediaStore";
+import { escapeHtml, splitMathText } from "./mathText";
+import { loadMathRenderer } from "./loadMathRenderer";
 import type { BankQuestion, QuestionType } from "../types/questionBank";
 
 export interface ExamPaperPdfOptions {
@@ -10,7 +16,6 @@ export interface ExamPaperPdfOptions {
   subtitleNote?: string;
 }
 
-export type ExamPaperPrintOptions = ExamPaperPdfOptions;
 
 const A4_PX_W = 1240;
 const A4_PX_H = 1754;
@@ -31,10 +36,140 @@ const SECTION_META: Array<{ type: QuestionType; label: string }> = [
 
 const CN_NUMERALS = ["一", "二", "三", "四"];
 
-function isSafeImageDataUrl(url?: string): url is string {
-  return Boolean(
-    url && /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(url),
-  );
+export type ExamExportFormat = "print" | "html" | "canvas";
+
+export const EXAM_EXPORT_LABELS: Record<ExamExportFormat, string> = {
+  print: "打印 / 另存矢量 PDF",
+  html: "保存 HTML",
+  canvas: "导出图像 PDF",
+};
+
+const PRINT_CSS = `
+@page{size:A4;margin:16mm}
+*{box-sizing:border-box}
+body{margin:16mm auto;max-width:178mm;padding:0 3mm;color:#111;background:#fff;
+font:11pt/1.55 "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif}
+header{text-align:center;border-bottom:1px solid #555;padding-bottom:5mm;margin-bottom:6mm}
+h1{font-size:20pt;margin:1mm 0}h2{font-size:13pt;border-bottom:1px solid #aaa;padding-bottom:1mm;break-after:avoid}
+h3{font-size:11pt;margin:0;break-after:avoid}p{margin:0 0 2mm}p,li{orphans:2;widows:2}
+.exam-text{white-space:pre-wrap;overflow-wrap:anywhere}.meta{font-size:9pt;color:#444}.question{margin:0 0 5mm}
+.options{margin:0 0 2mm;padding-left:6mm}figure{margin:2mm 0;break-inside:avoid}
+img{display:block;max-width:100%;max-height:160mm;object-fit:contain}
+.response{list-style:none;padding:0;margin:2mm 0;break-inside:avoid}
+.response li{min-height:8mm;border-bottom:1px solid #999}
+.answers{break-before:page;page-break-before:always}.katex{white-space:normal}
+@media print{body{max-width:none;margin:0;padding:0}}
+`;
+
+function examFileName(title: string, extension: "pdf" | "html") {
+  const name = (title || "模拟试卷").replace(/[^\w\u4e00-\u9fa5-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 120);
+  return `${name || "gradpath-exam"}.${extension}`;
+}
+
+export async function buildExamPaperHtml(questions: BankQuestion[], options: ExamPaperPdfOptions): Promise<string> {
+  if (!questions.length) throw new Error("当前试卷没有可导出的题目。");
+  const groups = SECTION_META.map((meta) => ({
+    ...meta,
+    items: questions.filter((question) => question.type === meta.type),
+  })).filter((group) => group.items.length > 0);
+  const scores = distributeSectionPoints(groups, options.fullScore);
+  const tokens = new Map<string, ReturnType<typeof splitMathText>>();
+  const inspect = (value?: string) => {
+    if (value && !tokens.has(value)) tokens.set(value, splitMathText(value));
+  };
+  inspect(options.title);
+  inspect(options.subtitleNote);
+  for (const question of questions) {
+    inspect(question.stem);
+    question.options?.forEach(inspect);
+    if (options.includeAnswersSection) {
+      inspect(question.answer);
+      inspect(question.analysis);
+    }
+  }
+  const needsMath = Array.from(tokens.values()).some((parts) => parts.some((part) => "formula" in part));
+  const renderer = needsMath ? await loadMathRenderer() : undefined;
+  let usedMath = false;
+  const format = (value = "") => (tokens.get(value) ?? splitMathText(value)).map((part) => {
+    if ("text" in part) return escapeHtml(part.text);
+    const formula = renderer?.renderFormula(part);
+    usedMath ||= Boolean(formula);
+    return formula ?? escapeHtml(part.raw);
+  }).join("");
+  let number = 0;
+  const answers: string[] = [];
+  const sections: string[] = [];
+  const images = new Map<string, string>();
+  for (const [index, group] of groups.entries()) {
+    const items: string[] = [];
+    const points = scores.get(group.type);
+    for (const question of group.items) {
+      const n = ++number;
+      let figure = "";
+      if (question.imageDataUrl) {
+        const source = question.imageDataUrl;
+        const image = images.get(source) ?? await resolveImage(source, true);
+        images.set(source, image);
+        figure = `<figure><img src="${escapeHtml(image)}" alt="第 ${n} 题原图"></figure>`;
+      }
+      const choices = question.options?.length ? `<ol class="options exam-text" type="A">${question.options.map((choice) =>
+        `<li>${format(choice.replace(/^[A-Z][.．、)）]\s*/iu, ""))}</li>`).join("")}</ol>` : "";
+      const writing = question.type === "short" && options.includeShortAnswerLines !== false
+        ? `<ul class="response" aria-label="手写作答区">${"<li></li>".repeat(5)}</ul>` : "";
+      const label = [question.chapter, question.sourceRef].filter(Boolean).join(" · ");
+      items.push(`<article class="question"><h3 class="exam-text">${n}. ${format(question.stem)}</h3>${figure}${choices}${writing}${label ? `<p class="meta">${escapeHtml(label)}</p>` : ""}</article>`);
+      if (options.includeAnswersSection) {
+        answers.push(`<article class="question"><h3>第 ${n} 题</h3><p class="exam-text">参考答案：${format(question.answer)}</p>${question.analysis ? `<p class="exam-text">${format(question.analysis)}</p>` : ""}</article>`);
+      }
+    }
+    sections.push(`<section><h2>${CN_NUMERALS[index]}、${group.label} · ${group.items.length} 题${points ? ` · 参考 ${points.sectionTotal} 分` : ""}</h2>${items.join("")}</section>`);
+  }
+  const title = options.title || "模拟试卷";
+  const heading = format(title);
+  const note = options.subtitleNote ? `<p class="meta exam-text">${format(options.subtitleNote)}</p>` : "";
+  const styles = usedMath ? await import("./examMathCss").then((module) => module.getExamMathCss()) : "";
+  const answerPage = answers.length ? `<section class="answers"><h2>参考答案与解析</h2>${answers.join("")}</section>` : "";
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'">
+<title>${escapeHtml(title)}</title><style>${styles}${PRINT_CSS}</style></head><body>
+<header><p class="meta">研路 GradPath · 笔试试卷</p><h1 class="exam-text">${heading}</h1>
+<p>${escapeHtml(options.subjectLabel)} · ${escapeHtml(String(options.durationMinutes))} 分钟 · 满分 ${escapeHtml(String(options.fullScore))} 分</p>${note}
+<p class="meta">姓名 ____________________　日期 ____________________</p></header>${sections.join("")}${answerPage}</body></html>`;
+}
+
+export async function exportExamPaper(questions: BankQuestion[], options: ExamPaperPdfOptions, format: ExamExportFormat) {
+  if (format === "canvas") return exportExamPaperPdf(questions, options);
+  const desktop = isTauriRuntime();
+  // The browser must open this during the initiating click to preserve popup permission.
+  const preview = format === "print" && !desktop ? window.open("about:blank", "_blank") : null;
+  if (format === "print" && !desktop && !preview) throw new Error("请允许弹出试卷打印窗口后重试");
+  try {
+    if (preview) preview.opener = null;
+    const html = await buildExamPaperHtml(questions, options);
+    if (format === "html") {
+      const saved = await nativeSaveFile(examFileName(options.title, "html"), html);
+      return saved.status === "cancelled" ? { ok: false, message: "已取消保存 HTML" } :
+        { ok: true, message: `已导出自包含试卷「${saved.fileName}」` };
+    }
+    if (desktop) {
+      await invoke("print_exam_paper", new TextEncoder().encode(html));
+    } else if (preview && !preview.closed) {
+      const doc = preview.document;
+      doc.open();
+      doc.write(html);
+      doc.close();
+      await Promise.all([doc.fonts.ready, ...Array.from(doc.images, (image) => image.decode())]);
+      if (preview.closed) return { ok: false, message: "已关闭打印窗口" };
+      preview.focus();
+      preview.print();
+    } else {
+      return { ok: false, message: "已关闭打印窗口" };
+    }
+    return { ok: true, message: "已打开系统打印，可选择另存为 PDF" };
+  } catch (error) {
+    preview?.close();
+    throw error;
+  }
 }
 
 function loadSafeImage(src: string): Promise<HTMLImageElement | null> {
@@ -99,7 +234,7 @@ function distributeSectionPoints(
   return result;
 }
 
-function wrapTextLines(
+export function wrapTextLines(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
@@ -115,13 +250,22 @@ function wrapTextLines(
       continue;
     }
     let current = "";
-    for (const ch of para) {
-      const next = current + ch;
-      if (ctx.measureText(next).width > maxWidth && current.length > 0) {
-        lines.push(current);
-        current = ch;
-      } else {
-        current = next;
+    for (const word of para.match(/[\p{Script=Latin}\p{M}\p{Nd}]+(?:[.'’-][\p{Script=Latin}\p{M}\p{Nd}]+)*|[^]/gu) ?? []) {
+      if (current && ctx.measureText(current + word).width > maxWidth) {
+        lines.push(current.trimEnd());
+        current = "";
+      }
+      if (!current && /^\s+$/.test(word)) continue;
+      if (ctx.measureText(word).width <= maxWidth) {
+        current += word;
+        continue;
+      }
+      for (const char of word) {
+        if (current && ctx.measureText(current + char).width > maxWidth) {
+          lines.push(current);
+          current = "";
+        }
+        current += char;
       }
     }
     if (current) lines.push(current);
@@ -278,6 +422,7 @@ export async function exportExamPaperPdf(
   options: ExamPaperPdfOptions,
 ): Promise<{
   ok: boolean;
+  cancelled?: boolean;
   pageCount: number;
   fileName: string;
   message: string;
@@ -311,9 +456,10 @@ export async function exportExamPaperPdf(
     const imageMap = new Map<string, HTMLImageElement>();
     await Promise.all(
       questions.map(async (q) => {
-        if (isSafeImageDataUrl(q.imageDataUrl)) {
-          const loaded = await loadSafeImage(q.imageDataUrl);
-          if (loaded) imageMap.set(q.id, loaded);
+        if (q.imageDataUrl) {
+          const loaded = await loadSafeImage(await resolveImage(q.imageDataUrl, true));
+          if (!loaded) throw new Error("试卷原题图片无法读取");
+          imageMap.set(q.id, loaded);
         }
       }),
     );
@@ -655,22 +801,11 @@ export async function exportExamPaperPdf(
     );
 
     const pdfBytes = assembleJpegPagesToPdfBytes(jpegPages);
-    const safeCopy = new Uint8Array(pdfBytes);
-    const blob = new Blob([safeCopy], { type: "application/pdf" });
-    const url = URL.createObjectURL(blob);
-
-    const safeName = (options.title || "模拟试卷")
-      .replace(/[^\w\u4e00-\u9fa5-]+/g, "_")
-      .replace(/^_+|_+$/g, "");
-    const fileName = `${safeName || "gradpath-exam"}.pdf`;
-
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    const saved = await nativeSaveFile(examFileName(options.title, "pdf"), new Uint8Array(pdfBytes));
+    if (saved.status === "cancelled") {
+      return { ok: false, cancelled: true, pageCount: 0, fileName: "", message: "已取消保存 PDF" };
+    }
+    const { fileName } = saved;
 
     return {
       ok: true,
@@ -683,7 +818,7 @@ export async function exportExamPaperPdf(
       ok: false,
       pageCount: 0,
       fileName: "",
-      message: `导出 PDF 失败：${err instanceof Error ? err.message : "请重试"}`,
+      message: `导出 PDF 失败：${err instanceof Error ? err.message : typeof err === "string" ? err : "请重试"}`,
     };
   }
 }

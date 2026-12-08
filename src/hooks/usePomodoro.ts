@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { claimCompletedPomodoro, getPomodoroSecondsLeft, type FocusBlockBinding } from "../utils/focusSession";
 import type { SubjectCategory } from "../types/study";
 import {
   loadPomodoroAlertPrefs,
@@ -39,113 +40,150 @@ export interface PomodoroController {
   reset: () => void;
   selectPreset: (key: PomodoroPresetKey) => void;
   setFocusSubject: (subject: SubjectCategory) => void;
-  startForSubject: (subject: SubjectCategory, suggestedMinutes?: number) => void;
+  binding: FocusBlockBinding | undefined;
+  clearBinding: () => void;
+  updateBinding: (binding: FocusBlockBinding) => void;
+  startForSubject: (subject: SubjectCategory, suggestedMinutes?: number, binding?: FocusBlockBinding) => void;
   recordNow: () => void;
 }
 
-export function usePomodoro(onCompleteFocus: (minutes: number) => void): PomodoroController {
+export function usePomodoro(
+  onCompleteFocus: (minutes: number, subject: SubjectCategory, binding?: FocusBlockBinding) => void,
+): PomodoroController {
   const [presetKey, setPresetKey] = useState<PomodoroPresetKey>("focus25");
-  const currentPreset = useMemo(
-    () => POMODORO_PRESETS.find((p) => p.key === presetKey) ?? POMODORO_PRESETS[0],
-    [presetKey],
-  );
+  const currentPreset = POMODORO_PRESETS.find((p) => p.key === presetKey) ?? POMODORO_PRESETS[0];
   const [secondsLeft, setSecondsLeft] = useState(currentPreset.minutes * 60);
-  const [running, setRunning] = useState(false);
-  const [focusSubject, setFocusSubject] = useState<SubjectCategory>("专业课");
-  const [alertPrefs, setAlertPrefs] = useState(() => loadPomodoroAlertPrefs());
+  const [session, setSession] = useState<{ endAt: number } | null>(null);
+  const activeSession = useRef(session);
+  const pausedRemainingMs = useRef<number | null>(null);
+  const [paused, setPaused] = useState(false);
+  const running = session !== null;
+  const [focusSubject, setSubject] = useState<SubjectCategory>("专业课");
+  const [binding, setBinding] = useState<FocusBlockBinding>();
+  const bindingRef = useRef<FocusBlockBinding | undefined>(undefined);
+  const updateBinding = useCallback((next?: FocusBlockBinding) => {
+    bindingRef.current = next;
+    setBinding(next);
+  }, []);
+  const clearBinding = useCallback(() => updateBinding(), [updateBinding]);
+  const [alertPrefs, setAlertPrefs] = useState(loadPomodoroAlertPrefs);
+
+  const stop = useCallback((remaining: number, pausedMs: number | null = null) => {
+    activeSession.current = null;
+    pausedRemainingMs.current = pausedMs;
+    setSession(null);
+    setPaused(pausedMs !== null);
+    setSecondsLeft(remaining);
+  }, []);
+
+  const start = (remainingMs: number) => {
+    const next = { endAt: Date.now() + remainingMs };
+    activeSession.current = next;
+    pausedRemainingMs.current = null;
+    setSession(next);
+    setPaused(false);
+    setSecondsLeft(Math.ceil(remainingMs / 1000));
+    if (alertPrefs.desktopNotifyEnabled) void requestNotificationPermissionIfNeeded();
+  };
+
+  const complete = useCallback((ending: { endAt: number }, now: number) => {
+    if (!claimCompletedPomodoro(activeSession, ending, now)) return;
+    const completedBinding = bindingRef.current;
+    stop(currentPreset.minutes * 60);
+    clearBinding();
+    const isBreak = currentPreset.key === "break5";
+    if (!isBreak) onCompleteFocus(currentPreset.minutes, focusSubject, completedBinding);
+    if (alertPrefs.soundEnabled) playPomodoroChime(isBreak);
+    if (alertPrefs.desktopNotifyEnabled) {
+      sendPomodoroNotification(
+        isBreak ? "休息结束" : `番茄专注完成（${currentPreset.minutes} 分钟）`,
+        isBreak
+          ? "休息时间到，准备进入下一轮高效复习！"
+          : `已完成「${focusSubject}」${currentPreset.minutes} 分钟专注，记得适度休息。`,
+      );
+    }
+  }, [alertPrefs, clearBinding, currentPreset, focusSubject, onCompleteFocus, stop]);
 
   useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          setRunning(false);
-          const isBreak = currentPreset.key === "break5";
-          if (!isBreak) {
-            onCompleteFocus(currentPreset.minutes);
-          }
-          if (alertPrefs.soundEnabled) {
-            playPomodoroChime(isBreak);
-          }
-          if (alertPrefs.desktopNotifyEnabled) {
-            sendPomodoroNotification(
-              isBreak ? "休息结束" : `番茄专注完成（${currentPreset.minutes} 分钟）`,
-              isBreak
-                ? "休息时间到，准备进入下一轮高效复习！"
-                : `已完成「${focusSubject}」${currentPreset.minutes} 分钟专注，记得适度休息。`,
-            );
-          }
-          return currentPreset.minutes * 60;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [running, currentPreset, onCompleteFocus, alertPrefs, focusSubject]);
+    if (!session) return;
+    const tick = () => {
+      if (activeSession.current !== session) return;
+      const now = Date.now();
+      const remaining = getPomodoroSecondsLeft(session.endAt, now);
+      if (remaining === 0) complete(session, now);
+      else setSecondsLeft(remaining);
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", tick);
+    window.addEventListener("focus", tick);
+    window.addEventListener("pageshow", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+      window.removeEventListener("focus", tick);
+      window.removeEventListener("pageshow", tick);
+    };
+  }, [session, complete]);
 
-  const toggleRunning = useCallback(() => {
-    setRunning((r) => {
-      const next = !r;
-      if (next && alertPrefs.desktopNotifyEnabled) {
-        void requestNotificationPermissionIfNeeded();
-      }
-      return next;
-    });
-  }, [alertPrefs.desktopNotifyEnabled]);
-
-  const toggleSound = useCallback(() => {
-    setAlertPrefs((prev) => {
-      const next = { ...prev, soundEnabled: !prev.soundEnabled };
-      savePomodoroAlertPrefs(next);
-      if (next.soundEnabled) playPomodoroChime(false);
-      return next;
-    });
-  }, []);
-
-  const toggleDesktopNotify = useCallback(() => {
-    setAlertPrefs((prev) => {
-      const next = { ...prev, desktopNotifyEnabled: !prev.desktopNotifyEnabled };
-      savePomodoroAlertPrefs(next);
-      if (next.desktopNotifyEnabled) {
-        void requestNotificationPermissionIfNeeded();
-      }
-      return next;
-    });
-  }, []);
-
-  const testChime = useCallback(() => {
-    playPomodoroChime(false);
-  }, []);
-
-  const reset = useCallback(() => {
-    setRunning(false);
-    setSecondsLeft(currentPreset.minutes * 60);
-  }, [currentPreset]);
-
-  const selectPreset = useCallback((key: PomodoroPresetKey) => {
-    const target = POMODORO_PRESETS.find((p) => p.key === key) ?? POMODORO_PRESETS[0];
-    setRunning(false);
-    setPresetKey(key);
-    setSecondsLeft(target.minutes * 60);
-  }, []);
-
-  const recordNow = useCallback(() => {
-    if (currentPreset.key !== "break5") {
-      onCompleteFocus(currentPreset.minutes);
+  const toggleRunning = () => {
+    if (!activeSession.current) {
+      start(pausedRemainingMs.current ?? secondsLeft * 1000);
+      return;
     }
-  }, [currentPreset, onCompleteFocus]);
+    const ending = activeSession.current;
+    const now = Date.now();
+    const remaining = getPomodoroSecondsLeft(ending.endAt, now);
+    if (remaining === 0) complete(ending, now);
+    else stop(remaining, ending.endAt - now);
+  };
 
-  const startForSubject = useCallback((subject: SubjectCategory, suggestedMinutes = 25) => {
-    const key: PomodoroPresetKey = suggestedMinutes >= 45 ? "deep50" : "focus25";
+  const toggleSound = () => {
+    const next = { ...alertPrefs, soundEnabled: !alertPrefs.soundEnabled };
+    setAlertPrefs(next);
+    savePomodoroAlertPrefs(next);
+    if (next.soundEnabled) playPomodoroChime(false);
+  };
+
+  const toggleDesktopNotify = () => {
+    const next = { ...alertPrefs, desktopNotifyEnabled: !alertPrefs.desktopNotifyEnabled };
+    setAlertPrefs(next);
+    savePomodoroAlertPrefs(next);
+    if (next.desktopNotifyEnabled) void requestNotificationPermissionIfNeeded();
+  };
+
+  const testChime = () => playPomodoroChime(false);
+  const reset = () => {
+    stop(currentPreset.minutes * 60);
+    clearBinding();
+  };
+
+  const selectPreset = (key: PomodoroPresetKey) => {
     const target = POMODORO_PRESETS.find((p) => p.key === key) ?? POMODORO_PRESETS[0];
-    setFocusSubject(subject);
     setPresetKey(key);
-    setSecondsLeft(target.minutes * 60);
-    setRunning(true);
-  }, []);
+    stop(target.minutes * 60);
+    clearBinding();
+  };
+
+  const recordNow = () => {
+    if (currentPreset.key !== "break5") onCompleteFocus(currentPreset.minutes, focusSubject);
+  };
+
+  const setFocusSubject = (subject: SubjectCategory) => {
+    setSubject(subject);
+    clearBinding();
+  };
+
+  const startForSubject = (subject: SubjectCategory, suggestedMinutes = 25, nextBinding?: FocusBlockBinding) => {
+    const target = suggestedMinutes >= 45 ? POMODORO_PRESETS[1] : POMODORO_PRESETS[0];
+    setSubject(subject);
+    updateBinding(nextBinding);
+    setPresetKey(target.key);
+    start(target.minutes * 60_000);
+  };
 
   const totalPresetSeconds = currentPreset.minutes * 60;
-  const isDirty = running || secondsLeft < totalPresetSeconds;
+  const isDirty = running || paused;
   const elapsedPct = Math.round(((totalPresetSeconds - secondsLeft) / totalPresetSeconds) * 100);
 
   return {
@@ -165,6 +203,9 @@ export function usePomodoro(onCompleteFocus: (minutes: number) => void): Pomodor
     reset,
     selectPreset,
     setFocusSubject,
+    binding,
+    clearBinding,
+    updateBinding,
     startForSubject,
     recordNow,
   };

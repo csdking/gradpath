@@ -1,3 +1,6 @@
+import { directorySubTabForRequest } from "../utils/universityNavigation";
+import { OfficialPortalMenu } from "./OfficialPortalMenu";
+import { readBasicDirectoryCache, saveBasicDirectoryCache, type DirectorySubTab, type UnivFilterKey } from "../utils/basicDirectoryCache";
 import {
   ArrowUpRight,
   BookOpen,
@@ -16,7 +19,7 @@ import {
   Search,
   Sparkles,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import {
   CHINA_UNIVERSITY_CATALOG,
   type CatalogUniversityEntry,
@@ -25,7 +28,6 @@ import {
   DISCIPLINE_CATEGORIES,
   getMajorDirectoryStats,
   MAJOR_GROUP_DIRECTORY,
-  NATIONAL_EXAM_PORTALS,
   type MajorGroupEntry,
 } from "../db/majorDirectory";
 import { buildRecommendedMaterialsForMajor } from "../db/majorKnowledgeBase";
@@ -40,18 +42,21 @@ import {
   UNIVERSITY_TAGS,
   type DegreeType,
   type University,
-  type UniversityTag,
 } from "../types/university";
+import type { DirectorySearchRequest } from "../utils/commandPaletteDirectory";
 import { UniversityLogo } from "./UniversityLogo";
 
 interface BasicDirectoryViewProps {
   universities: University[];
+  searchRequest?: DirectorySearchRequest | null;
+  onSearchRequestApplied?: () => void;
   onSelectLocalUniversity: (universityId: string) => void;
   onAddCatalogUniversity: (entry: CatalogUniversityEntry) => void;
   onAddSchoolMajorToLocal?: (
     entry: CatalogUniversityEntry,
     record: SchoolMajorRecord,
   ) => void;
+  planBusy: boolean;
   onImportRecommendedMaterials?: (params: {
     majorQuery: string;
     degreeType?: DegreeType;
@@ -68,47 +73,61 @@ interface BasicDirectoryViewProps {
   onNotify: (msg: string) => void;
 }
 
-type DirectorySubTab = "universities" | "majors";
-type UnivFilterKey = "all" | "A区" | "B区" | UniversityTag;
-
 interface MergedSchoolRow {
   entry: CatalogUniversityEntry;
   localUniversity?: University;
   isCustomOnly: boolean;
 }
 
-interface DirectoryUiCache {
-  subTab: DirectorySubTab;
-  schoolQuery: string;
-  provinceFilter: string;
-  tagFilter: UnivFilterKey;
-  groupByProvince: boolean;
-  majorQuery: string;
-  disciplineFilter: string;
-  degreeFilter: "all" | DegreeType;
-  unifiedOnly: boolean;
-  collapsedGroups: Record<string, boolean>;
-}
-
-let lastDirectoryUiCache: DirectoryUiCache | null = null;
-
-/** 清空院校基础资料页的筛选/子栏内存现场 */
-export function clearBasicDirectoryCache(): void {
-  lastDirectoryUiCache = null;
+function ProvinceSchoolGroup({ province, rows, initiallyOpen, renderSchool }: {
+  province: string;
+  rows: MergedSchoolRow[];
+  initiallyOpen: boolean;
+  renderSchool: (row: MergedSchoolRow) => ReactNode;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(initiallyOpen);
+  const [limit, setLimit] = useState(12);
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-2">
+      <h3>
+        <button type="button" aria-expanded={open} aria-controls={id}
+          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm font-semibold text-slate-800 hover:bg-slate-50"
+          onClick={() => setOpen((previous) => !previous)}>
+          {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+          {province}
+          <span className="text-xs font-medium text-slate-500">{rows.length} 所</span>
+        </button>
+      </h3>
+      <div id={id} hidden={!open} className="space-y-2.5 px-1 py-2">
+        {open && rows.slice(0, limit).map(renderSchool)}
+        {open && rows.length > limit && (
+          <button type="button" onClick={() => setLimit((previous) => previous + 12)}
+            className="rounded-lg px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50">
+            再展示 {Math.min(12, rows.length - limit)} 所（已展示 {limit} / {rows.length}）
+          </button>
+        )}
+      </div>
+    </section>
+  );
 }
 
 export function BasicDirectoryView({
   universities,
+  searchRequest,
+  onSearchRequestApplied,
   onSelectLocalUniversity,
   onAddCatalogUniversity,
   onAddSchoolMajorToLocal,
+  planBusy,
   onImportRecommendedMaterials,
   onSearchResources,
   onUseMajorForProfile,
   onNotify,
 }: BasicDirectoryViewProps) {
+  const directoryCache = readBasicDirectoryCache();
   const [subTab, setSubTab] = useState<DirectorySubTab>(
-    lastDirectoryUiCache?.subTab ?? "universities",
+    directorySubTabForRequest(searchRequest?.tab, directoryCache?.subTab),
   );
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [expandedSchoolCodes, setExpandedSchoolCodes] = useState<Record<string, boolean>>({});
@@ -120,16 +139,16 @@ export function BasicDirectoryView({
 
   // 高校官网与代码库筛选状态
   const [schoolQuery, setSchoolQuery] = useState(
-    lastDirectoryUiCache?.schoolQuery ?? "",
+    directoryCache?.schoolQuery ?? "",
   );
   const [provinceFilter, setProvinceFilter] = useState<string>(
-    lastDirectoryUiCache?.provinceFilter ?? "all",
+    directoryCache?.provinceFilter ?? "all",
   );
   const [tagFilter, setTagFilter] = useState<UnivFilterKey>(
-    lastDirectoryUiCache?.tagFilter ?? "all",
+    directoryCache?.tagFilter ?? "all",
   );
   const [groupByProvince, setGroupByProvince] = useState(
-    lastDirectoryUiCache?.groupByProvince ?? false,
+    directoryCache?.groupByProvince ?? true,
   );
   const [visibleSchoolLimit, setVisibleSchoolLimit] = useState(36);
 
@@ -139,23 +158,41 @@ export function BasicDirectoryView({
 
   // 专业组与代码总表筛选状态
   const [majorQuery, setMajorQuery] = useState(
-    lastDirectoryUiCache?.majorQuery ?? "",
+    directoryCache?.majorQuery ?? "",
   );
   const [disciplineFilter, setDisciplineFilter] = useState<string>(
-    lastDirectoryUiCache?.disciplineFilter ?? "all",
+    directoryCache?.disciplineFilter ?? "all",
   );
   const [degreeFilter, setDegreeFilter] = useState<"all" | DegreeType>(
-    lastDirectoryUiCache?.degreeFilter ?? "all",
+    directoryCache?.degreeFilter ?? "all",
   );
   const [unifiedOnly, setUnifiedOnly] = useState(
-    lastDirectoryUiCache?.unifiedOnly ?? false,
+    directoryCache?.unifiedOnly ?? false,
   );
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(
-    lastDirectoryUiCache?.collapsedGroups ?? {},
+    directoryCache?.collapsedGroups ?? {},
   );
 
   useEffect(() => {
-    lastDirectoryUiCache = {
+    if (!searchRequest) return;
+    setSubTab(directorySubTabForRequest(searchRequest.tab));
+    if (searchRequest.tab === "universities") {
+      setSchoolQuery(searchRequest.query);
+      setProvinceFilter("all");
+      setTagFilter("all");
+    } else {
+      setMajorQuery(searchRequest.query);
+      setDisciplineFilter("all");
+      setDegreeFilter("all");
+      setUnifiedOnly(false);
+      setCollapsedGroups({});
+      setExpandedMajorPanel(null);
+    }
+    onSearchRequestApplied?.();
+  }, [searchRequest, onSearchRequestApplied]);
+
+  useEffect(() => {
+    saveBasicDirectoryCache({
       subTab,
       schoolQuery,
       provinceFilter,
@@ -166,7 +203,7 @@ export function BasicDirectoryView({
       degreeFilter,
       unifiedOnly,
       collapsedGroups,
-    };
+    });
   }, [
     subTab,
     schoolQuery,
@@ -183,8 +220,7 @@ export function BasicDirectoryView({
   const hasActiveSchoolFilters =
     schoolQuery.trim().length > 0 ||
     provinceFilter !== "all" ||
-    tagFilter !== "all" ||
-    groupByProvince;
+    tagFilter !== "all";
 
   const hasActiveMajorFilters =
     majorQuery.trim().length > 0 ||
@@ -363,12 +399,13 @@ export function BasicDirectoryView({
     const schoolExpandKey = `${entry.schoolCode}-${entry.name}`;
     const isSchoolMajorsExpanded = Boolean(expandedSchoolCodes[schoolExpandKey]);
     const showAllMajors = Boolean(expandedSchoolShowAll[schoolExpandKey]);
-    const schoolMajors = getUniversityMajorRecords(entry.name);
+    const schoolMajors = isSchoolMajorsExpanded ? getUniversityMajorRecords(entry.name) : [];
     const visibleMajors = showAllMajors ? schoolMajors : schoolMajors.slice(0, 8);
 
     return (
       <div
         key={schoolExpandKey}
+        data-school-card={entry.schoolCode}
         className="rounded-2xl border border-slate-200/85 bg-white p-4 shadow-xs transition hover:border-indigo-200"
       >
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -447,6 +484,7 @@ export function BasicDirectoryView({
           <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
+              aria-expanded={isSchoolMajorsExpanded}
               onClick={() =>
                 setExpandedSchoolCodes((prev) => ({
                   ...prev,
@@ -460,7 +498,7 @@ export function BasicDirectoryView({
               }`}
             >
               <GraduationCap className="h-3.5 w-3.5" />
-              本校专业库 ({schoolMajors.length})
+              本校专业库
               {isSchoolMajorsExpanded ? (
                 <ChevronDown className="h-3 w-3" />
               ) : (
@@ -496,7 +534,7 @@ export function BasicDirectoryView({
             <button
               type="button"
               onClick={() =>
-                onSearchResources(`${entry.name} 研究生 招生专业目录`, entry.name, "syllabus")
+                onSearchResources("研究生 招生专业目录", entry.name, "syllabus")
               }
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
               title="调用全网搜索检索该校简章与专业目录"
@@ -528,7 +566,7 @@ export function BasicDirectoryView({
         {/* 本校开设专业数据库展开区 */}
         {isSchoolMajorsExpanded && (
           <div className="mt-3.5 border-t border-slate-100 pt-3">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <div className="mb-2 mt-3 flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-slate-700">
                 {entry.name} · 开设考研专业库（共 {schoolMajors.length} 个专业档案）
               </div>
@@ -610,6 +648,7 @@ export function BasicDirectoryView({
                       {onImportRecommendedMaterials && (
                         <button
                           type="button"
+                          disabled={planBusy}
                           onClick={() =>
                             onImportRecommendedMaterials({
                               majorQuery: `${rec.majorCode} ${rec.majorName}`,
@@ -622,7 +661,7 @@ export function BasicDirectoryView({
                           className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
                         >
                           <BookOpen className="h-3 w-3" />
-                          导入书单
+                          {planBusy ? "正在导入书单…" : "导入书单"}
                         </button>
                       )}
                       <button
@@ -654,12 +693,14 @@ export function BasicDirectoryView({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            院校基础资料库
+            全国院校与专业库
           </h1>
           <p className="mt-1 text-sm text-slate-500">
             一站式汇总全国 {schoolStats.provinces} 省市高校 5 位院校代码、学校与研招官网，以及教育部全 {majorStats.disciplineCount} 大学科门类考研专业组与 6 位专业代码
           </p>
         </div>
+
+        <OfficialPortalMenu />
 
         {/* 主子栏切换 */}
         <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
@@ -688,31 +729,6 @@ export function BasicDirectoryView({
             专业组与 6 位代码总表（{majorStats.majorCount}）
           </button>
         </div>
-      </div>
-
-      {/* 顶部公共官方权威入口 */}
-      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {NATIONAL_EXAM_PORTALS.map((portal) => (
-          <button
-            key={portal.id}
-            type="button"
-            onClick={() => void openExternalUrl(portal.url)}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-3.5 text-left shadow-xs transition hover:border-indigo-300"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                {portal.badge}
-              </span>
-              <ExternalLink className="h-3.5 w-3.5 text-slate-400 transition group-hover:text-indigo-600" />
-            </div>
-            <div className="mt-2 text-xs font-bold text-slate-900 group-hover:text-indigo-700">
-              {portal.title}
-            </div>
-            <div className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-slate-500">
-              {portal.subtitle}
-            </div>
-          </button>
-        ))}
       </div>
 
       {/* ==================== 子栏一：全国高校官网与代码 ==================== */}
@@ -820,7 +836,6 @@ export function BasicDirectoryView({
                       setSchoolQuery("");
                       setProvinceFilter("all");
                       setTagFilter("all");
-                      setGroupByProvince(false);
                     }}
                     className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-indigo-600 hover:bg-indigo-50"
                   >
@@ -839,20 +854,14 @@ export function BasicDirectoryView({
             </div>
           ) : groupByProvince ? (
             <div className="space-y-5">
-              {groupedSchools.map(([prov, rows]) => (
-                <section key={prov} className="space-y-2.5">
-                  <div className="flex items-center gap-2 px-1">
-                    <span className="rounded-lg bg-indigo-600 px-2.5 py-0.5 text-xs font-bold text-white">
-                      {prov}
-                    </span>
-                    <span className="text-xs font-medium text-slate-500">
-                      共 {rows.length} 所
-                    </span>
-                  </div>
-                  <div className="space-y-2.5">
-                    {rows.map((row) => renderSchoolRowCard(row))}
-                  </div>
-                </section>
+              {groupedSchools.map(([province, rows], index) => (
+                <ProvinceSchoolGroup
+                  key={JSON.stringify([province, schoolQuery, provinceFilter, tagFilter])}
+                  province={province}
+                  rows={rows}
+                  initiallyOpen={index === 0}
+                  renderSchool={renderSchoolRowCard}
+                />
               ))}
             </div>
           ) : (
@@ -1296,6 +1305,7 @@ export function BasicDirectoryView({
                                       {onImportRecommendedMaterials && (
                                         <button
                                           type="button"
+                                          disabled={planBusy}
                                           onClick={() =>
                                             onImportRecommendedMaterials({
                                               majorQuery: fullLabel,
@@ -1305,7 +1315,7 @@ export function BasicDirectoryView({
                                           className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
                                         >
                                           <FolderPlus className="h-3 w-3" />
-                                          一键导入学习资料库
+                                          {planBusy ? "正在导入书单…" : "一键导入学习资料库"}
                                         </button>
                                       )}
                                       <button

@@ -36,7 +36,7 @@ const inputCls =
   "mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none";
 
 export function UniversityModal({ initial, onClose, onSave }: UniversityModalProps) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
   const [name, setName] = useState(initial?.name ?? "");
   const [shortName, setShortName] = useState(initial?.shortName ?? "");
   const [province, setProvince] = useState(initial?.province ?? "");
@@ -125,7 +125,7 @@ export function UniversityModal({ initial, onClose, onSave }: UniversityModalPro
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-label="院校编辑"
         className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -287,7 +287,7 @@ export function UniversityModal({ initial, onClose, onSave }: UniversityModalPro
               <input
                 value={logoUrl}
                 onChange={(e) => setLogoUrl(e.target.value)}
-                placeholder="/logos/zju.svg 或 https://.../logo.png"
+                placeholder="https://.../logo.png"
                 className="min-w-[200px] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
               />
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">

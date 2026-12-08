@@ -1,5 +1,6 @@
 import { AlertTriangle, X } from "lucide-react";
-import { useModalEscape } from "../hooks/useModalEscape";
+import { useRef } from "react";
+import { useCaptureEscape } from "../hooks/useModalEscape";
 
 interface ConfirmModalProps {
   title: string;
@@ -8,6 +9,7 @@ interface ConfirmModalProps {
   danger?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
+  blocked?: boolean;
 }
 
 export function ConfirmModal({
@@ -17,15 +19,21 @@ export function ConfirmModal({
   danger = true,
   onCancel,
   onConfirm,
+  blocked = false,
 }: ConfirmModalProps) {
-  useModalEscape(onCancel);
+  const layer = useRef<HTMLDivElement>(null);
+  const cancel = () => { if (!blocked) onCancel(); };
+  useCaptureEscape(cancel, layer);
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
-      onClick={onCancel}
+      onClick={cancel}
     >
       <div
+        ref={layer}
+        data-capture-escape
+        role="alertdialog" aria-modal="true" aria-labelledby="confirmation-title"
         className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -38,11 +46,13 @@ export function ConfirmModal({
             >
               <AlertTriangle className="h-5 w-5" />
             </div>
-            <h3 className="text-base font-bold text-slate-900">{title}</h3>
+            <h3 id="confirmation-title" className="text-base font-bold text-slate-900">{title}</h3>
           </div>
           <button
             type="button"
-            onClick={onCancel}
+            disabled={blocked}
+            onClick={cancel}
+            aria-label="关闭确认"
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
           >
             <X className="h-4 w-4" />
@@ -54,13 +64,16 @@ export function ConfirmModal({
         <div className="mt-3 flex justify-end gap-2.5 border-t border-slate-100 bg-slate-50/70 px-6 py-3.5">
           <button
             type="button"
-            onClick={onCancel}
+            autoFocus
+            disabled={blocked}
+            onClick={cancel}
             className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
           >
             取消
           </button>
           <button
             type="button"
+            disabled={blocked}
             onClick={onConfirm}
             className={`rounded-xl px-4 py-2 text-xs font-semibold text-white transition ${
               danger ? "bg-rose-600 hover:bg-rose-700" : "bg-indigo-600 hover:bg-indigo-700"

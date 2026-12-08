@@ -39,23 +39,45 @@ function resolveEsbuild() {
 const esbuild = resolveEsbuild();
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gradpath-tests-"));
 const outFile = path.join(tmpDir, "core.test.mjs");
+const fontDirectory = path.join(projectRoot, "node_modules", "katex", "dist", "fonts");
 
 const stubBrowserRuntimePlugin = {
   name: "stub-browser-runtime",
   setup(build) {
+    build.onResolve({ filter: /\.css(?:\?raw)?$/ }, (args) => ({
+      path: args.path,
+      namespace: "stylesheet",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "stylesheet" }, (args) => ({
+      contents: `export default ${JSON.stringify(args.path.endsWith("?raw")
+        ? fs.readFileSync(path.join(projectRoot, "node_modules", args.path.split("?")[0]), "utf8") : "")};`,
+      loader: "js",
+    }));
     build.onResolve({ filter: /^(?:pdfjs-dist(?:\/.*)?|@tauri-apps\/.*)$/ }, (args) => ({
       path: args.path,
       namespace: "stub-runtime",
     }));
     build.onLoad({ filter: /.*/, namespace: "stub-runtime" }, () => ({
       contents:
-        "export default {}; export const GlobalWorkerOptions = {}; export const getDocument = () => { throw new Error('stubbed'); }; export const invoke = async () => null; export const openUrl = async () => {}; export const openPath = async () => {}; export const open = async () => null; export const homeDir = async () => '';",
+        `export default { load: (...args) => globalThis.__gradpathTestSqlite.load(...args) };
+        export const GlobalWorkerOptions = {};
+        export const getDocument = () => { throw new Error('stubbed'); };
+        export const invoke = async (...args) => globalThis.__gradpathTestSqlite?.invoke(...args) ?? null;
+        export class Channel { onmessage = () => {}; }
+        export const openUrl = async () => {};
+        export const openPath = async () => {};
+        export const open = async () => null;
+        export const homeDir = async () => '';`,
       loader: "js",
     }));
   },
 };
 
 try {
+  const examFonts = Object.fromEntries(fs.readdirSync(fontDirectory).filter((name) => name.endsWith(".woff2")).map((name) => [
+    `/node_modules/katex/dist/fonts/${name}`,
+    `data:font/woff2;base64,${fs.readFileSync(path.join(fontDirectory, name)).toString("base64")}`,
+  ]));
   await esbuild.build({
     entryPoints: [path.join(projectRoot, "tests", "core.test.ts")],
     bundle: true,
@@ -63,6 +85,8 @@ try {
     format: "esm",
     outfile: outFile,
     external: ["node:test", "node:assert/strict"],
+    define: { "import.meta.glob": "loadExamFonts" },
+    banner: { js: `function loadExamFonts() { return ${JSON.stringify(examFonts)}; }` },
     plugins: [stubBrowserRuntimePlugin],
     logLevel: "silent",
   });

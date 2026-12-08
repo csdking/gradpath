@@ -1,3 +1,4 @@
+import { errorMessage } from "../utils/errorMessage";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -23,11 +24,8 @@ import { openExternalUrl } from "../db/storage";
 import { useModalEscape } from "../hooks/useModalEscape";
 import type { AiConfig } from "../types/study";
 import type { DegreeType, RegionZone, University } from "../types/university";
-import {
-  acquireTargetUniversityInfo,
-  isAiReady,
-  type AcquireSourceMode,
-} from "../utils/aiClient";
+import { acquireTargetUniversityInfo, type AcquireSourceMode } from "../utils/aiClient";
+import { isAiReady } from "../utils/aiConfig";
 import { UniversityLogo } from "./UniversityLogo";
 
 export interface TargetApplyOptions {
@@ -74,7 +72,7 @@ export function TargetAcquireModal({
   onApply,
   onClose,
 }: TargetAcquireModalProps) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
 
   const [step, setStep] = useState<1 | 2>(1);
   const [universityName, setUniversityName] = useState("");
@@ -122,6 +120,8 @@ export function TargetAcquireModal({
       setSourceMode(result.sourceMode);
       setWarnings(result.warnings);
       setStep(2);
+    } catch (error) {
+      setErrorMsg(errorMessage("获取目标院校信息失败", error));
     } finally {
       setAcquiring(false);
     }
@@ -129,6 +129,7 @@ export function TargetAcquireModal({
 
   const handleConfirmSave = async () => {
     if (!draftUniv) return;
+    setErrorMsg(null);
     setSaving(true);
     try {
       await onApply({
@@ -138,6 +139,8 @@ export function TargetAcquireModal({
         regenerateTodayBlocks: setAsPrimaryGoal && regenerateTodayBlocks,
       });
       onClose();
+    } catch (error) {
+      setErrorMsg(errorMessage("保存目标院校失败", error));
     } finally {
       setSaving(false);
     }
@@ -179,7 +182,7 @@ export function TargetAcquireModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-label="目标院校专业"
         className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -223,7 +226,7 @@ export function TargetAcquireModal({
                       {aiConfig.providerLabel} ({aiConfig.model}) + 离线全国高校库
                     </strong>
                   ) : (
-                    <strong>离线全国高校索引库 (85+ 所) + 专业规则匹配</strong>
+                    <strong>离线全国高校索引库（573 所） + 专业规则匹配</strong>
                   )}
                 </span>
               </div>
@@ -601,10 +604,16 @@ export function TargetAcquireModal({
                 )}
               </div>
 
+              {errorMsg && <p role="alert" className="text-xs font-medium text-rose-600">{errorMsg}</p>}
+
               <div className="flex items-center justify-between border-t border-slate-100 pt-4">
                 <button
                   type="button"
-                  onClick={() => setStep(1)}
+                  disabled={saving}
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setStep(1);
+                  }}
                   className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />

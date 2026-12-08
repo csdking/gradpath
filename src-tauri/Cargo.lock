@@ -1646,9 +1646,14 @@ dependencies = [
 name = "gradpath"
 version = "0.2.2"
 dependencies = [
+ "base64 0.22.1",
+ "crc32fast",
+ "libc",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -1656,6 +1661,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-sql",
  "tauri-plugin-updater",
+ "tempfile",
 ]
 
 [[package]]

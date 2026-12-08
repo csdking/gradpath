@@ -1,0 +1,74 @@
+name: GradPath CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+    inputs:
+      quality-matrix:
+        type: string
+        default: '{"include":[{"platform":"macos-latest"},{"platform":"windows-latest"}]}'
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm test
+      - run: pnpm build
+
+  rust:
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.quality-matrix || '{"include":[{"platform":"macos-latest"},{"platform":"windows-latest"}]}') }}
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: ${{ matrix.rust_target || 'native' }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          RUST_ARGS=()
+          TEST_ARGS=()
+          if [[ -n "$RUST_TARGET" ]]; then
+            RUST_ARGS=(--target "$RUST_TARGET")
+            HOST_ARCH="$(uname -m)"
+            case "$HOST_ARCH" in
+              arm64) HOST_ARCH=aarch64 ;;
+              amd64) HOST_ARCH=x86_64 ;;
+            esac
+            if [[ "${RUST_TARGET%%-*}" != "$HOST_ARCH" ]]; then
+              TEST_ARGS=(--no-run)
+            fi
+          fi
+          cargo check --locked --manifest-path src-tauri/Cargo.toml "${RUST_ARGS[@]}"
+          cargo test --locked "${TEST_ARGS[@]}" --manifest-path src-tauri/Cargo.toml "${RUST_ARGS[@]}"

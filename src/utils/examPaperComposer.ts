@@ -1,3 +1,5 @@
+import { findAttempt } from "./questionAttempts";
+import { redactCredentialText } from "./errorMessage";
 import { generateId } from "../db/storage";
 import { createSeedAiConfig, getTodayStr } from "../db/studySeed";
 import type {
@@ -8,7 +10,8 @@ import type {
   QuestionType,
 } from "../types/questionBank";
 import type { AiConfig, SubjectCategory } from "../types/study";
-import { callAiJson, isAiReady } from "./aiClient";
+import { callAiJson } from "./aiClient";
+import { isAiReady } from "./aiConfig";
 import { extractPdfMaterial } from "./materialExtractor";
 import { generateBankFromMaterial } from "./questionBankGenerator";
 
@@ -27,10 +30,12 @@ export interface UploadedPdfExamSource {
 
 export interface TaggedExamQuestion extends BankQuestion {
   yearLabel: string;
+  sourceBankId?: string;
 }
 
 export interface ExamSourceInput {
   id: string;
+  bankId?: string;
   label: string;
   yearLabel: string;
   questions: BankQuestion[];
@@ -278,8 +283,9 @@ ${samplePreview}`;
       userPrompt,
       32000,
     );
+    const redact = (value: string) => redactCredentialText(value, [params.aiConfig.apiKey]);
     const cleanedInsights = Array.isArray(aiReply.insights)
-      ? aiReply.insights.map((s) => String(s).trim()).filter(Boolean).slice(0, 5)
+      ? aiReply.insights.map((s) => redact(String(s).trim())).filter(Boolean).slice(0, 5)
       : [];
 
     return {
@@ -290,7 +296,7 @@ ${samplePreview}`;
       recommendedCounts,
       difficultyDistribution,
       chapterWeights,
-      styleSummary: aiReply.styleSummary?.trim() || offlineStyleSummary,
+      styleSummary: redact(aiReply.styleSummary?.trim() || "") || offlineStyleSummary,
       aiInsights: cleanedInsights.length > 0 ? cleanedInsights : offlineInsights,
       recommendedDurationMin,
       analyzedBy: "ai",
@@ -357,7 +363,7 @@ export function composeExtractedMockPaper(params: {
 
   const weakScore = (q: TaggedExamQuestion): number => {
     if (!params.preferWeakOrUnattempted) return Math.random();
-    const att = params.questionAttempts[q.id];
+    const att = q.sourceBankId ? findAttempt(params.questionAttempts, q.sourceBankId, q.id).item : params.questionAttempts[q.id];
     if (!att || att.attemptCount === 0) return 0; // 未刷优先
     if (!att.isCorrect) return 1; // 错题次优先
     return 2 + Math.random() * 0.3;
@@ -542,6 +548,7 @@ ${params.rawReferenceText ? `\n参考原文片段：\n${params.rawReferenceText.
         userPrompt,
         55000,
       );
+      const redact = (value: string) => redactCredentialText(value, [params.aiConfig.apiKey]);
       const rawList = Array.isArray(payload.questions) ? payload.questions : [];
       const cleaned: BankQuestion[] = rawList
         .filter((q) => q.stem && q.stem.trim().length >= 5 && q.answer && q.answer.trim())
@@ -552,7 +559,7 @@ ${params.rawReferenceText ? `\n参考原文片段：\n${params.rawReferenceText.
           if (qType !== "short" && !hasOpts) qType = "short";
           const ans =
             qType === "short"
-              ? q.answer!.trim()
+              ? redact(q.answer!.trim())
               : q.answer!
                   .toUpperCase()
                   .replace(/[^A-F]/g, "")
@@ -565,25 +572,25 @@ ${params.rawReferenceText ? `\n参考原文片段：\n${params.rawReferenceText.
             id: generateId("q"),
             type: qType,
             subjectCategory: params.subjectCategory,
-            chapter: q.chapter?.trim() || effectiveChapters[0] || "核心重点",
-            stem: q.stem!.trim(),
+            chapter: redact(q.chapter?.trim() || "") || effectiveChapters[0] || "核心重点",
+            stem: redact(q.stem!.trim()),
             options:
               qType === "short"
                 ? undefined
                 : q.options!.map((opt, idx) => {
-                    const t = opt.trim();
+                    const t = redact(opt.trim());
                     const p = String.fromCharCode(65 + idx);
                     return /^[A-F][\.、\s]/.test(t) ? t : `${p}. ${t}`;
                   }),
             answer: ans,
-            analysis: q.analysis?.trim() || "请结合命题规律与核心概念巩固。",
+            analysis: redact(q.analysis?.trim() || "") || "请结合命题规律与核心概念巩固。",
             difficulty:
               q.difficulty === "easy" || q.difficulty === "hard"
                 ? q.difficulty
                 : "medium",
             tags:
               Array.isArray(q.tags) && q.tags.length > 0
-                ? q.tags.slice(0, 3)
+                ? q.tags.slice(0, 3).map(redact)
                 : ["AI规律仿真"],
             sourceRef: `AI 按历年规律仿写（${params.aiConfig.providerLabel}）`,
           };

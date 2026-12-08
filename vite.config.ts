@@ -10,6 +10,9 @@ const pkg = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), 
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: [{ find: /^pdfjs-dist$/, replacement: "pdfjs-dist/build/pdf.min.mjs" }],
+  },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version || "0.1.0"),
   },
@@ -39,15 +42,13 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
+        onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (
             id.includes("node_modules") &&
             (id.includes("/react/") || id.includes("/react-dom/") || id.includes("/scheduler/"))
           ) {
             return "vendor-react";
-          }
-          if (id.includes("node_modules") && id.includes("lucide-react")) {
-            return "vendor-icons";
           }
           if (
             id.includes("node_modules") &&
@@ -56,15 +57,10 @@ export default defineConfig({
           ) {
             return "vendor-pdf";
           }
-          if (
-            id.includes("/src/db/chinaUniversityCatalog") ||
-            id.includes("/src/db/majorDirectory") ||
-            id.includes("/src/db/majorKnowledge") ||
-            id.includes("/src/db/universityMajor") ||
-            id.includes("/src/db/universityLogos")
-          ) {
-            return "data-catalog";
-          }
+          if (id.includes("/src/db/chinaUniversityCatalog")) return "data-university-catalog";
+          if (id.includes("/src/db/majorDirectory")) return "data-major-directory";
+          if (id.includes("/src/db/majorKnowledge")) return "data-major-knowledge";
+          if (id.includes("/src/db/universityMajor")) return "data-university-majors";
         },
       },
     },

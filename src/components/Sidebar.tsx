@@ -1,3 +1,4 @@
+import { universitySubTabForRoute } from "../utils/universityNavigation";
 import {
   Award,
   BookMarked,
@@ -10,15 +11,8 @@ import {
   Globe,
   GraduationCap,
   LayoutDashboard,
-  Library,
-  Pause,
-  Play,
-  RotateCcw,
-  Sparkles,
-  Timer,
   UserRound,
 } from "lucide-react";
-import { formatClock, type PomodoroController } from "../hooks/usePomodoro";
 
 export type NavTab =
   | "dashboard"
@@ -53,13 +47,8 @@ interface SidebarProps {
   questionBankCount: number;
   dueMistakeCount: number;
   pendingTaskCount: number;
-  pomodoro: PomodoroController;
   isTauri: boolean;
   appVersion?: string;
-  hasAppUpdate?: boolean;
-  onOpenUpdateModal?: () => void;
-  onRequestResetSeed: () => void;
-  onRequestLoadDemo?: () => void;
 }
 
 interface NavGroup {
@@ -83,13 +72,8 @@ export function Sidebar({
   questionBankCount,
   dueMistakeCount,
   pendingTaskCount,
-  pomodoro,
   isTauri,
   appVersion,
-  hasAppUpdate = false,
-  onOpenUpdateModal,
-  onRequestResetSeed,
-  onRequestLoadDemo,
 }: SidebarProps) {
   const navGroups: NavGroup[] = [
     {
@@ -115,18 +99,13 @@ export function Sidebar({
       ],
     },
     {
-      title: "院校与择校",
+      title: "升学准备",
       items: [
         {
           id: "overview",
-          label: "院校总览",
+          label: "院校与择校",
           icon: Compass,
           badge: universityCount,
-        },
-        {
-          id: "directory",
-          label: "院校基础资料",
-          icon: Library,
         },
         {
           id: "retest",
@@ -163,7 +142,7 @@ export function Sidebar({
         },
         {
           id: "mistakes",
-          label: "错题与真题",
+          label: "错题与翻卡",
           icon: BookMarked,
           badge: dueMistakeCount > 0 ? dueMistakeCount : undefined,
         },
@@ -193,21 +172,7 @@ export function Sidebar({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-sm font-bold tracking-tight text-slate-900">研路</span>
-              <button
-                type="button"
-                onClick={onOpenUpdateModal}
-                title={hasAppUpdate ? "发现新版本，点击查看更新详情" : "点击检查软件更新"}
-                className={`relative inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
-                  hasAppUpdate
-                    ? "bg-amber-100 text-amber-800 hover:bg-amber-200"
-                    : "bg-indigo-50 text-indigo-600 hover:bg-indigo-100"
-                }`}
-              >
-                <span>v{appVersion}</span>
-                {hasAppUpdate && (
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500" />
-                )}
-              </button>
+              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600">v{appVersion}</span>
             </div>
             <p className="truncate text-[11px] text-slate-400">GradPath 工作台</p>
           </div>
@@ -227,7 +192,7 @@ export function Sidebar({
             )}
             {group.items.map((item) => {
               const Icon = item.icon;
-              const active = activeTab === item.id;
+              const active = activeTab === item.id || (item.id === "overview" && universitySubTabForRoute(activeTab) === "catalog");
               return (
                 <button
                   key={item.id}
@@ -278,116 +243,19 @@ export function Sidebar({
           </div>
         ))}
 
-        {/* 跨页迷你番茄钟提示条 */}
-        {pomodoro.isDirty && activeTab !== "schedule" && (
-          collapsed ? (
-            <button
-              type="button"
-              onClick={() => onSelectTab("schedule")}
-              title={`专注中（${pomodoro.focusSubject}）：${formatClock(pomodoro.secondsLeft)}，点击前往日程`}
-              className="mt-2 flex w-full flex-col items-center gap-0.5 rounded-xl border border-indigo-200 bg-indigo-50 py-2 text-indigo-700 hover:bg-indigo-100"
-            >
-              <Timer className="h-3.5 w-3.5 text-indigo-600" />
-              <span className="font-mono text-[10px] font-bold leading-none">
-                {formatClock(pomodoro.secondsLeft)}
-              </span>
-            </button>
-          ) : (
-            <div className="mt-2 rounded-xl border border-indigo-200 bg-indigo-50 p-2.5">
-              <div className="flex items-center justify-between">
-                <button
-                  type="button"
-                  onClick={() => onSelectTab("schedule")}
-                  className="flex items-center gap-1.5 text-left text-xs font-semibold text-indigo-800 hover:text-indigo-600"
-                >
-                  <Timer className="h-3.5 w-3.5 text-indigo-600" />
-                  <span className="truncate">专注 · {pomodoro.focusSubject}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={pomodoro.toggleRunning}
-                  className="rounded-lg bg-indigo-600 p-1 text-white hover:bg-indigo-700"
-                  title={pomodoro.running ? "暂停" : "继续"}
-                >
-                  {pomodoro.running ? (
-                    <Pause className="h-3 w-3" />
-                  ) : (
-                    <Play className="h-3 w-3" />
-                  )}
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => onSelectTab("schedule")}
-                className="mt-1 block w-full text-left font-mono text-base font-bold text-indigo-900"
-              >
-                {formatClock(pomodoro.secondsLeft)}
-              </button>
-            </div>
-          )
-        )}
       </nav>
 
-      {/* 极简底部数据与重置栏 */}
       <div className="border-t border-slate-100 p-2.5">
-        {collapsed ? (
-          <div className="flex flex-col items-center gap-1.5">
-            {onRequestLoadDemo && (
-              <button
-                type="button"
-                onClick={onRequestLoadDemo}
-                title="加载 408 完整示范数据"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-indigo-600 transition hover:bg-indigo-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onRequestResetSeed}
-              title="清空个人数据并重新引导"
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-rose-50 hover:text-rose-600"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-            </button>
-            <div
-              title={isTauri ? "SQLite 本地库已连接" : "浏览器预览存储已连接"}
-              className="flex h-7 w-8 items-center justify-center rounded-lg bg-slate-50 text-emerald-600"
-            >
-              <Database className="h-3.5 w-3.5" />
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="mb-1.5 flex items-center justify-between gap-1">
-              <button
-                type="button"
-                onClick={onRequestResetSeed}
-                className="flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] text-slate-500 transition hover:bg-rose-50 hover:text-rose-600"
-              >
-                <RotateCcw className="h-3 w-3 shrink-0" />
-                清空引导
-              </button>
-              {onRequestLoadDemo && (
-                <button
-                  type="button"
-                  onClick={onRequestLoadDemo}
-                  className="rounded-lg px-2 py-1 text-[11px] font-medium text-indigo-600 transition hover:bg-indigo-50"
-                >
-                  加载示范
-                </button>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-500">
-              <span className="flex items-center gap-1.5">
-                <Database className="h-3.5 w-3.5 text-emerald-600" />
-                {isTauri ? "SQLite 本地库" : "浏览器预览存储"}
-              </span>
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            </div>
-          </>
-        )}
+        <div
+          title={isTauri ? "SQLite 本地库已连接" : "浏览器预览存储已连接"}
+          className={`flex items-center rounded-lg bg-slate-50 text-[11px] text-slate-500 ${collapsed ? "mx-auto h-7 w-8 justify-center" : "justify-between px-2.5 py-1.5"}`}
+        >
+          <span className="flex items-center gap-1.5">
+            <Database className="h-3.5 w-3.5 text-emerald-600" />
+            {!collapsed && (isTauri ? "SQLite 本地库" : "浏览器预览存储")}
+          </span>
+          {!collapsed && <span className="h-2 w-2 rounded-full bg-emerald-500" />}
+        </div>
       </div>
     </aside>
   );

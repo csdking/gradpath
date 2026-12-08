@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { openExternalUrl } from "../db/storage";
-import { computeGoalSignature } from "../db/studySeed";
+import { goalNeedsPlanSync } from "../db/studySeed";
 import type { ActiveGoalLink } from "../types/study";
 import {
   TARGET_LEVEL_META,
@@ -37,6 +37,7 @@ import { UniversityLogo } from "./UniversityLogo";
 interface UniversityDetailProps {
   university: University;
   activeGoal?: ActiveGoalLink | null;
+  planBusy: boolean;
   onSetPrimaryGoal?: (university: University, major: Major) => void;
   onBack: () => void;
   onChangeTargetLevel: (level: TargetLevel) => void;
@@ -61,6 +62,7 @@ function getRatioBadgeClass(ratioStr: string): string {
 export function UniversityDetail({
   university,
   activeGoal,
+  planBusy,
   onSetPrimaryGoal,
   onBack,
   onChangeTargetLevel,
@@ -97,8 +99,8 @@ export function UniversityDetail({
 
   const needsGoalResync = useMemo(() => {
     if (!isCurrentGoalMajor || !activeMajor || !activeGoal) return false;
-    return computeGoalSignature(university.id, activeMajor) !== activeGoal.syncedSignature;
-  }, [isCurrentGoalMajor, activeMajor, activeGoal, university.id]);
+    return goalNeedsPlanSync(activeGoal, university, activeMajor);
+  }, [isCurrentGoalMajor, activeMajor, activeGoal, university]);
 
   const sortedStats = useMemo(() => {
     if (!activeMajor) return [];
@@ -226,11 +228,12 @@ export function UniversityDetail({
             </span>
             <button
               type="button"
+              disabled={planBusy}
               onClick={() => onSetPrimaryGoal(university, activeMajor)}
               className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-700"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              同步学习规划
+              {planBusy ? "正在同步规划…" : "同步学习规划"}
             </button>
           </div>
         )}
@@ -434,6 +437,7 @@ export function UniversityDetail({
                     {onSetPrimaryGoal && (
                       <button
                         type="button"
+                        disabled={planBusy}
                         onClick={() => onSetPrimaryGoal(university, activeMajor)}
                         className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                           isCurrentGoalMajor
@@ -441,7 +445,7 @@ export function UniversityDetail({
                             : "bg-indigo-600 text-white shadow-xs hover:bg-indigo-700"
                         }`}
                       >
-                        {isCurrentGoalMajor ? (
+                        {planBusy ? "正在同步规划…" : isCurrentGoalMajor ? (
                           <>
                             <RefreshCw className="h-3.5 w-3.5" />
                             当前主目标 · 重新同步规划

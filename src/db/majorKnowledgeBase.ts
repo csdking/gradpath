@@ -1,3 +1,5 @@
+import { findMajorDirectoryEntry } from "./majorDirectory";
+import { buildMajorExamScheme, normalizeCatalogExamText } from "../utils/examScheme";
 import type { SubjectCategory } from "../types/study";
 import type { DegreeType } from "../types/university";
 import { EXTRA_MAJOR_KNOWLEDGE_BASE } from "./majorKnowledgeExtra";
@@ -66,14 +68,14 @@ export const COMMON_MATH_TOPICS = [
   "线性代数矩阵运算、向量组秩与特征值二次型",
 ];
 
-export const COMMON_MATH1_TOPICS = [
+const COMMON_MATH1_TOPICS = [
   ...COMMON_MATH_TOPICS,
   "无穷级数收敛判别与幂级数展开（数一专项）",
   "空间解析几何与曲线曲面积分（数一专项）",
   "概率论与数理统计：分布函数、数字特征与参数估计",
 ];
 
-export const COMMON_MATH3_TOPICS = [
+const COMMON_MATH3_TOPICS = [
   ...COMMON_MATH_TOPICS,
   "级数与差分方程基础（数三经济应用）",
   "概率论与数理统计：常用分布、随机变量期望方差与假设检验",
@@ -223,7 +225,7 @@ const PUBLIC_SUBJECT_RESOURCES: Record<string, RecommendedResourceItem[]> = {
   mgmt199: [
     {
       title: "陈剑《数学高分指南》+ 吕建刚《要点精编（逻辑+写作）》",
-      category: "数学",
+      category: "专业课",
       type: "辅导书",
       stage: "基础",
       sourceHint: "管综初数（高中数学）+ 形式逻辑 + 论证有效性分析",
@@ -231,7 +233,7 @@ const PUBLIC_SUBJECT_RESOURCES: Record<string, RecommendedResourceItem[]> = {
     },
     {
       title: "《历年 199 管理类联考真题全解》+ 王诚《写作历年真题》",
-      category: "数学",
+      category: "专业课",
       type: "真题集",
       stage: "冲刺",
       sourceHint: "全真 3 小时限时模考（数学 55 分钟 + 逻辑 50 分钟 + 两篇作文 65 分钟）",
@@ -241,7 +243,7 @@ const PUBLIC_SUBJECT_RESOURCES: Record<string, RecommendedResourceItem[]> = {
   econ396: [
     {
       title: "核心笔记 +《396 经济类联考数学 800 题》（微积分/线代/概率基础版）",
-      category: "数学",
+      category: "专业课",
       type: "辅导书",
       stage: "基础",
       sourceHint: "396 数学仅占 70 分且只考基础选填与简单计算",
@@ -249,7 +251,7 @@ const PUBLIC_SUBJECT_RESOURCES: Record<string, RecommendedResourceItem[]> = {
     },
     {
       title: "赵鑫全 / 吕建刚《396 逻辑与写作精点》+ 统考以来 396 历年真题",
-      category: "数学",
+      category: "专业课",
       type: "真题集",
       stage: "强化",
       sourceHint: "2021 年起全国统一命题后的 396 真题极具参考价值",
@@ -1353,6 +1355,24 @@ export const MAJOR_KNOWLEDGE_BASE: MajorKnowledgeEntry[] = (() => {
 
 const MATCH_KNOWLEDGE_CACHE = new Map<string, MajorKnowledgeEntry>();
 
+function applyDirectoryExamPattern(entry: MajorKnowledgeEntry, exactCode: string): MajorKnowledgeEntry {
+  if (!exactCode) return entry;
+  const directory = findMajorDirectoryEntry(exactCode);
+  if (directory?.code !== exactCode) return entry;
+  const [first, second, third, fourth] = directory.examPattern.split(/\s+\+\s+/).map(normalizeCatalogExamText);
+  if (/^199/.test(first) && second && !third) {
+    return { ...entry, examPolitics: "—", examEnglish: second, examMath: first, examMajor: "—" };
+  }
+  if (!/^101/.test(first) || !second || !third) return entry;
+  return {
+    ...entry,
+    examPolitics: first,
+    examEnglish: second,
+    examMath: fourth ? third : "—",
+    examMajor: fourth ?? third,
+  };
+}
+
 /** 按 6 位精确代码 -> 4 位组码前缀 -> 名称关键词 精准匹配细分专业知识条目（带缓存） */
 export function matchMajorKnowledge(
   majorQuery: string,
@@ -1402,7 +1422,7 @@ export function matchMajorKnowledge(
   }
 
   // 未命中任何已知门类且输入了有效专业名时，构建带用户专业名的规范回退条目
-  if (bestScore <= 0 && q.length > 0) {
+  if (bestScore <= (inferredDegree ? 22 : 0) && q.length > 0) {
     const cleanName = majorQuery.replace(/\b(\d{6}|\d{4}[A-Za-z0-9]{2})\b/, "").trim() || majorQuery.trim();
     const degree = inferredDegree ?? "专硕";
     const isAcademic = degree === "学硕";
@@ -1455,8 +1475,9 @@ export function matchMajorKnowledge(
       careerPaths: [`${cleanName}行业骨干企业研发/核心业务岗`, "党政企事业单位对口岗位", "相关学术深造或博士研究生"],
       studyAdvice: "自命题院校请第一时间到目标校研究生院下载当年招生目录与参考书目。",
     };
-    MATCH_KNOWLEDGE_CACHE.set(cacheKey, fallback);
-    return fallback;
+    const withDirectory = applyDirectoryExamPattern(fallback, exactCode);
+    MATCH_KNOWLEDGE_CACHE.set(cacheKey, withDirectory);
+    return withDirectory;
   }
 
   const cleanName = majorQuery.replace(/\b(\d{6}|\d{4}[A-Za-z0-9]{2})\b/, "").trim();
@@ -1467,8 +1488,9 @@ export function matchMajorKnowledge(
     name: cleanName && cleanName.length >= 2 && bestScore < 90 ? cleanName : best.name,
     degreeType: finalDegree,
   };
-  MATCH_KNOWLEDGE_CACHE.set(cacheKey, resolved);
-  return resolved;
+  const withDirectory = best.code === exactCode ? resolved : applyDirectoryExamPattern(resolved, exactCode);
+  MATCH_KNOWLEDGE_CACHE.set(cacheKey, withDirectory);
+  return withDirectory;
 }
 
 /**
@@ -1486,9 +1508,14 @@ export function buildRecommendedMaterialsForMajor(params: {
   customReferenceBooks?: string;
 }): RecommendedResourceItem[] {
   const entry = matchMajorKnowledge(params.majorQuery, params.degreeType);
-  const politicsText = params.examPolitics ?? entry.examPolitics;
-  const englishText = params.examEnglish ?? entry.examEnglish;
-  const mathText = params.examMath ?? entry.examMath;
+  const papers = buildMajorExamScheme({
+    code: entry.code,
+    examPolitics: params.examPolitics ?? entry.examPolitics,
+    examEnglish: params.examEnglish ?? entry.examEnglish,
+    examMath: params.examMath ?? entry.examMath,
+    examMajor: params.examMajor ?? entry.examMajor,
+  });
+  const codes = new Set(papers.map((paper) => paper.code));
   const schoolPrefix = params.schoolName ? `${params.schoolName} · ` : "";
 
   const items: RecommendedResourceItem[] = [];
@@ -1517,29 +1544,28 @@ export function buildRecommendedMaterialsForMajor(params: {
 
   // 2. 该细分专业内置专业课权威书目与真题
   for (const b of entry.books) {
-    pushUnique(b);
+    if (b.category !== "数学" || papers.some((paper) => paper.category === "数学")) pushUnique(b);
   }
 
   // 3. 按实际考纲自动匹配的公共课资料（101政治、201英一/204英二、数一/二/三/199/396）
-  if (politicsText && !politicsText.includes("不考")) {
+  if (codes.has("101")) {
     for (const b of PUBLIC_SUBJECT_RESOURCES.politics) pushUnique(b);
   }
-  if (englishText.includes("201") || englishText.includes("英一")) {
+  if (codes.has("201")) {
     for (const b of PUBLIC_SUBJECT_RESOURCES.english1) pushUnique(b);
-  } else if (englishText.includes("204") || englishText.includes("英二")) {
+  } else if (codes.has("204")) {
     for (const b of PUBLIC_SUBJECT_RESOURCES.english2) pushUnique(b);
   }
 
-  const combinedMath = `${mathText} ${entry.examMath}`;
-  if (combinedMath.includes("199")) {
+  if (codes.has("199")) {
     for (const b of PUBLIC_SUBJECT_RESOURCES.mgmt199) pushUnique(b);
-  } else if (combinedMath.includes("396")) {
+  } else if (codes.has("396")) {
     for (const b of PUBLIC_SUBJECT_RESOURCES.econ396) pushUnique(b);
-  } else if (combinedMath.includes("301") || combinedMath.includes("数一")) {
+  } else if (codes.has("301")) {
     for (const b of PUBLIC_SUBJECT_RESOURCES.math1) pushUnique(b);
-  } else if (combinedMath.includes("302") || combinedMath.includes("数二")) {
+  } else if (codes.has("302")) {
     for (const b of PUBLIC_SUBJECT_RESOURCES.math2) pushUnique(b);
-  } else if (combinedMath.includes("303") || combinedMath.includes("数三")) {
+  } else if (codes.has("303")) {
     for (const b of PUBLIC_SUBJECT_RESOURCES.math3) pushUnique(b);
   }
 

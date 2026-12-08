@@ -1,4 +1,5 @@
 import type {
+  BankQuestion,
   QuestionAttempt,
   QuestionBankPack,
   RemoteBankSource,
@@ -32,6 +33,10 @@ export interface MockExamRecord {
   durationMin: number;
   date: string;
   note: string;
+  sourcePastPaperId?: string;
+  sourceBankId?: string;
+  sourceSessionId?: string;
+  recordedAt?: string;
 }
 
 export interface SubjectItem {
@@ -75,6 +80,7 @@ export type TaskPriority = "high" | "medium" | "low";
 
 export interface ScheduleTask {
   id: string;
+  subjectId?: string;
   title: string;
   subjectCategory: SubjectCategory | "通用";
   date: string;
@@ -85,6 +91,7 @@ export interface ScheduleTask {
 }
 
 export interface ExamMilestone {
+  done?: boolean; // Legacy milestone backups
   id: string;
   title: string;
   date: string;
@@ -109,6 +116,8 @@ export type DailyBlockSource = "manual" | "ai" | "template";
 
 export interface DailyTimeBlock {
   id: string;
+  linkedTaskId?: string;
+  subjectId?: string;
   date: string;
   startTime: string;
   endTime: string;
@@ -161,6 +170,7 @@ export interface SearchConfig {
 }
 
 export interface SearchHistoryItem {
+  schoolName?: string;
   id: string;
   query: string;
   subjectName: string;
@@ -178,6 +188,8 @@ export interface ActiveGoalLink {
   autoSyncEnabled: boolean;
   lastSyncedAt: string;
   syncedSignature: string;
+  syncedSubjectSignature?: string;
+  syncedMajorDiscipline?: string;
 }
 
 export type MistakeReasonTag =
@@ -192,6 +204,10 @@ export type MistakeMastery = "unmastered" | "reviewing" | "mastered";
 
 export interface MistakeItem {
   id: string;
+  cardType?: "mistake" | "memorize";
+  clozeHint?: string;
+  masteredAt?: string;
+  lastProgressAt?: string;
   subjectCategory: SubjectCategory;
   chapter: string;
   source: string;
@@ -199,18 +215,24 @@ export interface MistakeItem {
   analysis: string;
   note: string;
   reasonTags: MistakeReasonTag[];
+  knowledgePoints?: string[];
   imageDataUrl?: string;
   mastery: MistakeMastery;
   reviewStage: number;
   reviewCount: number;
+  lastReviewedAt?: string;
   nextReviewDate: string;
   createdAt: string;
   updatedAt: string;
+  sourceBankId?: string;
+  sourceQuestionId?: string;
+  sourceQuestionSnapshot?: BankQuestion;
 }
 
 export type PastPaperRound = "一刷" | "二刷" | "三刷" | "冲刺重刷";
 
 export interface PastPaperRecord {
+  recordType?: "past_paper" | "bank_exam";
   id: string;
   subjectCategory: SubjectCategory;
   paperName: string;
@@ -222,6 +244,11 @@ export interface PastPaperRecord {
   date: string;
   mistakeCount: number;
   note: string;
+  subjectId?: string;
+  sourceMockExamId?: string;
+  sourceBankId?: string;
+  sourceSessionId?: string;
+  recordedAt?: string;
 }
 
 export type ThemeMode = "light" | "dark" | "system";
@@ -266,7 +293,7 @@ export type JointProgramPreference = "no" | "yes" | "prefer_industry";
 
 export type CandidateStatus = "fresh_first" | "second_fulltime" | "working";
 
-export type DailyStudyHours = "lt3" | "3to5" | "5to8" | "gt8";
+export type DailyStudyHours = "lt3" | "3to5" | "5to8" | "gt8" | "6to9" | "gte10";
 
 export type SkillRating = 1 | 2 | 3 | 4 | 5;
 
@@ -284,6 +311,8 @@ export interface UserProfile {
   highlights: string[];
   crossMajorMode: CrossMajorMode;
   targetMajorQuery: string;
+  automaticGoal?: Partial<Pick<UserProfile, "targetMajorQuery" | "degreePreference" | "mathPreference">>;
+  manualGoalFields?: Array<"targetMajorQuery" | "degreePreference" | "mathPreference">;
   degreePreference: DegreePreference;
   studyModePreference: StudyModePreference;
   mathPreference: MathPreference;
@@ -397,10 +426,58 @@ export interface RetestChecklistItem {
   category: "资格证件" | "联系导师" | "面试与专业课" | "调剂预案";
   done: boolean;
   tip: string;
+  dueDate?: string;
+  note?: string;
+  linkedMilestoneId?: string;
+  updatedAt?: string;
+}
+
+export interface SchedulePreferences {
+  wakeTime: string;
+  sleepTime: string;
+  lunchStart: string;
+  lunchEnd: string;
+  intensity?: "light" | "balanced" | "intensive";
+}
+
+export type MentorStatus = "pending" | "sent" | "replied_positive" | "full" | "interview" | "rejected";
+
+export interface MentorContact {
+  id: string;
+  name: string;
+  schoolName: string;
+  department?: string;
+  researchArea?: string;
+  email?: string;
+  homepageUrl?: string;
+  status: MentorStatus;
+  lastContactDate?: string;
+  note?: string;
+  updatedAt?: string;
+}
+
+export type AdjustmentSlotStatus = "empty" | "locked" | "unlocked" | "retest_notice" | "admitted" | "rejected";
+
+export interface AdjustmentSlot {
+  id: string;
+  slotIndex: 1 | 2 | 3;
+  schoolName: string;
+  majorName: string;
+  appliedAt?: string;
+  lockHours: number;
+  status: AdjustmentSlotStatus;
+  note?: string;
+  updatedAt?: string;
 }
 
 export interface RetestPrepState {
+  mentorContacts?: MentorContact[];
+  mentorContactDeletions?: Record<string, string>;
+  adjustmentSlots?: AdjustmentSlot[];
+  scoresByScheme?: Record<string, Record<string, number | null>>;
+  estimatedScoresByScheme?: Record<string, string[]>;
   disciplineKey: string;
+  adjustmentRegion?: "all" | RegionZone;
   politicsScore: number | null;
   englishScore: number | null;
   pro1Score: number | null;
@@ -412,13 +489,17 @@ export interface RetestPrepState {
 
 export interface StudyState {
   subjects: SubjectItem[];
+  archivedExamSubjects?: SubjectItem[];
   materials: StudyMaterial[];
   tasks: ScheduleTask[];
   milestones: ExamMilestone[];
+  examMilestoneDate?: string;
   focusStats: FocusStats;
   examTarget: ExamTarget;
   dailyBlocks: DailyTimeBlock[];
+  schedulePreferences?: SchedulePreferences;
   focusHistory: Record<string, number>;
+  focusMinutesBySubject?: Partial<Record<SubjectCategory, number>>;
   aiConfig: AiConfig;
   activeGoal: ActiveGoalLink | null;
   mistakes: MistakeItem[];

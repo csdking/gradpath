@@ -115,7 +115,8 @@ const EXACT_SCHOOL_MAJOR_TUPLES: ExactSchoolMajorTuple[] = [
   ["中国政法大学", "035101", "法律（非法学）", "法律硕士学院", "专硕", "—（不考数学）", "398 法硕专业基础 + 498 法硕综合", "高教社《考试分析》+ 法大法硕历年真题", 365, "王牌A+", "全国法学五院四系龙头，公检法司与头部律所最认牌子", ["A+王牌", "五院四系"]],
   ["中国政法大学", "030101", "法学理论", "法学院 / 民商/刑司学院", "学硕", "—（不考数学）", "701 法学综合一 + 801 法学综合二", "法大红皮书系列教材 + 历年 701/801 真题", 368, "王牌A+", "覆盖 701 法综学术深厚，复试公正透明", ["A+王牌", "自命题701/801"]],
   ["中国传媒大学", "055200", "新闻与传播", "新闻学院 / 电视学院", "专硕", "—（不考数学）", "334 新闻与传播综合 + 440 新闻与传播基础", "彭兰《网络传播概论》、雷跃捷《新闻理论》、李良荣《新闻学》", 370, "王牌A+", "新闻与数字视听全国 A+，广电与互联网内容方向强", ["A+王牌", "新传双A+"]],
-  ["北京外国语大学", "055101", "英语笔译", "高级翻译学院 / 英语学院", "专硕", "—（不考数学）", "211 翻硕英语 + 357 翻译基础 + 448 百科写作", "张培基《英汉翻译》、庄绎传《英汉翻译简明教程》、外交部热词", 380, "王牌A+", "外语类全国第一学府，高翻学院行业号召力独一无二", ["A+王牌", "翻硕顶流"]],
+  ["北京外国语大学", "055101", "英语笔译", "高级翻译学院 / 英语学院", "专硕", "—（不考数学）", "357 英语翻译基础 + 448 汉语写作与百科知识", "张培基《英汉翻译》、庄绎传《英汉翻译简明教程》、外交部热词", 380, "王牌A+", "英语笔译历史档案按 2024 年目录录入 357，2026 年目录改用 368，报考时核对当年目录", ["A+王牌", "翻硕顶流"]],
+
 
   // 上海
   ["复旦大学", "085404", "计算机技术", "计算机科学技术学院", "专硕", "302 数学（二）", "408 计算机学科专业基础（部分专硕方向考 961）", "408 统编教材 + 王道四件套", 368, "学科强势", "华东 C9 顶尖名校，改考 408 后非常公正，张江/长三角就业天花板", ["C9名校", "408统考"]],
@@ -380,7 +381,7 @@ const EXPLICIT_SCHOOL_PROFILES: Record<string, SchoolDisciplineProfile> = {
   北京体育大学: "sport",
 };
 
-function inferSchoolDisciplineProfile(entry: CatalogUniversityEntry): SchoolDisciplineProfile {
+export function inferSchoolDisciplineProfile(entry: CatalogUniversityEntry): SchoolDisciplineProfile {
   if (EXPLICIT_SCHOOL_PROFILES[entry.name]) {
     return EXPLICIT_SCHOOL_PROFILES[entry.name];
   }
@@ -554,7 +555,8 @@ function buildRecordsForCatalogEntry(entry: CatalogUniversityEntry): SchoolMajor
       degreeType,
       examPolitics: tpl.examPolitics,
       examEnglish:
-        degreeType === "学硕" && !examMajor.includes("211")
+        majorCode === "055101" ? "211 翻译硕士（英语）"
+        : degreeType === "学硕" && !examMajor.includes("211")
           ? "201 英语（一）"
           : tpl.examEnglish,
       examMath,

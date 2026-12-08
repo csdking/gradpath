@@ -1,3 +1,5 @@
+import { redactCredentialText } from "./errorMessage";
+import { parseHttpJson, requestHttpText } from "./runtimeHttp";
 import { matchKnowledgePool } from "../db/offlineKnowledgePool";
 import { generateId } from "../db/storage";
 import { getTodayStr } from "../db/studySeed";
@@ -11,7 +13,9 @@ import type {
   RemoteBankManifestEntry,
 } from "../types/questionBank";
 import type { AiConfig, SubjectCategory } from "../types/study";
-import { callAiMultimodalJson, isAiReady } from "./aiClient";
+import { callAiMultimodalJson } from "./aiClient";
+import { isAiReady } from "./aiConfig";
+import { extractChoiceLetters } from "./questionPractice";
 import type { ExtractedPdfQuestionSlice } from "./materialExtractor";
 
 export interface GenerateMaterialBankParams {
@@ -161,7 +165,7 @@ function parseQuestionBlockDetail(block: string): {
 /**
  * 基于 PDF 按题号坐标裁剪的高清原题切片构建题库（完整保留数学公式与图表）
  */
-export function buildQuestionsFromPdfSlices(
+function buildQuestionsFromPdfSlices(
   slices: ExtractedPdfQuestionSlice[],
   fullText: string,
   subjectCategory: SubjectCategory,
@@ -735,7 +739,9 @@ interface AiBankQuestionPayload {
 
 export async function generateBankFromMaterial(
   params: GenerateMaterialBankParams,
+  signal?: AbortSignal,
 ): Promise<GenerateMaterialBankResult> {
+  signal?.throwIfAborted();
   if (!params.preferAi || !isAiReady(params.aiConfig)) {
     const offline = buildOfflinePackFromOutline(params);
     return {
@@ -801,8 +807,10 @@ ${slicedText || "（本次主要以目录章节或资料图片作为出题依据
       userPrompt,
       params.referenceImages,
       45000,
+      signal,
     );
 
+    const redact = (value: string) => redactCredentialText(value, [params.aiConfig.apiKey]);
     const rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
     const cleaned: BankQuestion[] = rawQuestions
       .filter((q) => q.stem && q.stem.trim().length >= 6 && q.answer && q.answer.trim().length > 0)
@@ -815,7 +823,7 @@ ${slicedText || "（本次主要以目录章节或资料图片作为出题依据
         }
         const normalizedAnswer =
           qType === "short"
-            ? q.answer!.trim()
+            ? redact(q.answer!.trim())
             : q.answer!
                 .toUpperCase()
                 .replace(/[^A-F]/g, "")
@@ -828,21 +836,21 @@ ${slicedText || "（本次主要以目录章节或资料图片作为出题依据
           id: generateId("q"),
           type: qType,
           subjectCategory: params.subjectCategory,
-          chapter: q.chapter?.trim() || params.selectedChapters[0] || "重点专题",
-          stem: q.stem!.trim(),
+          chapter: redact(q.chapter?.trim() || "") || params.selectedChapters[0] || "重点专题",
+          stem: redact(q.stem!.trim()),
           options:
             qType === "short"
               ? undefined
               : q.options!.map((opt, idx) => {
-                  const trimmed = opt.trim();
+                  const trimmed = redact(opt.trim());
                   const prefix = String.fromCharCode(65 + idx);
                   return /^[A-F][\.、\s]/.test(trimmed) ? trimmed : `${prefix}. ${trimmed}`;
                 }),
           answer: normalizedAnswer,
-          analysis: q.analysis?.trim() || "请结合教材对应章节复盘核心知识点。",
+          analysis: redact(q.analysis?.trim() || "") || "请结合教材对应章节复盘核心知识点。",
           difficulty:
             q.difficulty === "easy" || q.difficulty === "hard" ? q.difficulty : params.difficulty,
-          tags: Array.isArray(q.tags) && q.tags.length > 0 ? q.tags.slice(0, 3) : ["AI原创题"],
+          tags: Array.isArray(q.tags) && q.tags.length > 0 ? q.tags.slice(0, 3).map(redact) : ["AI原创题"],
           sourceRef: params.sourceSummary || "个人资料",
         };
       });
@@ -871,6 +879,7 @@ ${slicedText || "（本次主要以目录章节或资料图片作为出题依据
       warnings: [],
     };
   } catch (err) {
+    signal?.throwIfAborted();
     const offline = buildOfflinePackFromOutline(params);
     return {
       pack: offline.pack,
@@ -905,8 +914,16 @@ function sanitizePack(
   const validQuestions: BankQuestion[] = raw.questions
     .filter((q) => q && typeof q.stem === "string" && q.stem.trim().length > 0 && typeof q.answer === "string")
     .map((q) => {
-      const qType: QuestionType =
-        q.type === "multiple" || q.type === "short" ? q.type : "single";
+      const rawType = typeof q.type === "string" ? q.type.trim().toLowerCase() : "";
+      const isJudgment = ["judgment", "judge", "true_false", "true-false", "boolean", "判断", "判断题"].includes(rawType);
+      const rawAnswer = q.answer.trim();
+      const judgmentAnswer = rawAnswer.toLowerCase();
+      const qType: QuestionType = rawType === "multiple" || rawType === "short" ? rawType : "single";
+      const choiceAnswer = extractChoiceLetters(rawAnswer);
+      const answer = qType === "short" ? rawAnswer
+        : isJudgment && /^(true|t|正确|对|√)$/.test(judgmentAnswer) ? "A"
+        : isJudgment && /^(false|f|错误|错|×)$/.test(judgmentAnswer) ? "B"
+        : choiceAnswer || rawAnswer.toUpperCase();
       return {
         id: generateId("q"),
         type: qType,
@@ -916,10 +933,12 @@ function sanitizePack(
         options:
           qType === "short"
             ? undefined
-            : Array.isArray(q.options) && q.options.length > 0
+            : isJudgment
+              ? ["A. 正确", "B. 错误"]
+              : Array.isArray(q.options) && q.options.length > 0
               ? q.options.map((o) => String(o))
               : ["A. 选项A", "B. 选项B", "C. 选项C", "D. 选项D"],
-        answer: q.answer.trim(),
+        answer,
         analysis: q.analysis?.trim() || "暂无解析",
         difficulty:
           q.difficulty === "easy" || q.difficulty === "hard" ? q.difficulty : "medium",
@@ -943,6 +962,9 @@ function sanitizePack(
     version: raw.version?.trim() || "1.0.0",
     tags: Array.isArray(raw.tags) ? raw.tags.map((t) => String(t)) : [],
     materialSourceNote: raw.materialSourceNote,
+    examSubjectId: typeof raw.examSubjectId === "string" ? raw.examSubjectId : undefined,
+    examFullScore: typeof raw.examFullScore === "number" && Number.isFinite(raw.examFullScore) && raw.examFullScore > 0
+      ? raw.examFullScore : undefined,
     remoteId,
     createdAt: raw.createdAt || today,
     updatedAt: today,
@@ -997,26 +1019,27 @@ export function parseImportedBankJson(rawText: string): {
 
 export async function fetchRemoteManifest(
   manifestUrl: string,
+  signal?: AbortSignal,
 ): Promise<RemoteBankManifest> {
   const safeUrl = manifestUrl.trim();
   if (!safeUrl) {
     throw new Error("请输入有效的 manifest.json 链接");
   }
-  const resp = await fetch(safeUrl, { cache: "no-store" });
+  const resp = await requestHttpText(safeUrl, { cache: "no-store", signal });
   if (!resp.ok) {
     throw new Error(`HTTP ${resp.status}：无法读取题库索引清单`);
   }
-  const data = (await resp.json()) as Partial<RemoteBankManifest>;
+  const data = parseHttpJson<Partial<RemoteBankManifest>>(resp.body);
   if (!data || !Array.isArray(data.banks)) {
     throw new Error("远程 manifest.json 格式不正确（缺少 banks 数组）");
   }
   return {
-    siteName: data.siteName?.trim() || "在线开放题库源",
-    description: data.description?.trim(),
-    updatedAt: data.updatedAt?.trim() || getTodayStr(),
+    siteName: (typeof data.siteName === "string" ? data.siteName.trim() : "") || "在线开放题库源",
+    description: typeof data.description === "string" ? data.description.trim() : undefined,
+    updatedAt: (typeof data.updatedAt === "string" ? data.updatedAt.trim() : "") || getTodayStr(),
     banks: data.banks.filter(
       (b): b is RemoteBankManifestEntry =>
-        Boolean(b && b.id && b.title && b.downloadUrl),
+        Boolean(b && typeof b.id === "string" && b.id.trim() && typeof b.title === "string" && b.title.trim() && typeof b.downloadUrl === "string" && b.downloadUrl.trim()),
     ),
   };
 }
@@ -1024,19 +1047,29 @@ export async function fetchRemoteManifest(
 export async function downloadRemoteBankPack(
   entry: RemoteBankManifestEntry,
   manifestUrl: string,
+  signal?: AbortSignal,
 ): Promise<QuestionBankPack> {
-  const resolvedUrl = new URL(entry.downloadUrl, manifestUrl).toString();
-  const resp = await fetch(resolvedUrl, { cache: "no-store" });
+  let resolvedUrl: URL;
+  try {
+    resolvedUrl = new URL(entry.downloadUrl, manifestUrl);
+    if (resolvedUrl.protocol !== "http:" && resolvedUrl.protocol !== "https:") {
+      throw new Error("invalid protocol");
+    }
+  } catch {
+    throw new Error("题包下载仅支持有效的 HTTP 或 HTTPS 地址");
+  }
+  const resp = await requestHttpText(resolvedUrl.href, { cache: "no-store", signal, timeoutMs: 45_000 });
   if (!resp.ok) {
     throw new Error(`下载失败 HTTP ${resp.status}`);
   }
-  const rawText = await resp.text();
-  const parsed = parseImportedBankJson(rawText);
+  const parsed = parseImportedBankJson(resp.body);
   if (parsed.packs.length === 0) {
     throw new Error(parsed.error || "远程题库包内容无效");
   }
+  const { restoreWorkspaceMedia } = await import("./workspaceMedia");
+  const { questionBanks } = await restoreWorkspaceMedia({ mistakes: [], questionBanks: parsed.packs.slice(0, 1) });
   return {
-    ...parsed.packs[0],
+    ...questionBanks[0],
     origin: "remote",
     remoteId: entry.id,
     title: entry.title || parsed.packs[0].title,

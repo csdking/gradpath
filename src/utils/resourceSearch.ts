@@ -1,5 +1,6 @@
-import { invoke } from "@tauri-apps/api/core";
-import { isTauriRuntime } from "../db/storage";
+import { getSearchPreset } from "./searchConfig";
+import { parseHttpJson, requestHttpText } from "./runtimeHttp";
+import { redactCredentialText } from "./errorMessage";
 import type {
   AiConfig,
   MaterialType,
@@ -9,120 +10,9 @@ import type {
   SearchYearRange,
   SubjectCategory,
 } from "../types/study";
-import { callAiJson, isAiReady } from "./aiClient";
-
-export type SearchRegionBadge = "国内直连" | "国际接口" | "免 Key 开源" | "自建/自定义";
-
-export interface SearchProviderPreset {
-  id: SearchProviderId;
-  providerLabel: string;
-  endpoint: string;
-  requiresKey: boolean;
-  requiresExtraParam?: boolean;
-  extraParamLabel?: string;
-  extraParamPlaceholder?: string;
-  regionBadge: SearchRegionBadge;
-  docsUrl: string;
-  hint: string;
-}
-
-export const SEARCH_PROVIDER_PRESETS: SearchProviderPreset[] = [
-  {
-    id: "bocha",
-    providerLabel: "博查 AI 搜索",
-    endpoint: "https://api.bochaai.com/v1/web-search",
-    requiresKey: true,
-    regionBadge: "国内直连",
-    docsUrl: "https://open.bochaai.com/",
-    hint: "国内网络直连，中文考研真题、高校官网简章与大纲召回率高",
-  },
-  {
-    id: "baidu_qianfan",
-    providerLabel: "百度千帆 AI 搜索",
-    endpoint: "https://qianfan.baidubce.com/v2/ai_search/web_search",
-    requiresKey: true,
-    regionBadge: "国内直连",
-    docsUrl: "https://cloud.baidu.com/doc/qianfan-api/s/Hm7u6w7m2",
-    hint: "百度全网中文检索，适合查国内高校研究生院与考研经验贴",
-  },
-  {
-    id: "tavily",
-    providerLabel: "Tavily Search",
-    endpoint: "https://api.tavily.com/search",
-    requiresKey: true,
-    regionBadge: "国际接口",
-    docsUrl: "https://app.tavily.com/",
-    hint: "面向学习与研发的 AI 搜索引擎，每月提供 1000 次免费额度",
-  },
-  {
-    id: "serper",
-    providerLabel: "Serper.dev (Google)",
-    endpoint: "https://google.serper.dev/search",
-    requiresKey: true,
-    regionBadge: "国际接口",
-    docsUrl: "https://serper.dev/",
-    hint: "Google 实时检索，filetype:pdf 搜历年真题和官方大纲非常精准",
-  },
-  {
-    id: "exa",
-    providerLabel: "Exa 语义搜索",
-    endpoint: "https://api.exa.ai/search",
-    requiresKey: true,
-    regionBadge: "国际接口",
-    docsUrl: "https://dashboard.exa.ai/",
-    hint: "语义理解能力强，适合检索高质量讲义、课程主页与专业课论文资料",
-  },
-  {
-    id: "brave",
-    providerLabel: "Brave Search",
-    endpoint: "https://api.search.brave.com/res/v1/web/search",
-    requiresKey: true,
-    regionBadge: "国际接口",
-    docsUrl: "https://api.search.brave.com/",
-    hint: "独立网页索引，每月提供 2000 次免费查询额度",
-  },
-  {
-    id: "google_cse",
-    providerLabel: "Google Custom Search",
-    endpoint: "https://www.googleapis.com/customsearch/v1",
-    requiresKey: true,
-    requiresExtraParam: true,
-    extraParamLabel: "搜索引擎 ID (cx)",
-    extraParamPlaceholder: "输入 Programmable Search Engine cx 参数",
-    regionBadge: "国际接口",
-    docsUrl: "https://programmablesearchengine.google.com/",
-    hint: "Google 官方自定义搜索接口，每日免费 100 次，可限定全网或高校域名",
-  },
-  {
-    id: "searxng",
-    providerLabel: "SearXNG 开源聚合",
-    endpoint: "http://127.0.0.1:8080/search",
-    requiresKey: false,
-    regionBadge: "自建/自定义",
-    docsUrl: "https://docs.searxng.org/",
-    hint: "支持连接本地或自建 SearXNG 实例（format=json），无需商业 API Key",
-  },
-  {
-    id: "github",
-    providerLabel: "GitHub 开源考研库（免 Key）",
-    endpoint: "https://api.github.com/search/repositories",
-    requiresKey: false,
-    regionBadge: "免 Key 开源",
-    docsUrl: "https://github.com/settings/tokens",
-    hint: "内置开箱即用，直接检索高 Star 开源真题、408/数学/专业课笔记仓库（填 Token 可提升并发限额）",
-  },
-  {
-    id: "custom",
-    providerLabel: "自定义兼容接口",
-    endpoint: "",
-    requiresKey: false,
-    extraParamLabel: "附加请求头 / 参数备注（可选）",
-    extraParamPlaceholder: "例如自定义认证头名称，留空默认使用 Bearer",
-    regionBadge: "自建/自定义",
-    docsUrl: "",
-    hint: "支持 GET（URL 含 {query} 占位符）或 POST JSON { query, count }",
-  },
-];
+import { callAiJson } from "./aiClient";
+import { isAiReady } from "./aiConfig";
+import { OFFICIAL_PORTALS } from "./officialPortals";
 
 export type TrustLevel = "official" | "trusted" | "community" | "general" | "low_trust";
 
@@ -180,32 +70,6 @@ export interface AiSearchDigest {
   studyAdvice: string;
 }
 
-interface ProxyHttpResponse {
-  ok: boolean;
-  status: number;
-  body: string;
-}
-
-export interface FetchedPageTextResult {
-  url: string;
-  title: string;
-  text: string;
-  contentType: string;
-  truncated: boolean;
-}
-
-export function getSearchPreset(id: SearchProviderId): SearchProviderPreset {
-  return SEARCH_PROVIDER_PRESETS.find((p) => p.id === id) ?? SEARCH_PROVIDER_PRESETS[8];
-}
-
-export function isSearchConfigReady(config: SearchConfig): boolean {
-  const preset = getSearchPreset(config.provider);
-  if (!config.endpoint.trim()) return false;
-  if (preset.requiresKey && !config.apiKey.trim()) return false;
-  if (preset.requiresExtraParam && !config.extraParam.trim()) return false;
-  return true;
-}
-
 function getTargetYearsList(yearRange: SearchYearRange): string[] {
   const nowYear = Math.max(2026, new Date().getFullYear());
   if (yearRange === "3y") {
@@ -233,6 +97,10 @@ const CATEGORY_QUERY_SUFFIX: Record<SearchResourceCategory, string> = {
 };
 
 /** 构造针对不同搜索引擎优化的考研检索式 */
+export function resolveSearchSchool(explicit: string | undefined, includeGoal: boolean, goalName?: string) {
+  return explicit === undefined ? (includeGoal ? goalName?.trim() ?? "" : "") : explicit.trim();
+}
+
 export function buildExamSearchQuery(
   params: SearchResourceParams,
   provider: SearchProviderId,
@@ -400,7 +268,7 @@ function inferMaterialType(
 }
 
 /** 对搜索结果进行可信度评分、防广告判定与元数据提取 */
-export function evaluateResourceTrust(
+function evaluateResourceTrust(
   raw: {
     id: string;
     title: string;
@@ -503,69 +371,26 @@ async function requestJsonViaRuntime(options: {
   headers?: Record<string, string>;
   body?: unknown;
   timeoutMs?: number;
-}): Promise<unknown> {
-  const bodyStr =
-    options.body !== undefined ? JSON.stringify(options.body) : undefined;
-  const headers: Record<string, string> = {
-    ...(options.headers ?? {}),
-  };
-  if (bodyStr && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
+}, apiKey: string, signal?: AbortSignal): Promise<unknown> {
+  const headers = { ...options.headers };
+  if (options.body !== undefined && !Object.keys(headers).some((key) => key.toLowerCase() === "content-type")) {
     headers["Content-Type"] = "application/json";
   }
-
-  if (isTauriRuntime()) {
-    const res = await invoke<ProxyHttpResponse>("http_proxy_request", {
-      req: {
-        method: options.method,
-        url: options.url,
-        headers,
-        body: bodyStr ?? null,
-        timeoutMs: options.timeoutMs ?? 18_000,
-      },
-    });
-    if (!res.ok) {
-      if (res.status === 403 && options.url.includes("api.github.com")) {
-        throw new Error("GitHub 公共检索接口触发频率限制（403），可在「搜索 API 设置」填入 GitHub Token 或切换博查/Tavily");
-      }
-      throw new Error(`HTTP ${res.status}：${res.body.slice(0, 180) || "接口调用失败"}`);
+  const secrets = [apiKey];
+  const response = await requestHttpText(options.url, {
+    ...options,
+    headers,
+    secrets,
+    signal,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+  if (!response.ok) {
+    if (response.status === 403 && options.url.includes("api.github.com")) {
+      throw new Error("GitHub 公共检索接口触发频率限制（403），可在「搜索 API 设置」填入 GitHub Token 或切换搜索服务");
     }
-    try {
-      return JSON.parse(res.body);
-    } catch {
-      throw new Error("接口返回内容不是合法的 JSON 格式");
-    }
+    throw new Error(`HTTP ${response.status}：搜索接口调用失败，请检查地址和访问权限`);
   }
-
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), options.timeoutMs ?? 18_000);
-  try {
-    const resp = await fetch(options.url, {
-      method: options.method,
-      headers,
-      body: bodyStr,
-      signal: controller.signal,
-    });
-    if (!resp.ok) {
-      const errText = await resp.text().catch(() => "");
-      if (resp.status === 403 && options.url.includes("api.github.com")) {
-        throw new Error("GitHub 未认证接口触发每分钟速率限制，请稍等片刻或在配置中填入 Token");
-      }
-      throw new Error(`HTTP ${resp.status}：${errText.slice(0, 180) || "接口返回异常"}`);
-    }
-    return await resp.json();
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw new Error("搜索请求超时，请检查网络连接或稍后重试");
-    }
-    if (err instanceof TypeError) {
-      throw new Error(
-        "浏览器预览模式下该搜索 API 可能拦截了跨域请求（CORS）；在打包后的桌面客户端内会自动通过内置代理正常直连，或请先切换为「GitHub 开源考研库（免 Key）」体验。",
-      );
-    }
-    throw err;
-  } finally {
-    window.clearTimeout(timer);
-  }
+  return parseHttpJson(response.body);
 }
 
 interface RawSearchHit {
@@ -594,16 +419,18 @@ async function dispatchProviderSearch(
   config: SearchConfig,
   query: string,
   yearRange: SearchYearRange,
+  signal?: AbortSignal,
 ): Promise<RawSearchHit[]> {
   const count = Math.min(20, Math.max(3, config.maxResults || 12));
   const endpoint = config.endpoint.trim();
   const apiKey = config.apiKey.trim();
+  const request = (options: Parameters<typeof requestJsonViaRuntime>[0]) => requestJsonViaRuntime(options, apiKey, signal);
 
   switch (config.provider) {
     case "bocha": {
       const freshness =
         yearRange === "3y" || yearRange === "5y" ? "oneYear" : "noLimit";
-      const data = await requestJsonViaRuntime({
+      const data = await request({
         method: "POST",
         url: endpoint,
         headers: { Authorization: `Bearer ${apiKey}` },
@@ -630,7 +457,7 @@ async function dispatchProviderSearch(
     }
 
     case "baidu_qianfan": {
-      const data = await requestJsonViaRuntime({
+      const data = await request({
         method: "POST",
         url: endpoint,
         headers: { Authorization: `Bearer ${apiKey}` },
@@ -660,7 +487,7 @@ async function dispatchProviderSearch(
     }
 
     case "tavily": {
-      const data = await requestJsonViaRuntime({
+      const data = await request({
         method: "POST",
         url: endpoint,
         headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
@@ -687,7 +514,7 @@ async function dispatchProviderSearch(
     }
 
     case "serper": {
-      const data = await requestJsonViaRuntime({
+      const data = await request({
         method: "POST",
         url: endpoint,
         headers: { "X-API-KEY": apiKey },
@@ -708,7 +535,7 @@ async function dispatchProviderSearch(
     }
 
     case "exa": {
-      const data = await requestJsonViaRuntime({
+      const data = await request({
         method: "POST",
         url: endpoint,
         headers: { "x-api-key": apiKey },
@@ -740,7 +567,7 @@ async function dispatchProviderSearch(
     case "brave": {
       const sep = endpoint.includes("?") ? "&" : "?";
       const url = `${endpoint}${sep}q=${encodeURIComponent(query)}&count=${count}`;
-      const data = await requestJsonViaRuntime({
+      const data = await request({
         method: "GET",
         url,
         headers: {
@@ -770,7 +597,7 @@ async function dispatchProviderSearch(
       }
       const sep = endpoint.includes("?") ? "&" : "?";
       const url = `${endpoint}${sep}key=${encodeURIComponent(apiKey)}&cx=${encodeURIComponent(cx)}&q=${encodeURIComponent(query)}&num=${Math.min(10, count)}`;
-      const data = await requestJsonViaRuntime({ method: "GET", url });
+      const data = await request({ method: "GET", url });
       const rec = asRecord(data);
       const list = Array.isArray(rec?.items) ? rec.items : [];
       return list
@@ -789,7 +616,7 @@ async function dispatchProviderSearch(
       const url = `${endpoint}${sep}q=${encodeURIComponent(query)}&format=json&language=zh-CN`;
       const headers: Record<string, string> = { Accept: "application/json" };
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      const data = await requestJsonViaRuntime({ method: "GET", url, headers });
+      const data = await request({ method: "GET", url, headers });
       const rec = asRecord(data);
       const list = Array.isArray(rec?.results) ? rec.results : [];
       return list
@@ -812,7 +639,7 @@ async function dispatchProviderSearch(
         Accept: "application/vnd.github+json",
       };
       if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-      const data = await requestJsonViaRuntime({ method: "GET", url, headers });
+      const data = await request({ method: "GET", url, headers });
       const rec = asRecord(data);
       const list = Array.isArray(rec?.items) ? rec.items : [];
       return list
@@ -855,12 +682,12 @@ async function dispatchProviderSearch(
       }
       const isTemplateGet = endpoint.includes("{query}");
       const data = isTemplateGet
-        ? await requestJsonViaRuntime({
+        ? await request({
             method: "GET",
             url: endpoint.replace(/\{query\}/g, encodeURIComponent(query)),
             headers,
           })
-        : await requestJsonViaRuntime({
+        : await request({
             method: "POST",
             url: endpoint,
             headers,
@@ -894,7 +721,9 @@ async function dispatchProviderSearch(
 export async function executeResourceSearch(
   config: SearchConfig,
   params: SearchResourceParams,
+  signal?: AbortSignal,
 ): Promise<ResourceSearchResponse> {
+  signal?.throwIfAborted();
   const startedAt = Date.now();
   const preset = getSearchPreset(config.provider);
   if (preset.requiresKey && !config.apiKey.trim()) {
@@ -908,7 +737,8 @@ export async function executeResourceSearch(
     throw new Error("请输入需要检索的考试科目或关键词");
   }
 
-  const rawHits = await dispatchProviderSearch(config, effectiveQuery, params.yearRange);
+  const rawHits = await dispatchProviderSearch(config, effectiveQuery, params.yearRange, signal);
+  signal?.throwIfAborted();
   const dedupMap = new Map<string, SearchResourceResult>();
 
   rawHits.forEach((hit, idx) => {
@@ -926,7 +756,11 @@ export async function executeResourceSearch(
       params.category,
       params.subject,
     );
-    dedupMap.set(key, evaluated);
+    dedupMap.set(key, {
+      ...evaluated,
+      title: redactCredentialText(evaluated.title, [config.apiKey]),
+      snippet: redactCredentialText(evaluated.snippet, [config.apiKey]),
+    });
   });
 
   const allEvaluated = Array.from(dedupMap.values());
@@ -997,44 +831,6 @@ export async function testSearchConnection(config: SearchConfig): Promise<{
   }
 }
 
-/** 抓取网页正文，供一键送去「刷题题库」生成专属题目 */
-export async function fetchResourcePageText(url: string): Promise<FetchedPageTextResult> {
-  if (isTauriRuntime()) {
-    return invoke<FetchedPageTextResult>("fetch_url_text", { url });
-  }
-
-  // 浏览器开发预览模式对 GitHub 仓库自动拉取 README.md（raw.githubusercontent.com 支持 CORS）
-  const ghMatch = url.match(/^https?:\/\/github\.com\/([^/]+)\/([^/#?]+)/i);
-  if (ghMatch) {
-    const owner = ghMatch[1];
-    const repo = ghMatch[2].replace(/\.git$/i, "");
-    for (const branch of ["main", "master"]) {
-      for (const file of ["README.md", "readme.md"]) {
-        const rawUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${file}`;
-        try {
-          const resp = await fetch(rawUrl);
-          if (resp.ok) {
-            const text = await resp.text();
-            return {
-              url,
-              title: `${owner}/${repo} README`,
-              text: text.slice(0, 18_000),
-              contentType: "text/markdown",
-              truncated: text.length > 18_000,
-            };
-          }
-        } catch {
-          // 尝试下一分支
-        }
-      }
-    }
-  }
-
-  throw new Error(
-    "浏览器预览模式无法直接抓取第三方网页正文（存在 CORS 限制）；在打包后的桌面客户端内可直接抓取任意网页正文，当前将自动带入标题与摘要供你补充。",
-  );
-}
-
 /** 构造免 API Key 即可一键直达的权威来源检索链接 */
 export function buildAuthorityQuickLinks(params: {
   subject: string;
@@ -1048,7 +844,9 @@ export function buildAuthorityQuickLinks(params: {
   const baseTarget = school ? `${school} ${subject}` : subject;
 
   const eduQuery = `${baseTarget} ${yearToken} 真题 OR 考试大纲 site:edu.cn`;
-  const chsiQuery = `${baseTarget} 招生目录 考试科目 site:yz.chsi.com.cn`;
+  const recruitmentDirectory = OFFICIAL_PORTALS.find(({ id }) => id === "chsi-zsml")!;
+  const recruitmentDomain = new URL(recruitmentDirectory.url).hostname;
+  const chsiQuery = `${baseTarget} 招生目录 考试科目 site:${recruitmentDomain}`;
   const githubQuery = `${subject} 考研 真题 笔记`;
   const moocQuery = `${subject} 考研`;
   const biliQuery = `${baseTarget} 考研 真题讲解`;
@@ -1067,7 +865,7 @@ export function buildAuthorityQuickLinks(params: {
     {
       id: "auth-chsi",
       title: "研招网权威目录与科目核验",
-      sourceLabel: "yz.chsi.com.cn",
+      sourceLabel: recruitmentDomain,
       trustBadge: "官方平台",
       description: "核对官方专业代码、研究方向与初试统考/自命题科目",
       searchQuery: chsiQuery,
@@ -1145,14 +943,14 @@ export async function summarizeSearchResultsWithAi(
   return {
     summary:
       typeof parsed.summary === "string" && parsed.summary.trim()
-        ? parsed.summary.trim()
+        ? redactCredentialText(parsed.summary.trim(), [aiConfig.apiKey])
         : "已为你优先筛选出高可信度与近期年份的参考资料，建议优先核对官方大纲与高星开源仓。",
     topPickIds: Array.isArray(parsed.topPickIds)
       ? parsed.topPickIds.filter((id): id is string => typeof id === "string" && validIds.has(id)).slice(0, 4)
       : [],
     studyAdvice:
       typeof parsed.studyAdvice === "string" && parsed.studyAdvice.trim()
-        ? parsed.studyAdvice.trim()
+        ? redactCredentialText(parsed.studyAdvice.trim(), [aiConfig.apiKey])
         : "建议先对照考试大纲确认考点范围，再用近 3 年真题限时套卷检验掌握度。",
   };
 }

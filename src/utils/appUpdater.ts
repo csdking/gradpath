@@ -1,14 +1,15 @@
 import type { DownloadEvent, Update } from "@tauri-apps/plugin-updater";
-import { isTauriRuntime } from "../db/storage";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentAppVersion } from "./appUpdateSettings";
+import { isTauriRuntime, parseHttpJson, requestHttpText } from "./runtimeHttp";
+import { errorMessage, redactCredentialText } from "./errorMessage";
 
 export const GITHUB_RELEASES_URL = "https://github.com/csdking/gradpath/releases";
 export const GITHUB_LATEST_API_URL =
   "https://api.github.com/repos/csdking/gradpath/releases/latest";
-export const GITHUB_LATEST_JSON_URL =
+const GITHUB_LATEST_JSON_URL =
   "https://github.com/csdking/gradpath/releases/latest/download/latest.json";
 
-const KEY_AUTO_CHECK = "gradpath_auto_check_update";
-const KEY_IGNORED_VERSION = "gradpath_ignored_update_version";
 const KEY_MIRROR_PREFIX = "gradpath_update_mirror_prefix";
 
 export type AppUpdateStatus = "available" | "up-to-date" | "error";
@@ -41,7 +42,10 @@ function parseSemverParts(raw: string): {
   prerelease: string;
 } {
   const cleaned = raw.trim().replace(/^[vV]/, "");
-  const [core, prerelease = ""] = cleaned.split("-", 2);
+  const [withoutBuild] = cleaned.split("+", 1);
+  const hyphen = withoutBuild.indexOf("-");
+  const core = hyphen < 0 ? withoutBuild : withoutBuild.slice(0, hyphen);
+  const prerelease = hyphen < 0 ? "" : withoutBuild.slice(hyphen + 1);
   const segs = core.split(".").map((n) => {
     const parsed = Number.parseInt(n, 10);
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0;
@@ -64,7 +68,22 @@ export function compareSemver(a: string, b: string): number {
   if (!pa.prerelease && !pb.prerelease) return 0;
   if (!pa.prerelease) return 1;
   if (!pb.prerelease) return -1;
-  return pa.prerelease.localeCompare(pb.prerelease);
+  const left = pa.prerelease.split(".");
+  const right = pb.prerelease.split(".");
+  for (let index = 0; index < Math.min(left.length, right.length); index++) {
+    const a = left[index];
+    const b = right[index];
+    if (a === b) continue;
+    const numericA = /^\d+$/.test(a);
+    const numericB = /^\d+$/.test(b);
+    if (numericA && numericB) {
+      if (BigInt(a) !== BigInt(b)) return BigInt(a) > BigInt(b) ? 1 : -1;
+      continue;
+    }
+    if (numericA !== numericB) return numericA ? -1 : 1;
+    return a > b ? 1 : -1;
+  }
+  return Math.sign(left.length - right.length);
 }
 
 /** 判断候选版本是否严格高于当前版本 */
@@ -86,69 +105,37 @@ export function formatBytes(bytes: number): string {
 export function buildUpdaterEndpoints(mirrorPrefix?: string): string[] {
   const trimmed = (mirrorPrefix ?? "").trim();
   if (!trimmed) return [GITHUB_LATEST_JSON_URL];
-  const normalizedPrefix = trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
+  const parsed = new URL(trimmed);
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
+    throw new Error("镜像前缀须为无账号、查询参数或片段的 HTTPS 地址");
+  }
+  const normalizedPrefix = `${parsed.href.replace(/\/+$/, "")}/`;
   const mirrored = `${normalizedPrefix}${GITHUB_LATEST_JSON_URL}`;
   return mirrored === GITHUB_LATEST_JSON_URL
     ? [GITHUB_LATEST_JSON_URL]
     : [mirrored, GITHUB_LATEST_JSON_URL];
 }
 
-function readLocalFlag(key: string): string | null {
-  if (typeof window === "undefined") return null;
+function readMirrorPrefix(): string {
   try {
-    return window.localStorage.getItem(key);
+    return typeof window === "undefined" ? "" : window.localStorage.getItem(KEY_MIRROR_PREFIX) ?? "";
   } catch {
-    return null;
+    return "";
   }
-}
-
-function writeLocalFlag(key: string, value: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // 忽略存储限制
-  }
-}
-
-export function getAutoCheckUpdate(): boolean {
-  const val = readLocalFlag(KEY_AUTO_CHECK);
-  return val === null ? true : val === "1";
-}
-
-export function setAutoCheckUpdate(enabled: boolean): void {
-  writeLocalFlag(KEY_AUTO_CHECK, enabled ? "1" : "0");
-}
-
-export function getIgnoredUpdateVersion(): string {
-  return readLocalFlag(KEY_IGNORED_VERSION) || "";
-}
-
-export function setIgnoredUpdateVersion(version: string): void {
-  writeLocalFlag(KEY_IGNORED_VERSION, version.trim().replace(/^[vV]/, ""));
 }
 
 export function getUpdateMirrorPrefix(): string {
-  return readLocalFlag(KEY_MIRROR_PREFIX) || "";
+  return readMirrorPrefix();
 }
 
 export function setUpdateMirrorPrefix(prefix: string): void {
-  writeLocalFlag(KEY_MIRROR_PREFIX, prefix.trim());
-}
-
-export function getBuildAppVersion(): string {
-  return typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__ ? __APP_VERSION__ : "0.2.1";
-}
-
-export async function getCurrentAppVersion(): Promise<string> {
-  const fallback = getBuildAppVersion();
-  if (!isTauriRuntime()) return fallback;
+  buildUpdaterEndpoints(prefix);
+  if (typeof window === "undefined") return;
   try {
-    const { getVersion } = await import("@tauri-apps/api/app");
-    const ver = await getVersion();
-    return ver || fallback;
+    if (prefix.trim()) window.localStorage.setItem(KEY_MIRROR_PREFIX, prefix.trim());
+    else window.localStorage.removeItem(KEY_MIRROR_PREFIX);
   } catch {
-    return fallback;
+    throw new Error("无法保存更新镜像设置");
   }
 }
 
@@ -176,8 +163,14 @@ function normalizeCheckErrorMessage(rawErr: unknown): {
   }
   return {
     isNoReleaseYet: false,
-    message: `检查更新失败：${text}`,
+    message: errorMessage("检查更新失败", text),
   };
+}
+
+function isReleaseVersion(version: unknown): version is string {
+  if (typeof version !== "string") return false;
+  const parts = /^[vV]?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(version);
+  return Boolean(parts && !parts[1]?.split(".").some((part) => /^0\d+$/.test(part)));
 }
 
 /** 检查是否存在新版本（桌面端使用 Tauri Updater，浏览器端降级查询 GitHub Releases API） */
@@ -193,13 +186,22 @@ export async function checkAppUpdate(options?: {
   const currentVersion = await getCurrentAppVersion();
   const inTauri = isTauriRuntime();
 
+  let endpoints: string[];
+  try {
+    endpoints = buildUpdaterEndpoints(getUpdateMirrorPrefix());
+  } catch {
+    endpoints = buildUpdaterEndpoints();
+  }
   if (inTauri) {
     try {
-      const { check } = await import("@tauri-apps/plugin-updater");
-      const update = await check({
+      const { Update: NativeUpdate } = await import("@tauri-apps/plugin-updater");
+      type Metadata = ConstructorParameters<typeof NativeUpdate>[0];
+      const metadata = await invoke<Metadata | null>("check_app_update", {
+        endpoints,
         timeout: options?.timeoutMs ?? 15_000,
-        proxy: options?.proxyUrl?.trim() || undefined,
+        proxy: options?.proxyUrl?.trim() || null,
       });
+      const update = metadata ? new NativeUpdate(metadata) : null;
 
       if (update) {
         return {
@@ -207,7 +209,7 @@ export async function checkAppUpdate(options?: {
           currentVersion: update.currentVersion || currentVersion,
           latestVersion: update.version.replace(/^[vV]/, ""),
           releaseDate: update.date,
-          releaseNotes: update.body?.trim() || "包含功能优化与问题修复，建议升级到最新版。",
+          releaseNotes: redactCredentialText(update.body?.trim() || "") || "包含功能优化与问题修复，建议升级到最新版。",
           downloadUrl: GITHUB_RELEASES_URL,
           rawUpdate: update,
           checkedAt,
@@ -244,15 +246,34 @@ export async function checkAppUpdate(options?: {
 
   // 浏览器预览模式：直接比对 GitHub Releases API
   try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(
-      () => controller.abort(),
-      options?.timeoutMs ?? 10_000,
-    );
-    const resp = await fetch(GITHUB_LATEST_API_URL, {
-      headers: { Accept: "application/vnd.github+json" },
-      signal: controller.signal,
-    }).finally(() => window.clearTimeout(timer));
+    if (endpoints.length > 1) {
+      try {
+        const mirror = await requestHttpText(endpoints[0], { timeoutMs: options?.timeoutMs ?? 10_000 });
+        if (mirror.status === 204) {
+          return { status: "up-to-date", currentVersion, checkedAt, isTauri: false };
+        }
+        if (mirror.ok) {
+          const manifest = parseHttpJson<{ version?: string; pub_date?: string; notes?: string } | null>(mirror.body);
+          const version = manifest?.version;
+          if (manifest && isReleaseVersion(version)) {
+            if (!isNewerVersion(currentVersion, version)) {
+              return { status: "up-to-date", currentVersion, checkedAt, isTauri: false };
+            }
+            return {
+              status: "available", currentVersion, latestVersion: version.replace(/^[vV]/, ""),
+              releaseDate: typeof manifest.pub_date === "string" ? manifest.pub_date : undefined,
+              releaseNotes: typeof manifest.notes === "string" ? redactCredentialText(manifest.notes) : undefined,
+              downloadUrl: GITHUB_RELEASES_URL, checkedAt, isTauri: false,
+            };
+          }
+        }
+      } catch {
+        // Official release metadata remains available if the mirror fails.
+      }
+    }
+    const resp = await requestHttpText(GITHUB_LATEST_API_URL, {
+      headers: { Accept: "application/vnd.github+json" }, timeoutMs: options?.timeoutMs ?? 10_000,
+    });
 
     if (resp.status === 404) {
       return {
@@ -273,12 +294,9 @@ export async function checkAppUpdate(options?: {
       };
     }
 
-    const data = (await resp.json()) as {
-      tag_name?: string;
-      published_at?: string;
-      body?: string;
-      html_url?: string;
-    };
+    const data = parseHttpJson<{
+      tag_name?: string; published_at?: string; body?: string; html_url?: string;
+    }>(resp.body);
     const latestVersion = (data.tag_name || "").replace(/^[vV]/, "");
     if (latestVersion && isNewerVersion(currentVersion, latestVersion)) {
       return {
@@ -286,7 +304,7 @@ export async function checkAppUpdate(options?: {
         currentVersion,
         latestVersion,
         releaseDate: data.published_at,
-        releaseNotes: data.body?.trim() || "检测到新版本发布，请下载桌面端安装包升级。",
+        releaseNotes: redactCredentialText(data.body?.trim() || "") || "检测到新版本发布，请下载桌面端安装包升级。",
         downloadUrl: data.html_url || GITHUB_RELEASES_URL,
         checkedAt,
         isTauri: false,
@@ -300,12 +318,10 @@ export async function checkAppUpdate(options?: {
       isTauri: false,
     };
   } catch (err) {
-    const isAbort =
-      (err instanceof Error && err.name === "AbortError") ||
-      String(err).toLowerCase().includes("abort");
+    const isAbort = err instanceof Error && (err.name === "AbortError" || err.message.includes("超时"));
     const msg = isAbort
       ? "请求 GitHub Releases 超时，请稍后重试或检查网络代理设置。"
-      : `获取版本信息失败：${err instanceof Error ? err.message : String(err)}`;
+      : errorMessage("获取版本信息失败", err);
     return {
       status: "error",
       currentVersion,

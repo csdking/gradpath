@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { parseHttpJson, requestHttpText } from "./runtimeHttp";
 import { isTauriRuntime } from "../db/storage";
 import { registerDynamicUniversityLogoIds, UNIVERSITY_LOGO_IDS } from "../db/universityLogos";
 
@@ -27,11 +27,7 @@ export interface LiveSchoolMajorCacheEntry {
   majors: OfficialUndergradMajorItem[];
 }
 
-interface ProxyHttpResponse {
-  ok: boolean;
-  status: number;
-  body: string;
-}
+
 
 interface GaokaoSchoolNameItem {
   school_id?: string | number;
@@ -203,7 +199,7 @@ export function getLiveCachedSchoolMajors(schoolName: string): LiveSchoolMajorCa
   return hitKey ? map[hitKey] : null;
 }
 
-export function saveLiveCachedSchoolMajors(entry: LiveSchoolMajorCacheEntry): void {
+function saveLiveCachedSchoolMajors(entry: LiveSchoolMajorCacheEntry): void {
   if (typeof window === "undefined") return;
   try {
     const map = readLiveCacheMap();
@@ -216,25 +212,10 @@ export function saveLiveCachedSchoolMajors(entry: LiveSchoolMajorCacheEntry): vo
 
 async function fetchGaokaoJson(subPath: string): Promise<unknown> {
   const cleanSub = subPath.replace(/^\/+/, "");
-  if (isTauriRuntime()) {
-    const res = await invoke<ProxyHttpResponse>("http_proxy_request", {
-      req: {
-        method: "GET",
-        url: `${GAOKAO_STATIC_BASE}/${cleanSub}`,
-        timeoutMs: 12_000,
-      },
-    });
-    if (!res.ok) {
-      throw new Error(`院校专业数据接口返回 HTTP ${res.status}`);
-    }
-    return JSON.parse(res.body);
-  }
-
-  const resp = await fetch(`/api/gaokao-static/${cleanSub}`);
-  if (!resp.ok) {
-    throw new Error(`院校专业数据接口返回 HTTP ${resp.status}`);
-  }
-  return resp.json();
+  const url = isTauriRuntime() ? `${GAOKAO_STATIC_BASE}/${cleanSub}` : `/api/gaokao-static/${cleanSub}`;
+  const response = await requestHttpText(url, { timeoutMs: 12_000 });
+  if (!response.ok) throw new Error(`院校专业数据接口返回 HTTP ${response.status}`);
+  return parseHttpJson(response.body);
 }
 
 async function loadAllGaokaoSchoolNames(): Promise<GaokaoSchoolNameItem[]> {

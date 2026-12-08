@@ -1,3 +1,5 @@
+import type { buildStudyMaterialsFromMajor } from "../utils/planSync";
+import { classifyMaterialLocation } from "../utils/materialLocation";
 import {
   BookMarked,
   Check,
@@ -17,12 +19,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
-import {
-  getMajorDirectoryStats,
-  searchMajorDirectory,
-  type FlatMajorDirectoryItem,
-} from "../db/majorDirectory";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { FlatMajorDirectoryItem } from "../db/majorDirectory";
+import { errorMessage } from "../utils/errorMessage";
 import {
   generateId,
   isTauriRuntime,
@@ -31,7 +30,7 @@ import {
   pickLocalFile,
 } from "../db/storage";
 import { getTodayStr } from "../db/studySeed";
-import { useModalEscape } from "../hooks/useModalEscape";
+import { isTopModal, useModalEscape } from "../hooks/useModalEscape";
 import {
   MATERIAL_STATUSES,
   MATERIAL_TYPES,
@@ -42,24 +41,17 @@ import {
   type SubjectCategory,
 } from "../types/study";
 
+type RecommendedMaterialTarget = Omit<Parameters<typeof buildStudyMaterialsFromMajor>[0], "existingMaterials">;
+
 interface MaterialsViewProps {
   materials: StudyMaterial[];
   onChangeMaterials: (next: StudyMaterial[], toastMsg?: string) => void;
   onRequestDeleteMaterial: (material: StudyMaterial) => void;
-  onOpenResourceSearch?: () => void;
-  onOpenSmartComposer?: (localPdfPath?: string, materialTitle?: string) => void;
+  onOpenPdfMaterial?: (material: StudyMaterial) => void;
   activeGoalLabel?: string;
-  activeGoalMajorQuery?: string;
-  activeGoalSchoolName?: string;
-  activeGoalReferenceBooks?: string;
-  activeGoalExamMajor?: string;
-  onImportRecommendedMaterials?: (params: {
-    majorQuery: string;
-    degreeType?: "学硕" | "专硕";
-    schoolName?: string;
-    customReferenceBooks?: string;
-    examMajor?: string;
-  }) => void;
+  recommendedMaterialTarget?: RecommendedMaterialTarget;
+  planBusy: boolean;
+  onImportRecommendedMaterials?: (params: RecommendedMaterialTarget) => Promise<boolean | undefined>;
   onNotify?: (msg: string) => void;
 }
 
@@ -81,21 +73,14 @@ const STATUS_BADGE_MAP: Record<MaterialStatus, string> = {
 const inputCls =
   "mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none";
 
-function isHttpUrl(loc: string): boolean {
-  return /^https?:\/\//i.test(loc.trim());
-}
-
 export function MaterialsView({
   materials,
   onChangeMaterials,
   onRequestDeleteMaterial,
-  onOpenResourceSearch,
-  onOpenSmartComposer,
+  onOpenPdfMaterial,
   activeGoalLabel,
-  activeGoalMajorQuery,
-  activeGoalSchoolName,
-  activeGoalReferenceBooks,
-  activeGoalExamMajor,
+  recommendedMaterialTarget,
+  planBusy,
   onImportRecommendedMaterials,
   onNotify,
 }: MaterialsViewProps) {
@@ -108,14 +93,6 @@ export function MaterialsView({
   }>({ open: false });
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [importPanelOpen, setImportPanelOpen] = useState(false);
-  const [importMajorQuery, setImportMajorQuery] = useState(activeGoalMajorQuery ?? "");
-
-  const majorStats = useMemo(() => getMajorDirectoryStats(), []);
-  const importMajorSuggestions = useMemo<FlatMajorDirectoryItem[]>(
-    () => searchMajorDirectory(importMajorQuery, 8),
-    [importMajorQuery],
-  );
-
   const summary = useMemo(() => {
     const learning = materials.filter((m) => m.status === "学习中").length;
     const completed = materials.filter((m) => m.status === "已完成").length;
@@ -177,10 +154,16 @@ export function MaterialsView({
     }
   };
 
-  const handleOpenLocal = async (location: string) => {
-    const res = await openLocalPath(location);
-    if (res.message) {
-      onNotify?.(res.message);
+  const handleOpenLocation = async (location: string) => {
+    const source = classifyMaterialLocation(location);
+    try {
+      if (source.kind === "url") await openExternalUrl(source.value);
+      if (source.kind === "path") {
+        const result = await openLocalPath(source.value);
+        onNotify?.(result.message);
+      }
+    } catch (error) {
+      onNotify?.(`打开资料失败：${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
@@ -198,55 +181,9 @@ export function MaterialsView({
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           {onImportRecommendedMaterials && (
-            <button
-              type="button"
-              onClick={() => {
-                if (activeGoalMajorQuery && !importPanelOpen) {
-                  onImportRecommendedMaterials({
-                    majorQuery: activeGoalMajorQuery,
-                    schoolName: activeGoalSchoolName,
-                    customReferenceBooks: activeGoalReferenceBooks,
-                    examMajor: activeGoalExamMajor,
-                  });
-                } else {
-                  setImportPanelOpen((prev) => !prev);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100"
-            >
-              <BookMarked className="h-4 w-4" />
-              {activeGoalMajorQuery
-                ? `一键导入推荐书单（${activeGoalLabel || activeGoalMajorQuery}）`
-                : "一键导入专业推荐书单"}
-            </button>
-          )}
-          {onImportRecommendedMaterials && activeGoalMajorQuery && (
-            <button
-              type="button"
-              onClick={() => setImportPanelOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
-            >
-              按其他专业导入
-            </button>
-          )}
-          {onOpenSmartComposer && (
-            <button
-              type="button"
-              onClick={() => onOpenSmartComposer()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 transition hover:bg-emerald-100"
-            >
-              <Sparkles className="h-4 w-4" />
-              去智能组卷 / 导出 PDF
-            </button>
-          )}
-          {onOpenResourceSearch && (
-            <button
-              type="button"
-              onClick={onOpenResourceSearch}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
-            >
-              <Globe className="h-4 w-4" />
-              全网搜真题 / 资料
+            <button type="button" disabled={planBusy} onClick={() => setImportPanelOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50">
+              <BookMarked className="h-4 w-4" />导入推荐书单
             </button>
           )}
           <button
@@ -260,74 +197,14 @@ export function MaterialsView({
         </div>
       </div>
 
-      {/* 按专业定位一键导入推荐书单内联面板 */}
       {onImportRecommendedMaterials && importPanelOpen && (
-        <div className="mt-4 rounded-2xl border border-amber-200/80 bg-amber-50/40 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <div className="text-sm font-bold text-slate-900">
-                按考研专业一键生成核心推荐书单（含公共课 + 专业课参考书，自动去重）
-              </div>
-              <div className="mt-0.5 text-xs text-slate-500">
-                支持从 {majorStats.majorCount} 个标准 6 位考研专业代码中搜索定位后一键导入
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setImportPanelOpen(false)}
-              className="rounded-lg p-1 text-slate-400 hover:bg-white hover:text-slate-600"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <input
-              value={importMajorQuery}
-              onChange={(e) => setImportMajorQuery(e.target.value)}
-              placeholder="输入 6 位代码或专业名，如 085404 计算机技术、085801 电气工程、025100 金融"
-              className="min-w-[260px] flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                if (!importMajorQuery.trim()) {
-                  onNotify?.("请先输入或点选下方的目标考研专业代码");
-                  return;
-                }
-                onImportRecommendedMaterials({
-                  majorQuery: importMajorQuery.trim(),
-                });
-                setImportPanelOpen(false);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
-            >
-              <FolderPlus className="h-3.5 w-3.5" />
-              立即导入该专业书单
-            </button>
-          </div>
-          {importMajorSuggestions.length > 0 && (
-            <div className="mt-2.5 flex flex-wrap gap-1.5">
-              {importMajorSuggestions.map((item) => (
-                <button
-                  key={item.code}
-                  type="button"
-                  onClick={() => {
-                    onImportRecommendedMaterials({
-                      majorQuery: `${item.code} ${item.name}`,
-                      degreeType: item.degreeType,
-                    });
-                    setImportPanelOpen(false);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
-                >
-                  <span className="font-mono font-bold text-indigo-600">{item.code}</span>
-                  <span className="font-medium">{item.name}</span>
-                  <span className="text-[10px] text-slate-400">({item.degreeType})</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <RecommendedMaterialsModal
+          target={recommendedMaterialTarget}
+          targetLabel={activeGoalLabel}
+          planBusy={planBusy}
+          onImport={onImportRecommendedMaterials}
+          onClose={() => setImportPanelOpen(false)}
+        />
       )}
 
       {/* 4 个核心统计卡 */}
@@ -424,7 +301,7 @@ export function MaterialsView({
           {filtered.map((mat) => {
             const typeMeta = TYPE_ICON_MAP[mat.type];
             const TypeIcon = typeMeta.icon;
-            const isUrl = isHttpUrl(mat.location);
+            const source = classifyMaterialLocation(mat.location);
             return (
               <div
                 key={mat.id}
@@ -489,23 +366,23 @@ export function MaterialsView({
                     </div>
                   )}
 
-                  {mat.location && (
+                  {source.kind !== "empty" && (
                     <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                      <span className="truncate font-mono text-[11px]">{mat.location}</span>
-                      {isUrl ? (
+                      <span className="truncate font-mono text-[11px]">{source.kind === "note" ? `来源：${source.value}` : source.value}</span>
+                      {source.kind === "url" ? (
                         <button
                           type="button"
-                          onClick={() => openExternalUrl(mat.location)}
+                          onClick={() => void handleOpenLocation(source.value)}
                           className="inline-flex shrink-0 items-center gap-1 font-semibold text-indigo-600 hover:text-indigo-700"
                         >
                           打开
                           <ExternalLink className="h-3 w-3" />
                         </button>
-                      ) : (
+                      ) : source.kind === "path" ? (
                         <div className="flex shrink-0 items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => void handleOpenLocal(mat.location)}
+                            onClick={() => void handleOpenLocation(source.value)}
                             className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:text-indigo-700"
                             title="用本机默认应用直接打开（如预览/PDF阅读器）"
                           >
@@ -514,7 +391,7 @@ export function MaterialsView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleCopyLocation(mat.id, mat.location)}
+                            onClick={() => handleCopyLocation(mat.id, source.value)}
                             className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-slate-900"
                           >
                             {copiedId === mat.id ? (
@@ -530,7 +407,7 @@ export function MaterialsView({
                             )}
                           </button>
                         </div>
-                      )}
+                      ) : null}
                     </div>
                   )}
                 </div>
@@ -540,18 +417,12 @@ export function MaterialsView({
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-500">复习进度：{mat.progress}%</span>
                     <div className="flex items-center gap-1.5">
-                      {(mat.type === "历年真题" || /\.pdf$/i.test(mat.location)) &&
-                        onOpenSmartComposer && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onOpenSmartComposer(mat.location, mat.title)
-                            }
-                            className="rounded-lg bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
-                          >
-                            去组卷
-                          </button>
-                        )}
+                      {onOpenPdfMaterial && /\.pdf(?:[?#].*)?$/i.test(mat.location.trim()) && (
+                        <button type="button" onClick={() => onOpenPdfMaterial(mat)}
+                          className="rounded-lg bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100">
+                          用 PDF 制题
+                        </button>
+                      )}
                       {mat.progress < 100 && (
                         <button
                           type="button"
@@ -624,6 +495,99 @@ export function MaterialsView({
   );
 }
 
+function RecommendedMaterialsModal({ target, targetLabel, planBusy, onImport, onClose }: {
+  target?: RecommendedMaterialTarget;
+  targetLabel?: string;
+  planBusy: boolean;
+  onImport: NonNullable<MaterialsViewProps["onImportRecommendedMaterials"]>;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<RecommendedMaterialTarget>();
+  const [suggestions, setSuggestions] = useState<FlatMajorDirectoryItem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const importing = useRef(false);
+  const locked = busy || planBusy;
+  const closeIfIdle = () => { if (!importing.current && !planBusy) onClose(); };
+  const layer = useModalEscape(closeIfIdle);
+
+  useEffect(() => {
+    if (!query.trim()) return;
+    let cancelled = false;
+    void import("../db/majorDirectory").then(({ searchMajorDirectory }) => {
+      if (!cancelled) setSuggestions(searchMajorDirectory(query, 8));
+    }).catch((cause) => {
+      if (!cancelled) setError(errorMessage("加载专业库失败", cause));
+    });
+    return () => { cancelled = true; };
+  }, [query]);
+
+  const choice = query.trim() ? selected ?? { majorQuery: query.trim() } : target;
+  const importBooks = async () => {
+    if (!choice || importing.current || planBusy) return;
+    importing.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      if (await onImport(choice)) onClose();
+    } catch (cause) {
+      setError(errorMessage("导入推荐书单失败", cause));
+    } finally {
+      importing.current = false;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4" onClick={closeIfIdle}>
+      <section ref={layer} role="dialog" aria-modal="true" aria-labelledby="books-title"
+        onClick={(event) => event.stopPropagation()} className="max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-xl">
+        <div className="flex items-center justify-between">
+          <h2 id="books-title" className="font-bold">导入推荐书单</h2>
+          <button type="button" aria-label="关闭" disabled={locked} onClick={closeIfIdle}><X className="h-5 w-5" /></button>
+        </div>
+        {target && (
+          <button type="button" aria-pressed={!query.trim()} disabled={locked}
+            onClick={() => { setQuery(""); setSelected(undefined); setSuggestions([]); }}
+            className="w-full rounded-xl border border-slate-200 px-3 py-2 text-left text-sm aria-pressed:border-indigo-300 aria-pressed:bg-indigo-50">
+            当前目标 · {targetLabel ?? target.majorQuery}{target.degreeType && `（${target.degreeType}）`}
+          </button>
+        )}
+        <label className="block text-xs font-semibold text-slate-700">
+          {target ? "搜索其他专业" : "搜索考研专业"}
+          <input value={query} disabled={locked} onChange={(event) => {
+            setQuery(event.target.value);
+            setSelected(undefined);
+            setSuggestions([]);
+            setError("");
+          }} placeholder="输入专业名称或 6 位代码" className={inputCls} />
+        </label>
+        {!!suggestions.length && (
+          <div className="flex flex-wrap gap-2">
+            {suggestions.map((item) => {
+              const majorQuery = `${item.code} ${item.name}`;
+              return <button key={item.code} type="button" disabled={locked} aria-pressed={selected?.majorQuery === majorQuery}
+                onClick={() => setSelected({ majorQuery, degreeType: item.degreeType })}
+                className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs aria-pressed:bg-indigo-50">
+                {majorQuery} · {item.degreeType}
+              </button>;
+            })}
+          </div>
+        )}
+        {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" disabled={locked} onClick={closeIfIdle} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">取消</button>
+          <button type="button" disabled={!choice || locked} onClick={() => void importBooks()}
+            className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+            {busy ? "正在导入…" : "确认导入"}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function MaterialModal({
   initial,
   onClose,
@@ -633,7 +597,8 @@ function MaterialModal({
   onClose: () => void;
   onSave: (item: StudyMaterial) => void;
 }) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
+  const submitted = useRef(false);
   const [title, setTitle] = useState(initial?.title ?? "");
   const [subjectCategory, setSubjectCategory] = useState<SubjectCategory | "通用">(
     initial?.subjectCategory ?? "专业课",
@@ -648,15 +613,33 @@ function MaterialModal({
   const [pickerHint, setPickerHint] = useState<string | null>(null);
   const inTauri = isTauriRuntime();
 
+  const [pickingNativeFile, setPickingNativeFile] = useState(false);
+  const filePicker = useRef<symbol | null>(null);
+  useEffect(() => () => { filePicker.current = null; }, []);
   const handlePickNativeFile = async () => {
+    if (filePicker.current) return;
+    const request = Symbol();
+    filePicker.current = request;
     setPickerHint(null);
-    const chosen = await pickLocalFile();
-    if (!chosen) return;
-    setLocation(chosen);
-    if (!title.trim()) {
-      const base = chosen.split(/[\\/]/).pop() ?? "";
-      const cleanTitle = base.replace(/\.[^.]+$/, "");
-      if (cleanTitle) setTitle(cleanTitle);
+    setPickingNativeFile(true);
+    try {
+      const chosen = await pickLocalFile();
+      if (filePicker.current !== request || !chosen) return;
+      setLocation(chosen);
+      if (!title.trim()) {
+        const base = chosen.split(/[\\/]/).pop() ?? "";
+        const cleanTitle = base.replace(/\.[^.]+$/, "");
+        if (cleanTitle) setTitle(cleanTitle);
+      }
+    } catch (error) {
+      if (filePicker.current === request) {
+        setPickerHint(`选择文件失败：${error instanceof Error ? error.message : String(error)}`);
+      }
+    } finally {
+      if (filePicker.current === request) {
+        filePicker.current = null;
+        setPickingNativeFile(false);
+      }
     }
   };
 
@@ -689,6 +672,7 @@ function MaterialModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitted.current || filePicker.current || !isTopModal(layer)) return;
     if (!title.trim()) return;
     const parsedProg = Math.min(100, Math.max(0, Number.parseInt(progress, 10) || 0));
     const resolvedStatus: MaterialStatus =
@@ -697,6 +681,7 @@ function MaterialModal({
       .split(/[,，\s]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+    submitted.current = true;
     onSave({
       id: initial?.id ?? generateId("mat"),
       title: title.trim(),
@@ -717,12 +702,12 @@ function MaterialModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-labelledby="material-form-title"
         className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
-          <h3 className="text-base font-bold text-slate-900">
+          <h3 id="material-form-title" className="text-base font-bold text-slate-900">
             {initial ? "编辑学习资料" : "新增学习资料"}
           </h3>
           <button
@@ -811,6 +796,7 @@ function MaterialModal({
                 <button
                   type="button"
                   onClick={() => void handlePickNativeFile()}
+                  disabled={pickingNativeFile}
                   className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
                 >
                   <FolderPlus className="h-3.5 w-3.5" />

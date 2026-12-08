@@ -1,9 +1,11 @@
+import { EXAM_FULL_SCORE_OPTIONS, resolveBankExam } from "../utils/examScheme";
+import type { SubjectItem } from "../types/study";
+import { errorMessage } from "../utils/errorMessage";
 import {
   AlertTriangle,
   Bot,
   CheckCircle2,
   Cpu,
-  Download,
   FileText,
   Layers,
   Loader2,
@@ -16,7 +18,7 @@ import {
   Upload,
   Wand2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { generateId, isTauriRuntime, readLocalPdfAsFile } from "../db/storage";
 import {
   type QuestionAttempt,
@@ -28,7 +30,7 @@ import {
   type AiConfig,
   type SubjectCategory,
 } from "../types/study";
-import { isAiReady } from "../utils/aiClient";
+import { isAiReady } from "../utils/aiConfig";
 import {
   analyzeExamPatterns,
   composeExtractedMockPaper,
@@ -42,9 +44,13 @@ import {
   type TaggedExamQuestion,
   type UploadedPdfExamSource,
 } from "../utils/examPaperComposer";
-import { exportExamPaperPdf } from "../utils/examPaperPdfExport";
+import { MathText } from "./MathText";
+import { MediaImage } from "./MediaImage";
+import { ExamExportButtons } from "./ExamExportButtons";
+import { exportExamPaper, type ExamExportFormat } from "../utils/examPaperPdfExport";
 
 interface ExamPaperComposerPanelProps {
+  subjects: SubjectItem[];
   questionBanks: QuestionBankPack[];
   questionAttempts: Record<string, QuestionAttempt>;
   aiConfig: AiConfig;
@@ -62,9 +68,7 @@ const TYPE_LABEL: Record<QuestionType, string> = {
   short: "简答",
 };
 
-function getSubjectFullScore(cat: SubjectCategory): number {
-  return cat === "政治" || cat === "英语" ? 100 : 150;
-}
+
 
 export function ExamPaperComposerPanel({
   questionBanks,
@@ -76,10 +80,12 @@ export function ExamPaperComposerPanel({
   onSaveAndStartMock,
   onOpenAiConfig,
   onNotify,
+  subjects,
 }: ExamPaperComposerPanelProps) {
   const [subjectCategory, setSubjectCategory] =
     useState<SubjectCategory>("专业课");
   const [paperTitle, setPaperTitle] = useState("");
+  const [examSubjectId, setExamSubjectId] = useState<string>();
   const [showAllSubjectBanks, setShowAllSubjectBanks] = useState(false);
 
   // 来源池：上传的真题 PDF + 选中的本地题库包
@@ -127,6 +133,7 @@ export function ExamPaperComposerPanel({
   const [includeAnswersInPdf, setIncludeAnswersInPdf] = useState(true);
   const [exportDurationMin, setExportDurationMin] = useState(60);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const pdfExportInProgress = useRef(false);
 
   const aiReady = isAiReady(aiConfig);
 
@@ -197,6 +204,7 @@ export function ExamPaperComposerPanel({
     }));
     const bankSources: ExamSourceInput[] = selectedLocalBanks.map((b) => ({
       id: b.id,
+      bankId: b.id,
       label: b.title,
       yearLabel: inferYearFromText(
         `${b.title} ${b.description} ${b.tags.join(" ")}`,
@@ -213,6 +221,7 @@ export function ExamPaperComposerPanel({
         out.push({
           ...q,
           yearLabel: src.yearLabel,
+          sourceBankId: src.bankId,
           sourceRef:
             q.sourceRef ||
             `${src.yearLabel !== "未标年份" ? `${src.yearLabel}年 · ` : ""}${src.label}`,
@@ -295,7 +304,8 @@ export function ExamPaperComposerPanel({
       preferWeakOrUnattempted: preferWeak,
       questionAttempts,
     });
-    setDraftPack(res.pack);
+    const scoring = resolveBankExam(subjects, subjectCategory, res.pack.title, { examSubjectId });
+    setDraftPack({ ...res.pack, examSubjectId: scoring.subject?.id || examSubjectId, examFullScore: scoring.fullScore });
     setDraftYearDist(res.yearDistribution);
     setSparePoolByType(res.poolByType);
     setComposeWarnings(res.warnings);
@@ -330,6 +340,8 @@ export function ExamPaperComposerPanel({
           ? "已完成 AI 历年命题规律分析并生成组卷蓝图"
           : "已生成历年真题题型与高频考点规律蓝图",
       );
+    } catch (error) {
+      onNotify(errorMessage("分析命题规律失败", error));
     } finally {
       setAnalyzingPattern(null);
     }
@@ -378,7 +390,8 @@ export function ExamPaperComposerPanel({
         preferAi,
       });
 
-      setDraftPack(res.pack);
+      const scoring = resolveBankExam(subjects, subjectCategory, res.pack.title, { examSubjectId });
+      setDraftPack({ ...res.pack, examSubjectId: scoring.subject?.id || examSubjectId, examFullScore: scoring.fullScore });
       setDraftYearDist([]);
       setSparePoolByType(null);
       setComposeWarnings(res.warnings);
@@ -388,6 +401,8 @@ export function ExamPaperComposerPanel({
           ? `AI 已按历年命题规律生成 ${res.pack.questions.length} 题仿真试卷`
           : `已按规律蓝图离线仿真生成 ${res.pack.questions.length} 题试卷`,
       );
+    } catch (error) {
+      onNotify(errorMessage("生成仿真试卷失败", error));
     } finally {
       setGeneratingPaper(null);
     }
@@ -452,19 +467,26 @@ export function ExamPaperComposerPanel({
     }
   };
 
-  const handleExportPdf = async () => {
-    if (!draftPack) return;
+  const handleExportPdf = async (format: ExamExportFormat) => {
+    if (!draftPack || pdfExportInProgress.current) return;
+    pdfExportInProgress.current = true;
     setExportingPdf(true);
-    const res = await exportExamPaperPdf(draftPack.questions, {
-      title: draftPack.title,
-      subjectLabel: subjectCategory,
-      durationMinutes: exportDurationMin,
-      fullScore: getSubjectFullScore(subjectCategory),
-      includeAnswersSection: includeAnswersInPdf,
-      subtitleNote: draftPack.materialSourceNote || draftPack.description,
-    });
-    setExportingPdf(false);
-    onNotify(res.message);
+    try {
+      const res = await exportExamPaper(draftPack.questions, {
+        title: draftPack.title,
+        subjectLabel: subjects.find((subject) => subject.id === draftPack.examSubjectId)?.name ?? draftPack.subjectCategory,
+        durationMinutes: exportDurationMin,
+        fullScore: draftPack.examFullScore ?? 150,
+        includeAnswersSection: includeAnswersInPdf,
+        subtitleNote: draftPack.materialSourceNote || draftPack.description,
+      }, format);
+      onNotify(res.message);
+    } catch (error) {
+      onNotify(errorMessage("导出试卷失败", error));
+    } finally {
+      pdfExportInProgress.current = false;
+      setExportingPdf(false);
+    }
   };
 
   return (
@@ -494,19 +516,22 @@ export function ExamPaperComposerPanel({
               目标模拟科目
             </label>
             <select
-              value={subjectCategory}
+              value={examSubjectId ? `subject:${examSubjectId}` : subjectCategory}
               onChange={(e) => {
-                setSubjectCategory(e.target.value as SubjectCategory);
+                const value = e.target.value;
+                const subject = subjects.find((item) => `subject:${item.id}` === value);
+                setExamSubjectId(subject?.id);
+                setSubjectCategory(subject?.category ?? value as SubjectCategory);
                 setBlueprint(null);
               }}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-indigo-500 focus:bg-white focus:outline-none"
             >
-              {SUBJECT_CATEGORIES.filter((c) => c !== "其他").map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}（参考满分 {getSubjectFullScore(cat)} 分）
-                </option>
+              {subjects.map((subject) => (
+                <option key={subject.id} value={`subject:${subject.id}`}>{subject.name}（满分 {subject.fullScore}）</option>
               ))}
-              <option value="其他">其他（参考满分 150 分）</option>
+              {SUBJECT_CATEGORIES.map((category) => (
+                <option key={category} value={category}>{category}</option>
+              ))}
             </select>
           </div>
 
@@ -951,7 +976,7 @@ export function ExamPaperComposerPanel({
               </div>
               <p className="mt-1 text-xs text-slate-500">
                 共 {draftPack.questions.length} 题 · 参考满分{" "}
-                {getSubjectFullScore(subjectCategory)} 分 ·{" "}
+                {draftPack.examFullScore ?? 150} 分 ·{" "}
                 {draftYearDist.length > 0
                   ? `年份分布：${draftYearDist
                       .map((y) => `${y.year}(${y.count}题)`)
@@ -961,6 +986,14 @@ export function ExamPaperComposerPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2 text-xs">
+              <label className="text-slate-500">
+                满分
+                <select value={draftPack.examFullScore ?? 150}
+                  onChange={(event) => setDraftPack({ ...draftPack, examFullScore: Number(event.target.value) })}
+                  className="ml-1 rounded-lg border border-slate-200 p-1">
+                  {[...new Set([...EXAM_FULL_SCORE_OPTIONS, draftPack.examFullScore ?? 150])].map((score) => <option key={score}>{score}</option>)}
+                </select>
+              </label>
               <span className="text-slate-500">建议限时：</span>
               <input
                 type="number"
@@ -1037,12 +1070,12 @@ export function ExamPaperComposerPanel({
                 </div>
 
                 <div className="mt-2 whitespace-pre-wrap text-[13px] font-medium text-slate-900">
-                  {q.stem}
+                  <MathText text={q.stem} />
                 </div>
                 {q.imageDataUrl && (
                   <div className="logo-surface mt-2 inline-block rounded-lg border border-slate-200 p-1">
-                    <img
-                      src={q.imageDataUrl}
+                    <MediaImage
+                      source={q.imageDataUrl}
                       alt="试题配图"
                       className="max-h-32 object-contain"
                     />
@@ -1052,7 +1085,7 @@ export function ExamPaperComposerPanel({
                   <div className="mt-2 grid grid-cols-1 gap-1 text-[11px] text-slate-600 sm:grid-cols-2">
                     {q.options.map((opt) => (
                       <div key={opt} className="truncate">
-                        {opt}
+                        <MathText text={opt} />
                       </div>
                     ))}
                   </div>
@@ -1071,21 +1104,9 @@ export function ExamPaperComposerPanel({
                   onChange={(e) => setIncludeAnswersInPdf(e.target.checked)}
                   className="h-3.5 w-3.5 rounded accent-indigo-600"
                 />
-                <span>PDF 末尾附独立答案与解析页（取消则导出纯笔试空白卷）</span>
+                <span>附独立答案与解析页</span>
               </label>
-              <button
-                type="button"
-                disabled={exportingPdf}
-                onClick={() => void handleExportPdf()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
-              >
-                {exportingPdf ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Download className="h-3.5 w-3.5" />
-                )}
-                {exportingPdf ? "正在生成 PDF..." : "导出 PDF 试卷"}
-              </button>
+              <ExamExportButtons busy={exportingPdf} onExport={(format) => void handleExportPdf(format)} />
             </div>
 
             <div className="flex flex-wrap items-center gap-2">

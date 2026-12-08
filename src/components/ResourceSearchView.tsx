@@ -1,3 +1,6 @@
+import { fetchResourcePageText } from "../utils/resourcePageText";
+import { OfficialPortalMenu } from "./OfficialPortalMenu";
+import { readResourceSearchCache, saveResourceSearchCache } from "../utils/resourceSearchCache";
 import {
   AlertCircle,
   BookmarkCheck,
@@ -20,7 +23,7 @@ import {
   Trash2,
   Wand2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { generateId, openExternalUrl } from "../db/storage";
 import { getTodayStr } from "../db/studySeed";
 import type {
@@ -33,20 +36,19 @@ import type {
   SubjectCategory,
   SubjectItem,
 } from "../types/study";
-import { isAiReady } from "../utils/aiClient";
+import { isAiReady } from "../utils/aiConfig";
 import {
   buildAuthorityQuickLinks,
   buildExamSearchQuery,
+  resolveSearchSchool,
   executeResourceSearch,
-  fetchResourcePageText,
-  getSearchPreset,
-  isSearchConfigReady,
   summarizeSearchResultsWithAi,
   type AiSearchDigest,
   type ResourceSearchResponse,
   type SearchResourceResult,
   type TrustLevel,
 } from "../utils/resourceSearch";
+import { getSearchPreset, isSearchConfigReady } from "../utils/searchConfig";
 
 export interface IncomingBankDraft {
   id: string;
@@ -54,24 +56,6 @@ export interface IncomingBankDraft {
   subjectCategory: SubjectCategory | "通用";
   referenceText: string;
   outlineText?: string;
-}
-
-interface SearchSessionCache {
-  subjectInput: string;
-  includeSchool: boolean;
-  category: SearchResourceCategory;
-  yearRange: SearchYearRange;
-  onlyTrusted: boolean;
-  preferPdf: boolean;
-  response: ResourceSearchResponse | null;
-  aiDigest: AiSearchDigest | null;
-}
-
-let lastSearchSessionCache: SearchSessionCache | null = null;
-
-/** 清空内存中的搜索会话现场（在用户重置个人数据时联动调用） */
-export function clearResourceSearchCache(): void {
-  lastSearchSessionCache = null;
 }
 
 /** 从网页或 Markdown 正文中提取章节与标题要点，便于直接用于抽题 */
@@ -111,6 +95,7 @@ function extractOutlineHintsFromText(rawText: string): string {
 }
 
 interface ResourceSearchViewProps {
+  goalRevision: number;
   subjects: SubjectItem[];
   materials: StudyMaterial[];
   searchConfig: SearchConfig;
@@ -169,6 +154,7 @@ const TRUST_BADGE_MAP: Record<TrustLevel, { cls: string }> = {
 };
 
 export function ResourceSearchView({
+  goalRevision,
   subjects,
   materials,
   searchConfig,
@@ -185,34 +171,45 @@ export function ResourceSearchView({
   onClearHistory,
   onNotify,
 }: ResourceSearchViewProps) {
+  const cache = readResourceSearchCache(goalRevision);
   const [subjectInput, setSubjectInput] = useState(
-    lastSearchSessionCache?.subjectInput ??
+    cache?.subjectInput ??
       (subjects[0] ? `${subjects[0].code} ${subjects[0].name}`.trim() : ""),
   );
   const [includeSchool, setIncludeSchool] = useState(
-    lastSearchSessionCache?.includeSchool ?? false,
+    cache?.includeSchool ?? false,
   );
+  const [explicitSchool, setExplicitSchool] = useState(cache?.explicitSchool);
+  const searchRequest = useRef(0);
+  const aiDigestRequest = useRef(0);
+  const extractionRequest = useRef(0);
+  useLayoutEffect(() => () => {
+    searchRequest.current++;
+    aiDigestRequest.current++;
+    extractionRequest.current++;
+  }, []);
+
   const [category, setCategory] = useState<SearchResourceCategory>(
-    lastSearchSessionCache?.category ?? "past_paper",
+    cache?.category ?? "past_paper",
   );
   const [yearRange, setYearRange] = useState<SearchYearRange>(
-    lastSearchSessionCache?.yearRange ?? "3y",
+    cache?.yearRange ?? "3y",
   );
   const [onlyTrusted, setOnlyTrusted] = useState(
-    lastSearchSessionCache?.onlyTrusted ?? searchConfig.onlyTrustedDefault,
+    cache?.onlyTrusted ?? searchConfig.onlyTrustedDefault,
   );
   const [preferPdf, setPreferPdf] = useState(
-    lastSearchSessionCache?.preferPdf ?? searchConfig.preferPdfDefault,
+    cache?.preferPdf ?? searchConfig.preferPdfDefault,
   );
 
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [response, setResponse] = useState<ResourceSearchResponse | null>(
-    lastSearchSessionCache?.response ?? null,
+    cache?.response ?? null,
   );
 
   const [aiDigest, setAiDigest] = useState<AiSearchDigest | null>(
-    lastSearchSessionCache?.aiDigest ?? null,
+    cache?.aiDigest ?? null,
   );
   const [summarizingAi, setSummarizingAi] = useState(false);
   const [extractingId, setExtractingId] = useState<string | null>(null);
@@ -223,19 +220,23 @@ export function ResourceSearchView({
   const aiReady = isAiReady(aiConfig);
 
   useEffect(() => {
-    lastSearchSessionCache = {
+    saveResourceSearchCache({
+      goalRevision,
       subjectInput,
       includeSchool,
+      explicitSchool,
       category,
       yearRange,
       onlyTrusted,
       preferPdf,
       response,
       aiDigest,
-    };
+    });
   }, [
+    goalRevision,
     subjectInput,
     includeSchool,
+    explicitSchool,
     category,
     yearRange,
     onlyTrusted,
@@ -249,7 +250,7 @@ export function ResourceSearchView({
   }, [materials]);
 
   const schoolNameForQuery =
-    includeSchool && activeGoalInfo?.universityName ? activeGoalInfo.universityName : "";
+    resolveSearchSchool(explicitSchool, includeSchool, activeGoalInfo?.universityName);
 
   const previewQuery = useMemo(() => {
     return buildExamSearchQuery(
@@ -283,58 +284,75 @@ export function ResourceSearchView({
     [subjectInput, subjects, schoolNameForQuery, yearRange],
   );
 
-  const runSearch = async (overrideSubject?: string, overrideCat?: SearchResourceCategory) => {
+  const runSearch = async (
+    overrideSubject?: string,
+    overrideCat?: SearchResourceCategory,
+    overrideSchool?: string,
+    overrideYearRange?: SearchYearRange,
+  ) => {
     const querySubject = (overrideSubject ?? subjectInput).trim();
     if (!querySubject) {
       setSearchError("请先输入要查找真题或资料的考试科目（如：408、数学一、431 金融学综合）");
       return;
     }
 
+    const request = ++searchRequest.current;
+    aiDigestRequest.current++;
+    setSummarizingAi(false);
     setSearching(true);
     setSearchError(null);
     setAiDigest(null);
 
     const catToUse = overrideCat ?? category;
+    const schoolToUse = resolveSearchSchool(overrideSchool ?? explicitSchool, includeSchool, activeGoalInfo?.universityName);
+    const yearsToUse = overrideYearRange ?? yearRange;
 
     try {
       const res = await executeResourceSearch(searchConfig, {
         subject: querySubject,
-        schoolName: schoolNameForQuery,
+        schoolName: schoolToUse,
         category: catToUse,
-        yearRange,
+        yearRange: yearsToUse,
         preferPdf,
         onlyTrusted,
       });
+      if (request !== searchRequest.current) return;
       setResponse(res);
       onRecordHistory({
         id: generateId("sh"),
         query: res.effectiveQuery,
         subjectName: querySubject,
+        schoolName: schoolToUse,
         category: catToUse,
-        yearRange,
+        yearRange: yearsToUse,
         provider: searchConfig.provider,
         resultCount: res.results.length,
         createdAt: new Date().toISOString(),
       });
     } catch (err) {
-      setSearchError(err instanceof Error ? err.message : "搜索请求发生异常");
+      if (request === searchRequest.current) setSearchError(err instanceof Error ? err.message : "搜索请求发生异常");
     } finally {
-      setSearching(false);
+      if (request === searchRequest.current) setSearching(false);
     }
   };
 
-  // 接收来自「考试科目」页跳转过来的检索任务
+  // Dispatch after the mount effect settles so Strict Mode cannot submit twice.
   useEffect(() => {
     if (!pendingQuery) return;
-    const nextSubject = pendingQuery.subject;
-    const nextCat = pendingQuery.category ?? "past_paper";
-    setSubjectInput(nextSubject);
-    if (pendingQuery.schoolName) {
-      setIncludeSchool(true);
-    }
-    setCategory(nextCat);
-    onConsumePendingQuery?.();
-    void runSearch(nextSubject, nextCat);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const nextSubject = pendingQuery.subject;
+      const nextCat = pendingQuery.category ?? "past_paper";
+      const nextSchool = pendingQuery.schoolName?.trim() ?? "";
+      setSubjectInput(nextSubject);
+      setExplicitSchool(nextSchool);
+      setIncludeSchool(false);
+      setCategory(nextCat);
+      onConsumePendingQuery?.();
+      void runSearch(nextSubject, nextCat, nextSchool);
+    });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingQuery?.id]);
 
@@ -365,9 +383,11 @@ export function ResourceSearchView({
   };
 
   const handleExtractToBank = async (item: SearchResourceResult) => {
+    const request = ++extractionRequest.current;
     setExtractingId(item.id);
     try {
       const page = await fetchResourcePageText(item.url);
+      if (request !== extractionRequest.current) return;
       const textBody = page.text.trim();
       if (!textBody) {
         throw new Error("未从页面提取到有效文本，已为你带入标题与摘要");
@@ -382,6 +402,7 @@ export function ResourceSearchView({
       });
       onNotify("已抓取网页正文并自动填入题库生成区");
     } catch (err) {
+      if (request !== extractionRequest.current) return;
       // 若是 PDF 或浏览器跨域受限，使用标题+摘要作为兜底草稿送过去，让用户可直接补充后出题
       const fallbackMsg = err instanceof Error ? err.message : "抓取失败";
       onSendToQuestionBank({
@@ -393,7 +414,7 @@ export function ResourceSearchView({
       });
       onNotify(fallbackMsg);
     } finally {
-      setExtractingId(null);
+      if (request === extractionRequest.current) setExtractingId(null);
     }
   };
 
@@ -402,7 +423,8 @@ export function ResourceSearchView({
       onOpenAiConfig();
       return;
     }
-    if (!response || response.results.length === 0) return;
+    if (searching || !response || response.results.length === 0) return;
+    const request = ++aiDigestRequest.current;
     setSummarizingAi(true);
     try {
       const digest = await summarizeSearchResultsWithAi(
@@ -410,11 +432,11 @@ export function ResourceSearchView({
         response.effectiveQuery,
         response.results,
       );
-      setAiDigest(digest);
+      if (request === aiDigestRequest.current) setAiDigest(digest);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "AI 结果整理失败");
+      if (request === aiDigestRequest.current) onNotify(err instanceof Error ? err.message : "AI 结果整理失败");
     } finally {
-      setSummarizingAi(false);
+      if (request === aiDigestRequest.current) setSummarizingAi(false);
     }
   };
 
@@ -470,6 +492,7 @@ export function ResourceSearchView({
             </span>
           </div>
 
+          <OfficialPortalMenu />
           <button
             type="button"
             onClick={onOpenSearchConfig}
@@ -528,12 +551,20 @@ export function ResourceSearchView({
                 </button>
               ))}
 
+          {explicitSchool && (
+            <span className="ml-auto inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs text-indigo-800">
+              限校：{explicitSchool}
+              <button type="button" onClick={() => { setExplicitSchool(undefined); setIncludeSchool(false); }} className="underline">
+                清除限校
+              </button>
+            </span>
+          )}
           {activeGoalInfo?.universityName && (
             <label className="ml-auto inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2.5 py-1 text-xs font-medium text-indigo-800">
               <input
                 type="checkbox"
-                checked={includeSchool}
-                onChange={(e) => setIncludeSchool(e.target.checked)}
+                checked={includeSchool && !explicitSchool}
+                onChange={(e) => { setExplicitSchool(undefined); setIncludeSchool(e.target.checked); }}
                 className="h-3.5 w-3.5 rounded border-indigo-300 text-indigo-600"
               />
               附带目标院校「{activeGoalInfo.universityName}」搜自命题真题
@@ -774,7 +805,7 @@ export function ResourceSearchView({
                   {response.results.length > 0 && (
                     <button
                       type="button"
-                      disabled={summarizingAi}
+                      disabled={searching || summarizingAi}
                       onClick={() => void handleRunAiDigest()}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60"
                     >
@@ -789,6 +820,10 @@ export function ResourceSearchView({
                   <button
                     type="button"
                     onClick={() => {
+                      searchRequest.current++;
+                      aiDigestRequest.current++;
+                      setSearching(false);
+                      setSummarizingAi(false);
                       setResponse(null);
                       setAiDigest(null);
                       setSearchError(null);
@@ -1048,7 +1083,10 @@ export function ResourceSearchView({
                       setSubjectInput(h.subjectName);
                       setCategory(h.category);
                       setYearRange(h.yearRange);
-                      void runSearch(h.subjectName, h.category);
+                      setExplicitSchool(h.schoolName);
+                      if (h.schoolName !== undefined) setIncludeSchool(false);
+                      const school = resolveSearchSchool(h.schoolName, includeSchool, activeGoalInfo?.universityName);
+                      void runSearch(h.subjectName, h.category, school, h.yearRange);
                     }}
                     className="flex w-full items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-left transition hover:border-indigo-200 hover:bg-indigo-50/50"
                   >

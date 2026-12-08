@@ -1,31 +1,107 @@
+import type { RestoreWorkspaceOptions } from "./utils/workspaceReplacement";
+import { useAppUpdaterLifecycle } from "./hooks/useAppUpdaterLifecycle";
+import { useCloudAutoSync, type CloudBaseline } from "./hooks/useCloudAutoSync";
+import { useWorkspaceBoot } from "./hooks/useWorkspaceBoot";
+import { MiniPomodoroBar } from "./components/MiniPomodoroBar";
+import { isSearchConfigReady } from "./utils/searchRequirements";
+import type { LedgerDraft } from "./utils/examLedgerEditing";
+import { universitySubTabForRoute } from "./utils/universityNavigation";
+import { getDefaultSettingsTab, settingsTabForAction, type SettingsTab } from "./utils/settingsNavigation";
+import { runExclusive } from "./utils/exclusiveAction";
+import { clearResourceSearchCache } from "./utils/resourceSearchCache";
+import { clearBasicDirectoryCache } from "./utils/basicDirectoryCache";
+import { reconcileActiveGoal } from "./utils/goalLifecycle";
+import { computeGoalSubjectSignature } from "./db/studySeed";
+import type { DirectorySearchRequest } from "./utils/commandPaletteDirectory";
+import { saveCredentialSetting, stripCredentials } from "./utils/credentialStore";
+import { redactCredentialText } from "./utils/errorMessage";
+import {
+  applyMilestoneEdit,
+  countMissingOfficialMilestones,
+  officialMilestoneKey,
+  syncExamMilestones,
+} from "./utils/examMilestones";
+import { formatBankMistakeQuestion, matchesBankMistake } from "./utils/bankMistakeIdentity";
+import { aggregateExamScores, type ExamScoreRecord } from "./utils/examScoreRecords";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AiConfigModal } from "./components/AiConfigModal";
-import { ConfirmModal } from "./components/ConfirmModal";
-import { DashboardView } from "./components/DashboardView";
-import { MajorModal } from "./components/MajorModal";
+import { ErrorBoundary, LazyOverlay } from "./components/ErrorBoundary";
 import { type BankSubTab } from "./components/QuestionBankView";
 import { type IncomingBankDraft } from "./components/ResourceSearchView";
-import { SearchConfigModal } from "./components/SearchConfigModal";
 import { Sidebar, type ActiveGoalSummary, type NavTab } from "./components/Sidebar";
-import { StatModal } from "./components/StatModal";
 import { type TargetApplyOptions } from "./components/TargetAcquireModal";
 import { TopBar } from "./components/TopBar";
-import { UniversityModal } from "./components/UniversityModal";
+import { useDesktopPomodoro } from "./hooks/useDesktopPomodoro";
+import { hasModalLayer } from "./hooks/useModalEscape";
+import { captureSubject, isEditableShortcutTarget, isQuickCaptureShortcut } from "./utils/quickCapture";
+import type { CatalogUniversityEntry } from "./db/chinaUniversityCatalog";
+import type { SchoolMajorRecord } from "./db/universityMajorDb";
+import {
+  flushPendingStudyStateSave,
+  generateId,
+  isTauriRuntime,
+  createDemoWorkspaceData,
+  createResetWorkspaceData,
+  saveStudyState,
+  saveUniversities,
+} from "./db/storage";
+import { addDaysStr, createEmptyStudyState, getTodayStr } from "./db/studySeed";
+import { usePomodoro } from "./hooks/usePomodoro";
+import { usePomodoroNoise } from "./hooks/usePomodoroNoise";
+import type { BankQuestion, QuestionBankPack } from "./types/questionBank";
+import type {
+  DailyTimeBlock,
+  ExamMilestone,
+  ExamTarget,
+  MistakeItem,
+  PastPaperRecord,
+  ScheduleTask,
+  SchoolRecommendation,
+  SearchHistoryItem,
+  SearchResourceCategory,
+  StudyMaterial,
+  StudyState,
+  SubjectCategory,
+  SubjectItem,
+  SyncConfig,
+  UserProfile,
+  WorkspaceData,
+} from "./types/study";
+import type { AdmissionStat, Major, TargetLevel, University } from "./types/university";
+import { isAiReady } from "./utils/aiConfig";
+import type { buildStudyMaterialsFromMajor } from "./utils/planSync";
+import { getGoalMaterialParameters } from "./utils/materialLocation";
+import { finishFocusSession, type FocusBlockBinding } from "./utils/focusSession";
+import {
+  blockMinutes,
+  scheduleTaskInFirstSlot,
+  setBlockCompleted,
+  setTaskCompleted,
+} from "./utils/scheduleTimeline";
+import type { PlanningUpdate } from "./utils/schedulePlanning";
+import { errorMessage } from "./utils/errorMessage";
 
+const SettingsCenterModal = lazy(() => import("./components/SettingsCenterModal").then((m) => ({ default: m.SettingsCenterModal })));
+const WeeklyReportModal = lazy(() => import("./components/WeeklyReportModal").then((m) => ({ default: m.WeeklyReportModal })));
+const QuickCaptureModal = lazy(() => import("./components/QuickCaptureModal").then((m) => ({ default: m.QuickCaptureModal })));
+const ConfirmModal = lazy(() => import("./components/ConfirmModal").then((m) => ({ default: m.ConfirmModal })));
+const MajorModal = lazy(() =>
+  import("./components/MajorModal").then((m) => ({ default: m.MajorModal })),
+);
+const StatModal = lazy(() =>
+  import("./components/StatModal").then((m) => ({ default: m.StatModal })),
+);
+const UniversityModal = lazy(() =>
+  import("./components/UniversityModal").then((m) => ({ default: m.UniversityModal })),
+);
+const DashboardView = lazy(() =>
+  import("./components/DashboardView").then((m) => ({ default: m.DashboardView })),
+);
 const AiCopilotDrawer = lazy(() =>
   import("./components/AiCopilotDrawer").then((m) => ({ default: m.AiCopilotDrawer })),
-);
-const BackupModal = lazy(() =>
-  import("./components/BackupModal").then((m) => ({ default: m.BackupModal })),
 );
 const BasicDirectoryView = lazy(() =>
   import("./components/BasicDirectoryView").then((m) => ({
     default: m.BasicDirectoryView,
-  })),
-);
-const BeginnerGuideModal = lazy(() =>
-  import("./components/BeginnerGuideModal").then((m) => ({
-    default: m.BeginnerGuideModal,
   })),
 );
 const CommandPaletteModal = lazy(() =>
@@ -76,74 +152,6 @@ const UniversityOverview = lazy(() =>
     default: m.UniversityOverview,
   })),
 );
-const UpdateModal = lazy(() =>
-  import("./components/UpdateModal").then((m) => ({
-    default: m.UpdateModal,
-  })),
-);
-import type { CatalogUniversityEntry } from "./db/chinaUniversityCatalog";
-import type { SchoolMajorRecord } from "./db/universityMajorDb";
-import { SEED_UNIVERSITIES } from "./db/seed";
-import {
-  generateId,
-  isTauriRuntime,
-  loadDemoWorkspaceData,
-  loadStudyState,
-  loadUniversities,
-  normalizeStudyState,
-  resetAllWorkspaceData,
-  saveStudyState,
-  saveUniversities,
-} from "./db/storage";
-import { addDaysStr, createEmptyStudyState, getTodayStr } from "./db/studySeed";
-import { usePomodoro } from "./hooks/usePomodoro";
-import type { BankQuestion, QuestionBankPack } from "./types/questionBank";
-import type {
-  DailyTimeBlock,
-  ExamMilestone,
-  ExamTarget,
-  MistakeItem,
-  PastPaperRecord,
-  RetestChecklistItem,
-  ScheduleTask,
-  SchoolRecommendation,
-  SearchHistoryItem,
-  SearchResourceCategory,
-  StudyMaterial,
-  StudyState,
-  SubjectCategory,
-  SubjectItem,
-  SyncConfig,
-  ThemeMode,
-  UserProfile,
-  WorkspaceData,
-} from "./types/study";
-import type { AdmissionStat, Major, TargetLevel, University } from "./types/university";
-import { isAiReady } from "./utils/aiClient";
-import {
-  checkAppUpdate,
-  getAutoCheckUpdate,
-  getBuildAppVersion,
-  getCurrentAppVersion,
-  getIgnoredUpdateVersion,
-  type AppUpdateCheckResult,
-} from "./utils/appUpdater";
-import {
-  clearRollbackSnapshot,
-  inspectRemoteSync,
-  loadRollbackSnapshot,
-  parseSyncPayload,
-  pushWorkspaceToSync,
-  sanitizeWorkspaceForSync,
-  saveRollbackSnapshot,
-  type RollbackSnapshot,
-} from "./utils/cloudSync";
-import {
-  buildStudyMaterialsFromMajor,
-  buildSyncedPlanForGoal,
-} from "./utils/planSync";
-import { getSearchPreset } from "./utils/resourceSearch";
-import { buildUniversityFromRecommendation } from "./utils/schoolRecommender";
 
 interface ConfirmState {
   title: string;
@@ -155,15 +163,38 @@ interface ConfirmState {
 
 export function App() {
   const [universities, setUniversities] = useState<University[]>([]);
-  const [studyState, setStudyState] = useState<StudyState>(() => createEmptyStudyState());
-  const [loading, setLoading] = useState(true);
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const workspaceRevisionRef = useRef(0);
+  const workspaceReplacing = useRef(false);
+  const [replacingWorkspace, setReplacingWorkspace] = useState(false);
+  const workspaceReady = useRef(false);
+  const workspaceOperationEpoch = useRef(0);
+  const [searchGoalRevision, setSearchGoalRevision] = useState(0);
+  const [studyState, setStudyState] = useState<StudyState>(() => createEmptyStudyState([]));
+  const examScores = useMemo(
+    () => aggregateExamScores([...studyState.subjects, ...(studyState.archivedExamSubjects ?? [])], studyState.pastPapers),
+    [studyState.subjects, studyState.archivedExamSubjects, studyState.pastPapers],
+  );
+  const studyRef = useRef(studyState);
+  const universityRef = useRef(universities);
+  const savedUniversitiesRef = useRef(universities);
+  const universityWriteRef = useRef<Promise<void>>(Promise.resolve());
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const [scheduleNavigation, setScheduleNavigation] = useState<{ date: string; focusTimer?: boolean }>();
+  const [pomodoroCardVisible, setPomodoroCardVisible] = useState(false);
   const [selectedUnivId, setSelectedUnivId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const [openExamLedger, setOpenExamLedger] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
+  const closeSettings = useCallback(() => setSettingsTab(null), []);
+  const backupModalOpen = settingsTab === "sync";
   const [targetAcquireModalOpen, setTargetAcquireModalOpen] = useState(false);
-  const [beginnerGuideOpen, setBeginnerGuideOpen] = useState(false);
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [copilotLoaded, setCopilotLoaded] = useState(false);
+  const markCopilotLoaded = useCallback(() => {
+    if (workspaceRevision === workspaceRevisionRef.current && !workspaceReplacing.current) setCopilotLoaded(true);
+  }, [workspaceRevision]);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem("gradpath_sidebar_collapsed") === "1";
@@ -172,36 +203,27 @@ export function App() {
     }
   });
   const handleToggleSidebar = useCallback(() => {
-    setSidebarCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem("gradpath_sidebar_collapsed", next ? "1" : "0");
-      } catch {
-        // 忽略存储限制
-      }
-      return next;
-    });
+    setSidebarCollapsed((prev) => !prev);
   }, []);
-  const [aiConfigModalOpen, setAiConfigModalOpen] = useState(false);
-  const [searchConfigModalOpen, setSearchConfigModalOpen] = useState(false);
+  const previousSidebarCollapsed = useRef(sidebarCollapsed);
+  useEffect(() => {
+    if (previousSidebarCollapsed.current === sidebarCollapsed) return;
+    previousSidebarCollapsed.current = sidebarCollapsed;
+    try {
+      localStorage.setItem("gradpath_sidebar_collapsed", sidebarCollapsed ? "1" : "0");
+    } catch {
+      // 忽略存储限制
+    }
+  }, [sidebarCollapsed]);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
-  const [backupModalOpen, setBackupModalOpen] = useState(false);
-  const [updateModalOpen, setUpdateModalOpen] = useState(false);
-  const [appVersion, setAppVersion] = useState(() => getBuildAppVersion());
-  const [updateCheckResult, setUpdateCheckResult] = useState<AppUpdateCheckResult | null>(
-    null,
-  );
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [ignoredUpdateVersion, setIgnoredUpdateVersionState] = useState(() =>
-    getIgnoredUpdateVersion(),
-  );
-  const updateResultRef = useRef<AppUpdateCheckResult | null>(null);
-  const startupUpdateCheckedRef = useRef(false);
-  const [hasRemoteSyncUpdate, setHasRemoteSyncUpdate] = useState(false);
-  const [rollbackSnapshot, setRollbackSnapshot] =
-    useState<RollbackSnapshot | null>(() => loadRollbackSnapshot());
-  const skipNextAutoPushRef = useRef(true);
-  const startupSyncCheckedRef = useRef(false);
+  const [weeklyReportOpen, setWeeklyReportOpen] = useState(false);
+  const [quickCaptureEpoch, setQuickCaptureEpoch] = useState<number | null>(null);
+  const quickCaptureWrite = useRef<Promise<void> | null>(null);
+  const closeQuickCapture = useCallback(() => setQuickCaptureEpoch(null), []);
+  const openQuickCapture = useCallback(() => {
+    if (workspaceReady.current && !workspaceReplacing.current) setQuickCaptureEpoch(workspaceOperationEpoch.current);
+  }, []);
+  const [directorySearch, setDirectorySearch] = useState<DirectorySearchRequest | null>(null);
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [pendingSearchQuery, setPendingSearchQuery] = useState<{
     id: string;
@@ -219,7 +241,8 @@ export function App() {
     id: string;
     tab: BankSubTab;
     localPdfPath?: string;
-    materialTitle?: string;
+    material?: StudyMaterial;
+    startPracticeBankId?: string;
   } | null>(null);
 
   const [univModalState, setUnivModalState] = useState<{
@@ -240,34 +263,67 @@ export function App() {
 
   const inTauri = useMemo(() => isTauriRuntime(), []);
 
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => {
-      setToast((curr) => (curr === msg ? null : curr));
-    }, 2800);
+    clearTimeout(toastTimerRef.current);
+    setToast(redactCredentialText(msg));
+    toastTimerRef.current = setTimeout(() => setToast(null), 2800);
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([loadUniversities(), loadStudyState()]).then(([univs, study]) => {
-      if (!cancelled) {
-        setUniversities(univs);
-        setStudyState(study);
-        const isBrandNewUser =
-          !study.userProfile.updatedAt &&
-          study.userProfile.completedSteps === 0 &&
-          !study.activeGoal &&
-          study.subjects.length === 0;
-        if (isBrandNewUser) {
-          setActiveTab("profile");
-        }
-        setLoading(false);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
+  const setCurrentStudy = useCallback((next: StudyState) => {
+    const from = studyRef.current.activeGoal;
+    const to = next.activeGoal;
+    if (from?.universityId !== to?.universityId || from?.majorId !== to?.majorId) {
+      clearResourceSearchCache();
+      setSearchGoalRevision((revision) => revision + 1);
+      setPendingSearchQuery(null);
+    }
+    studyRef.current = next;
+    setStudyState(next);
   }, []);
+
+  const setCurrentUniversities = useCallback((next: University[]) => {
+    universityRef.current = next;
+    setUniversities(next);
+  }, []);
+
+  const persistStudy = useCallback(
+    (updater: (prev: StudyState) => StudyState, message?: string) => {
+      if (!workspaceReady.current || workspaceReplacing.current || workspaceRevision !== workspaceRevisionRef.current) return Promise.resolve();
+      const previous = studyRef.current;
+      const next = updater(previous);
+      if (next !== previous) {
+        setCurrentStudy(next);
+        const saved = saveStudyState(next, true);
+        void saved.then(() => {
+          if (message && studyRef.current === next) showToast(message);
+        }, (error) => {
+          if (studyRef.current === next) showToast(errorMessage("学习记录保存失败", error));
+        });
+        return saved;
+      }
+      if (message) showToast(message);
+      return Promise.resolve();
+    },
+    [setCurrentStudy, showToast, workspaceRevision],
+  );
+
+  const flushWorkspace = useCallback(async () => {
+    await Promise.all([flushPendingStudyStateSave(), universityWriteRef.current]);
+  }, []);
+
+  const openProfile = useCallback(() => setActiveTab("profile"), []);
+  const autoSyncBaselineRef = useRef<CloudBaseline | null>(null);
+  const { loading, loadError, retryWorkspaceLoad, startupFallback, runWorkspaceReplacement } = useWorkspaceBoot({
+    workspaceReady, workspaceReplacing, savedUniversitiesRef, studyRef, setCurrentStudy, setCurrentUniversities,
+    openProfile, closeSettings, showToast, autoSyncBaselineRef,
+  });
+  const { hasRemoteSyncUpdate, setHasRemoteSyncUpdate, syncCheckFailed, setSyncCheckFailed, rollbackSnapshot, setRollbackSnapshot } =
+    useCloudAutoSync({ loading, loadError, inTauri, backupModalOpen, workspaceRevision, workspaceOperationEpoch,
+      workspaceReplacing, universities, universityRef, studyState, studyRef, autoSyncBaselineRef, flushWorkspace, persistStudy, showToast });
+  const { appVersion, updateCheckResult, availableUpdateVersion, checkIfNeeded, appearance } =
+    useAppUpdaterLifecycle({ loading, loadError, inTauri, showToast });
+  useEffect(() => () => clearTimeout(toastTimerRef.current), []);
 
   // 全局主题同步到 html.dark
   useEffect(() => {
@@ -292,6 +348,12 @@ export function App() {
   // 全局快捷键 ⌘K / Ctrl+K 打开命令面板
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!workspaceReady.current || workspaceReplacing.current || settingsTab || weeklyReportOpen || quickCaptureEpoch !== null) return;
+      if (isQuickCaptureShortcut(e, isEditableShortcutTarget(e.target), commandPaletteOpen || hasModalLayer())) {
+        e.preventDefault();
+        openQuickCapture();
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
@@ -302,191 +364,115 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [commandPaletteOpen, openQuickCapture, quickCaptureEpoch, settingsTab, weeklyReportOpen]);
 
-  // 启动时读取应用真实版本号，并在桌面端延迟 3 秒静默检查更新
-  useEffect(() => {
-    let cancelled = false;
-    void getCurrentAppVersion().then((ver) => {
-      if (!cancelled && ver) setAppVersion(ver);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const handleCheckForUpdates = useCallback(
-    async (options?: { silent?: boolean; proxyUrl?: string }) => {
-      setCheckingUpdate(true);
-      try {
-        const res = await checkAppUpdate({ proxyUrl: options?.proxyUrl });
-        const prevUpdate = updateResultRef.current?.rawUpdate;
-        if (prevUpdate && prevUpdate !== res.rawUpdate) {
-          void prevUpdate.close().catch(() => undefined);
-        }
-        updateResultRef.current = res;
-        setUpdateCheckResult(res);
-
-        if (
-          options?.silent &&
-          res.status === "available" &&
-          res.latestVersion &&
-          res.latestVersion !== getIgnoredUpdateVersion()
-        ) {
-          showToast(
-            `发现新版本 v${res.latestVersion}，点击顶栏「更新」可一键下载并重启覆盖`,
-          );
-        }
-      } finally {
-        setCheckingUpdate(false);
-      }
-    },
-    [showToast],
-  );
-
-  const handleOpenUpdateModal = useCallback(() => {
-    setUpdateModalOpen(true);
-    if (!updateResultRef.current && !checkingUpdate) {
-      void handleCheckForUpdates({ silent: false });
-    }
-  }, [checkingUpdate, handleCheckForUpdates]);
-
-  useEffect(() => {
-    if (loading || !inTauri || startupUpdateCheckedRef.current) return;
-    startupUpdateCheckedRef.current = true;
-    if (!getAutoCheckUpdate()) return;
-
-    const timer = window.setTimeout(() => {
-      void handleCheckForUpdates({ silent: true });
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [loading, inTauri, handleCheckForUpdates]);
-
-  // 启动时静默检查云端是否有更新版本（仅提示，不静默覆盖本地）
-  useEffect(() => {
-    if (loading || !inTauri || startupSyncCheckedRef.current) return;
-    startupSyncCheckedRef.current = true;
-    const cfg = studyState.syncConfig;
-    if (cfg.mode === "off" || !cfg.checkOnStartup) return;
-
-    let cancelled = false;
-    void inspectRemoteSync(cfg).then((res) => {
-      if (cancelled || !res.ok || !res.remote?.exists) return;
-      if (res.remote.revision && res.remote.revision !== cfg.lastSyncedRev) {
-        setHasRemoteSyncUpdate(true);
-        showToast("检测到云端有较新学习记录，点击左侧「云同步与备份」可拉取");
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [loading, inTauri, studyState.syncConfig, showToast]);
-
-  // 剔除密钥与本机 syncConfig 的内容摘要，防止刷新同步元数据引起自动推送循环
-  const syncContentDigest = useMemo(() => {
-    if (loading) return "";
-    return JSON.stringify(sanitizeWorkspaceForSync(universities, studyState));
-  }, [loading, universities, studyState]);
-
-  // 开启自动推送时，本地学习数据变更 15 秒后防抖同步
-  useEffect(() => {
-    if (loading || !syncContentDigest) return;
-    if (skipNextAutoPushRef.current) {
-      skipNextAutoPushRef.current = false;
-      return;
-    }
-    const cfg = studyState.syncConfig;
-    if (!inTauri || cfg.mode === "off" || !cfg.autoPushOnChange) return;
-
-    const timer = window.setTimeout(() => {
-      void pushWorkspaceToSync(cfg, universities, studyState, {
-        force: false,
-      }).then((res) => {
-        if (res.ok && res.revision) {
-          setHasRemoteSyncUpdate(false);
-          setStudyState((prev) => {
-            const next: StudyState = {
-              ...prev,
-              syncConfig: {
-                ...prev.syncConfig,
-                lastSyncedAt: res.syncedAt || new Date().toISOString(),
-                lastSyncedRev: res.revision || prev.syncConfig.lastSyncedRev,
-                lastSyncedDirection: "push",
-              },
-            };
-            void saveStudyState(next);
-            return next;
-          });
-        } else if (res.conflict) {
-          setHasRemoteSyncUpdate(true);
-          showToast("自动推送暂停：云端有更新版本，请打开「云同步与备份」确认");
-        }
-      });
-    }, 15_000);
-
-    return () => window.clearTimeout(timer);
-    // 仅追踪有效同步内容变更与同步开关状态
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    syncContentDigest,
-    loading,
-    inTauri,
-    studyState.syncConfig.mode,
-    studyState.syncConfig.autoPushOnChange,
-  ]);
-
-  const persistUniversities = async (next: University[], message?: string) => {
-    setUniversities(next);
-    await saveUniversities(next);
-    if (message) showToast(message);
+  const openSettings = setSettingsTab;
+  const openAllExamScores = () => {
+    setOpenExamLedger(true);
+    setActiveTab("subjects");
+  };
+  const openExamComposer = () => {
+    setPendingBankSubTabToken({ id: generateId("bt"), tab: "compose" });
+    setActiveTab("bank");
+  };
+  const handleOpenUpdateModal = () => {
+    openSettings("appearance");
+    checkIfNeeded();
   };
 
-  const persistStudy = useCallback(
-    async (updater: (prev: StudyState) => StudyState, message?: string) => {
-      setStudyState((prev) => {
-        const next = updater(prev);
-        void saveStudyState(next);
-        return next;
-      });
+  const persistUniversities = async (next: University[], message?: string) => {
+    if (!workspaceReady.current || workspaceReplacing.current || workspaceRevision !== workspaceRevisionRef.current) {
+      throw new Error("工作区尚未就绪或已更新，请重新操作");
+    }
+    setCurrentUniversities(next);
+    const write = saveUniversities(next);
+    universityWriteRef.current = write;
+    try {
+      await write;
+      savedUniversitiesRef.current = next;
       if (message) showToast(message);
-    },
-    [showToast],
-  );
+    } catch (error) {
+      if (universityRef.current === next) setCurrentUniversities(savedUniversitiesRef.current);
+      throw error;
+    } finally {
+      if (universityWriteRef.current === write) universityWriteRef.current = Promise.resolve();
+    }
+  };
 
-  const handleAddFocusSession = useCallback(
-    (minutes: number) => {
-      const today = getTodayStr();
-      void persistStudy((prev) => {
-        const prevFocus = prev.focusStats;
-        const baseToday = prevFocus.todayDate === today ? prevFocus.todayMinutes : 0;
-        const prevDayHist = prev.focusHistory[today] ?? 0;
-        return {
-          ...prev,
-          focusStats: {
-            todayDate: today,
-            todayMinutes: baseToday + minutes,
-            totalSessions: prevFocus.totalSessions + 1,
-            totalMinutes: prevFocus.totalMinutes + minutes,
-          },
-          focusHistory: {
-            ...prev.focusHistory,
-            [today]: Math.max(prevDayHist, baseToday) + minutes,
-          },
-        };
-      }, `已完成一次 ${minutes} 分钟专注，计入今日时长`);
-    },
-    [persistStudy],
-  );
+  const reportWrite = (action: Promise<unknown>, failure = "院校数据保存失败") => {
+    void action.catch((error) => showToast(errorMessage(failure, error)));
+  };
+
+  const updatePlanning = useCallback((update: PlanningUpdate) => {
+    if (!workspaceReady.current || workspaceReplacing.current || workspaceRevision !== workspaceRevisionRef.current) return;
+    const next = update(studyRef.current);
+    void persistStudy(() => next.state, next.message);
+  }, [persistStudy, workspaceRevision]);
+
+  const handleAddFocusSession = useCallback((minutes: number, subject: SubjectCategory, binding?: FocusBlockBinding) => {
+    updatePlanning((current) => {
+      const result = finishFocusSession(current, minutes, subject, getTodayStr(), binding);
+      const checked = result.checked.map((title, index) => (index ? "待办" : "时间块") + "「" + title + "」");
+      return {
+        state: result.state,
+        message: `已记录 ${minutes} 分钟专注${checked.length ? `，已自动打卡${checked.join("和")}` : ""}`,
+      };
+    });
+  }, [updatePlanning]);
 
   const pomodoro = usePomodoro(handleAddFocusSession);
+  const ambientNoise = usePomodoroNoise(pomodoro.running);
+  const widgetSnapshot = useMemo(() => ({
+    title: pomodoro.binding?.title ?? "", seconds: pomodoro.secondsLeft, mode: pomodoro.presetKey,
+    subject: pomodoro.focusSubject, phase: pomodoro.running ? "running" : pomodoro.isDirty ? "paused" : "ready",
+    noise: ambientNoise.noiseState.playing,
+  } as const), [ambientNoise.noiseState.playing, pomodoro.binding?.title, pomodoro.focusSubject,
+    pomodoro.isDirty, pomodoro.presetKey, pomodoro.running, pomodoro.secondsLeft]);
+  const desktopPomodoro = useDesktopPomodoro(inTauri && !loading && !loadError && !replacingWorkspace, widgetSnapshot, (action) => {
+    if (!workspaceReady.current || workspaceReplacing.current || workspaceRevision !== workspaceRevisionRef.current) return;
+    if (action === "toggle") pomodoro.toggleRunning();
+    if (action === "reset") pomodoro.reset();
+    if (action === "quick_capture" && !hasModalLayer()) openQuickCapture();
+  }, showToast);
 
-  const handleStartBlockFocus = useCallback(
-    (category: SubjectCategory, durationMinutes: number) => {
-      pomodoro.startForSubject(category, durationMinutes);
-      showToast(`已开启「${category}」番茄专注，计时已在左侧栏同步`);
-    },
-    [pomodoro, showToast],
-  );
+  useEffect(() => {
+    const binding = pomodoro.binding;
+    if (!binding) return;
+    const block = studyState.dailyBlocks.find((item) => item.id === binding.blockId);
+    if (!block || block.completed || (binding.subjectId && !studyState.subjects.some((subject) => subject.id === binding.subjectId))) pomodoro.clearBinding();
+    else if (block.title !== binding.title) pomodoro.updateBinding({ ...binding, title: block.title });
+  }, [pomodoro.binding, pomodoro.clearBinding, pomodoro.updateBinding, studyState.dailyBlocks, studyState.subjects]);
+
+  const openScheduleDate = (date: string, focusTimer = false) => {
+    setScheduleNavigation({ date, focusTimer });
+    setActiveTab("schedule");
+    setSelectedUnivId(null);
+  };
+  const consumeScheduleNavigation = useCallback((request: { date: string; focusTimer?: boolean }) => {
+    setScheduleNavigation((current) => current === request ? undefined : current);
+  }, []);
+
+  const handleScheduleTask = (taskId: string) => {
+    const result = scheduleTaskInFirstSlot(studyRef.current, taskId, getTodayStr(), () => generateId("blk"));
+    if (result.kind === "existing") openScheduleDate(result.block.date);
+    if (result.kind === "full") showToast(`${result.date} 排期已满，没有足够的连续空档`);
+    if (result.kind === "created") {
+      const { block } = result;
+      void persistStudy((state) => ({ ...state, dailyBlocks: [...state.dailyBlocks, block] }),
+        `已排入 ${block.date} ${block.startTime}–${block.endTime}`);
+    }
+  };
+
+  const handleToggleBlock = (id: string) => void persistStudy((state) => setBlockCompleted(state, id));
+  const handleToggleTask = (id: string) => void persistStudy((state) => setTaskCompleted(state, id));
+
+  const handleStartBlockFocus = (reference: Pick<DailyTimeBlock, "id" | "title">) => {
+    const block = studyRef.current.dailyBlocks.find((item) => item.id === reference.id);
+    if (!block || block.completed || block.subjectCategory === "休息") return;
+    const category = block.subjectCategory === "通用" ? "专业课" : block.subjectCategory;
+    pomodoro.startForSubject(category, blockMinutes(block), { blockId: block.id, title: block.title, subjectId: block.subjectId });
+    showToast(`已开启「${block.title}」番茄专注，计时已在左侧栏同步`);
+  };
 
   const selectedUniversity = useMemo(
     () => universities.find((u) => u.id === selectedUnivId) ?? null,
@@ -505,22 +491,52 @@ export function App() {
     ).length;
   }, [studyState.mistakes]);
 
-  const missingSeedUniversities = useMemo(
-    () =>
-      SEED_UNIVERSITIES.filter(
-        (su) => !universities.some((u) => u.id === su.id || u.name === su.name),
-      ),
-    [universities],
+  const isCurrentWorkspace = useCallback(
+    () => !workspaceReplacing.current && workspaceRevision === workspaceRevisionRef.current,
+    [workspaceRevision],
   );
-
-  const handleMergeSeedUniversities = async () => {
-    if (missingSeedUniversities.length === 0) return;
-    const merged = [...universities, ...structuredClone(missingSeedUniversities)];
-    await persistUniversities(
-      merged,
-      `已导入 ${missingSeedUniversities.length} 所新增内置高校（保留您现有数据）`,
-    );
+  const assertCurrentWorkspace = useCallback(() => {
+    if (!isCurrentWorkspace()) throw new Error("工作区正在替换或已更新，请重新操作");
+  }, [isCurrentWorkspace]);
+  const isCurrentCapture = () => quickCaptureEpoch === workspaceOperationEpoch.current && workspaceReady.current && isCurrentWorkspace();
+  const handleQuickCapture = (card: MistakeItem) => {
+    const operation = (async () => {
+      const { updateMistakes } = await import("./utils/questionReview");
+      if (!isCurrentCapture()) throw new Error("快记所属的工作区已更新");
+      if (card.imageDataUrl) {
+        const { retainImage } = await import("./utils/mediaStore");
+        if (!isCurrentCapture()) throw new Error("快记所属的工作区已更新");
+        card = { ...card, imageDataUrl: await retainImage(card.imageDataUrl) };
+        if (!isCurrentCapture()) throw new Error("快记所属的工作区已更新");
+      }
+      await persistStudy((state) => updateMistakes(
+        state, [card, ...state.mistakes.filter(({ id }) => id !== card.id)], card.updatedAt,
+      ));
+      if (isCurrentCapture()) showToast(card.cardType === "memorize" ? "已收录背诵卡" : "已收录错题卡");
+    })();
+    quickCaptureWrite.current = operation;
+    const clear = () => { if (quickCaptureWrite.current === operation) quickCaptureWrite.current = null; };
+    void operation.then(clear, clear);
+    return operation;
   };
+  const planGate = useRef(false);
+  const [planBusy, setPlanBusy] = useState(false);
+  const runPlanAction = useCallback((action: (isCurrent: () => boolean) => Promise<boolean>) => {
+    if (!workspaceReady.current || !isCurrentWorkspace()) return Promise.resolve(false);
+    const epoch = workspaceOperationEpoch.current;
+    const isCurrent = () => isCurrentWorkspace() && epoch === workspaceOperationEpoch.current;
+    return runExclusive(planGate, async () => {
+      setPlanBusy(true);
+      try {
+        return await action(isCurrent);
+      } catch (error) {
+        if (isCurrent()) throw error;
+        return false;
+      } finally {
+        setPlanBusy(false);
+      }
+    });
+  }, [isCurrentWorkspace]);
 
   const activeGoalPair = useMemo(() => {
     if (!studyState.activeGoal) return null;
@@ -545,29 +561,70 @@ export function App() {
     ? `${activeGoalSummary.shortName} · ${activeGoalSummary.majorLabel}`
     : undefined;
 
-  const handleSyncGoalToPlan = useCallback(
-    (
-      university: University,
-      major: Major,
-      safetyMargin = studyState.activeGoal?.safetyMargin ?? 15,
-      regenerateTodayBlocks = false,
-    ) => {
-      let summaryMsg = "";
-      void persistStudy((prev) => {
-        const res = buildSyncedPlanForGoal({
-          university,
-          major,
-          currentStudyState: prev,
-          safetyMargin,
-          regenerateTodayBlocks,
-        });
-        summaryMsg = res.summaryMessage;
-        return res.nextStudyState;
-      });
-      if (summaryMsg) showToast(summaryMsg);
-    },
-    [persistStudy, showToast, studyState.activeGoal?.safetyMargin],
-  );
+  const syncGoalToPlan = async (
+    isCurrent: () => boolean,
+    universityId: string,
+    majorId: string,
+    safetyMargin?: number,
+    regenerateTodayBlocks = false,
+  ) => {
+    const { buildSyncedPlanForGoal } = await import("./utils/planSync");
+    if (!isCurrent()) return false;
+    const university = universityRef.current.find((item) => item.id === universityId);
+    const major = university?.majors.find((item) => item.id === majorId);
+    if (!university || !major) throw new Error("目标院校或专业已变更，请重新选择");
+    const currentStudyState = studyRef.current;
+    const goal = currentStudyState.activeGoal;
+    const previousGoalMajorCode = universityRef.current.find((item) => item.id === goal?.universityId)
+      ?.majors.find((item) => item.id === goal?.majorId)?.code;
+    const { nextStudyState, summaryMessage } = buildSyncedPlanForGoal({
+      university, major, currentStudyState, regenerateTodayBlocks, previousGoalMajorCode,
+      safetyMargin: safetyMargin ?? goal?.safetyMargin ?? 15,
+    });
+    await persistStudy(() => nextStudyState, summaryMessage);
+    return isCurrent();
+  };
+
+  const handleMergeSeedUniversities = () => runPlanAction(async (isCurrent) => {
+    const { SEED_UNIVERSITIES } = await import("./db/seed");
+    if (!isCurrent()) return false;
+    const current = universityRef.current;
+    const missing = SEED_UNIVERSITIES.filter((seed) => !current.some((item) => item.id === seed.id || item.name === seed.name));
+    if (!missing.length) {
+      showToast("内置参考院校已全部收录");
+      return true;
+    }
+    await persistUniversities([...current, ...structuredClone(missing)], `已补充 ${missing.length} 所内置参考院校`);
+    return isCurrent();
+  });
+
+  const handleSyncGoalToPlan = (university: University, major: Major) =>
+    runPlanAction((isCurrent) => syncGoalToPlan(isCurrent, university.id, major.id));
+
+  const handleSyncTargetSubjects = (major: Major, university: University) => {
+    const originalGoal = studyRef.current.activeGoal;
+    reportWrite(runPlanAction(async (isCurrent) => {
+      const [{ syncSubjectsForMajor }, { applySubjectChanges }] = await Promise.all([
+        import("./utils/planSync"), import("./utils/subjectLifecycle"),
+      ]);
+      if (!isCurrent()) return false;
+      const current = studyRef.current;
+      const goal = current.activeGoal;
+      if (goal?.universityId !== originalGoal?.universityId || goal?.majorId !== originalGoal?.majorId) return false;
+      const liveMajor = universityRef.current.find((item) => item.id === university.id)
+        ?.majors.find((item) => item.id === major.id);
+      if (!liveMajor) throw new Error("目标专业已变更，请重新选择");
+      const { subjects, archivedExamSubjects } = syncSubjectsForMajor(
+        liveMajor, current.subjects, current.archivedExamSubjects, goal?.safetyMargin, current.examTarget.date,
+      );
+      await persistStudy((prev) => ({
+        ...applySubjectChanges(prev, subjects, archivedExamSubjects),
+        activeGoal: prev.activeGoal?.universityId === university.id && prev.activeGoal.majorId === major.id
+          ? { ...prev.activeGoal, syncedSubjectSignature: computeGoalSubjectSignature(liveMajor) } : prev.activeGoal,
+      }), `已同步「${university.name} · ${liveMajor.name}」的初试科目`);
+      return isCurrent();
+    }), "同步初试科目失败");
+  };
 
   const upsertUniversityWithMajor = (
     list: University[],
@@ -641,33 +698,39 @@ export function App() {
     safetyMargin,
     regenerateTodayBlocks,
   }: TargetApplyOptions) => {
-    const incomingMajor = university.majors[0];
-    if (!incomingMajor) return;
-
-    const { nextList, savedUniv, savedMajor } = upsertUniversityWithMajor(
-      universities,
-      university,
-      {
-        forceTargetLevel: setAsPrimaryGoal ? "target" : undefined,
-        overwritePolicy: true,
-      },
-    );
-
-    await persistUniversities(nextList);
-
+    const apply = async (isCurrent: () => boolean) => {
+      if (!university.majors[0]) return false;
+      if (setAsPrimaryGoal) await import("./utils/planSync");
+      if (!isCurrent()) return false;
+      const { nextList, savedUniv, savedMajor } = upsertUniversityWithMajor(
+        universityRef.current,
+        university,
+        { forceTargetLevel: setAsPrimaryGoal ? "target" : undefined, overwritePolicy: true },
+      );
+      await persistUniversities(nextList);
+      if (!isCurrent()) return false;
+      if (setAsPrimaryGoal) {
+        if (!await syncGoalToPlan(isCurrent, savedUniv.id, savedMajor.id, safetyMargin, regenerateTodayBlocks)) return false;
+        setSelectedUnivId(null);
+        setActiveTab("dashboard");
+      } else {
+        setActiveTab("overview");
+        setSelectedUnivId(savedUniv.id);
+        showToast(`已将 ${savedUniv.name} · ${savedMajor.name} 加入院校库`);
+      }
+      return true;
+    };
     if (setAsPrimaryGoal) {
-      handleSyncGoalToPlan(savedUniv, savedMajor, safetyMargin, regenerateTodayBlocks);
-      setSelectedUnivId(null);
-      setActiveTab("dashboard");
+      if (await runPlanAction(apply) === undefined) throw new Error("正在同步计划，请稍后重试");
     } else {
-      setActiveTab("overview");
-      setSelectedUnivId(savedUniv.id);
-      showToast(`已将 ${savedUniv.name} · ${savedMajor.name} 加入院校库`);
+      await apply(isCurrentWorkspace);
     }
   };
 
   const handleBatchImportRecommendations = async (recs: SchoolRecommendation[]) => {
-    let workingList = [...universities];
+    const { buildUniversityFromRecommendation } = await import("./utils/schoolRecommender");
+    assertCurrentWorkspace();
+    let workingList = [...universityRef.current];
     for (const rec of recs) {
       const candidateUniv = buildUniversityFromRecommendation(rec);
       const res = upsertUniversityWithMajor(workingList, candidateUniv, {
@@ -687,28 +750,34 @@ export function App() {
     rec: SchoolRecommendation,
     setAsPrimaryGoal: boolean,
   ) => {
-    const candidateUniv = buildUniversityFromRecommendation(rec);
-    const { nextList, savedUniv, savedMajor } = upsertUniversityWithMajor(
-      universities,
-      candidateUniv,
-      {
-        forceTargetLevel: setAsPrimaryGoal ? "target" : rec.tier,
-        overwritePolicy: false,
-      },
-    );
-    await persistUniversities(nextList);
-
-    if (setAsPrimaryGoal) {
-      handleSyncGoalToPlan(
-        savedUniv,
-        savedMajor,
-        studyState.activeGoal?.safetyMargin ?? 15,
-        false,
+    const epoch = workspaceOperationEpoch.current;
+    const apply = async (isCurrent: () => boolean) => {
+      const [{ buildUniversityFromRecommendation }] = await Promise.all([
+        import("./utils/schoolRecommender"), setAsPrimaryGoal ? import("./utils/planSync") : undefined,
+      ]);
+      if (!isCurrent()) return false;
+      const current = studyRef.current.recommendations.find((item) => item.id === rec.id);
+      if (!current) return false;
+      const candidateUniv = buildUniversityFromRecommendation(current);
+      const { nextList, savedUniv, savedMajor } = upsertUniversityWithMajor(
+        universityRef.current, candidateUniv,
+        { forceTargetLevel: setAsPrimaryGoal ? "target" : current.tier, overwritePolicy: false },
       );
-      setSelectedUnivId(null);
-      setActiveTab("dashboard");
+      await persistUniversities(nextList);
+      if (!isCurrent()) return false;
+      if (setAsPrimaryGoal) {
+        if (!await syncGoalToPlan(isCurrent, savedUniv.id, savedMajor.id)) return false;
+        setSelectedUnivId(null);
+        setActiveTab("dashboard");
+      } else {
+        showToast(`已将 ${savedUniv.name} · ${savedMajor.name} 加入院校库`);
+      }
+      return true;
+    };
+    if (setAsPrimaryGoal) {
+      if (await runPlanAction(apply) === undefined) throw new Error("正在同步计划，请稍后重试");
     } else {
-      showToast(`已将 ${savedUniv.name} · ${savedMajor.name} 加入院校库`);
+      await apply(() => isCurrentWorkspace() && epoch === workspaceOperationEpoch.current);
     }
   };
 
@@ -719,7 +788,7 @@ export function App() {
       defaultTargetLevel?: University["targetLevel"];
     },
   ) => {
-    const existing = universities.find((u) => u.name.trim() === entry.name.trim());
+    const existing = universityRef.current.find((u) => u.name.trim() === entry.name.trim());
     if (existing) {
       if (!options?.stayOnPage) {
         setActiveTab("overview");
@@ -755,7 +824,7 @@ export function App() {
       majors: [],
       updatedAt: getTodayStr(),
     };
-    const nextList = [newUniv, ...universities];
+    const nextList = [newUniv, ...universityRef.current];
     await persistUniversities(
       nextList,
       options?.stayOnPage
@@ -849,7 +918,7 @@ export function App() {
     };
 
     const { nextList, savedUniv, savedMajor } = upsertUniversityWithMajor(
-      universities,
+      universityRef.current,
       candidateUniv,
       { forceTargetLevel: "target", overwritePolicy: false },
     );
@@ -859,55 +928,28 @@ export function App() {
     );
   };
 
-  const handleImportRecommendedMaterials = useCallback(
-    (params: {
-      majorQuery: string;
-      degreeType?: "学硕" | "专硕";
-      schoolName?: string;
-      customReferenceBooks?: string;
-      examMajor?: string;
-    }) => {
-      const previewCreated = buildStudyMaterialsFromMajor({
-        majorQuery: params.majorQuery,
-        degreeType: params.degreeType,
-        schoolName: params.schoolName,
-        customReferenceBooks: params.customReferenceBooks,
-        examMajor: params.examMajor,
-        existingMaterials: studyState.materials,
-      });
-
-      if (previewCreated.length === 0) {
-        showToast(`「${params.majorQuery}」推荐书单已全部收录在学习资料库中`);
-        return;
-      }
-
-      void persistStudy(
-        (prev) => {
-          const created = buildStudyMaterialsFromMajor({
-            majorQuery: params.majorQuery,
-            degreeType: params.degreeType,
-            schoolName: params.schoolName,
-            customReferenceBooks: params.customReferenceBooks,
-            examMajor: params.examMajor,
-            existingMaterials: prev.materials,
-          });
-          if (created.length === 0) return prev;
-          return {
-            ...prev,
-            materials: [...created, ...prev.materials],
-          };
-        },
-        `已导入 ${previewCreated.length} 份「${params.majorQuery}」推荐书目与资料（已自动去重）`,
-      );
-    },
-    [persistStudy, showToast, studyState.materials],
-  );
+  const handleImportRecommendedMaterials = (
+    params: Omit<Parameters<typeof buildStudyMaterialsFromMajor>[0], "existingMaterials">,
+  ) => runPlanAction(async (isCurrent) => {
+    const { buildStudyMaterialsFromMajor } = await import("./utils/planSync");
+    if (!isCurrent()) return false;
+    const created = buildStudyMaterialsFromMajor({ ...params, existingMaterials: studyRef.current.materials });
+    if (created.length === 0) {
+      showToast(`「${params.majorQuery}」推荐书单已全部收录在学习资料库中`);
+      return true;
+    }
+    await persistStudy(
+      (prev) => ({ ...prev, materials: [...created, ...prev.materials] }),
+      `已导入 ${created.length} 份「${params.majorQuery}」推荐书目与资料（已自动去重）`,
+    );
+    return isCurrent();
+  });
 
   const handleSaveUniversity = async (univ: University) => {
-    const exists = universities.some((u) => u.id === univ.id);
+    const exists = universityRef.current.some((u) => u.id === univ.id);
     const next = exists
-      ? universities.map((u) => (u.id === univ.id ? univ : u))
-      : [univ, ...universities];
+      ? universityRef.current.map((u) => (u.id === univ.id ? univ : u))
+      : [univ, ...universityRef.current];
     setUnivModalState({ open: false });
     await persistUniversities(
       next,
@@ -924,20 +966,17 @@ export function App() {
       onConfirm: () => {
         setConfirmState(null);
         setSelectedUnivId(null);
-        if (studyState.activeGoal?.universityId === univ.id) {
-          void persistStudy((prev) => ({ ...prev, activeGoal: null }));
-        }
-        void persistUniversities(
-          universities.filter((u) => u.id !== univ.id),
+        reportWrite(persistUniversities(
+          universityRef.current.filter((u) => u.id !== univ.id),
           `已移除 ${univ.name}`,
-        );
+        ).then(() => persistStudy((prev) => reconcileActiveGoal(prev, universityRef.current))));
       },
     });
   };
 
   const handleChangeTargetLevel = async (univId: string, level: TargetLevel) => {
     const today = getTodayStr();
-    const next = universities.map((u) =>
+    const next = universityRef.current.map((u) =>
       u.id === univId ? { ...u, targetLevel: level, updatedAt: today } : u,
     );
     await persistUniversities(next, "已更新志愿梯队标记");
@@ -945,7 +984,7 @@ export function App() {
 
   const handleSaveMajor = async (universityId: string, major: Major) => {
     const today = getTodayStr();
-    const next = universities.map((u) => {
+    const next = universityRef.current.map((u) => {
       if (u.id !== universityId) return u;
       const exists = u.majors.some((m) => m.id === major.id);
       const majors = exists
@@ -958,7 +997,7 @@ export function App() {
   };
 
   const handleDeleteMajor = (universityId: string, majorId: string) => {
-    const univ = universities.find((u) => u.id === universityId);
+    const univ = universityRef.current.find((u) => u.id === universityId);
     const major = univ?.majors.find((m) => m.id === majorId);
     setConfirmState({
       title: `删除专业「${major ? `${major.code} ${major.name}` : "目标专业"}」`,
@@ -967,18 +1006,13 @@ export function App() {
       onConfirm: () => {
         setConfirmState(null);
         const today = getTodayStr();
-        const next = universities.map((u) =>
+        const next = universityRef.current.map((u) =>
           u.id === universityId
             ? { ...u, majors: u.majors.filter((m) => m.id !== majorId), updatedAt: today }
             : u,
         );
-        if (
-          studyState.activeGoal?.universityId === universityId &&
-          studyState.activeGoal?.majorId === majorId
-        ) {
-          void persistStudy((prev) => ({ ...prev, activeGoal: null }));
-        }
-        void persistUniversities(next, "已删除专业记录");
+        reportWrite(persistUniversities(next, "已删除专业记录")
+          .then(() => persistStudy((prev) => reconcileActiveGoal(prev, universityRef.current))));
       },
     });
   };
@@ -989,7 +1023,7 @@ export function App() {
     stat: AdmissionStat,
   ) => {
     const today = getTodayStr();
-    const next = universities.map((u) => {
+    const next = universityRef.current.map((u) => {
       if (u.id !== universityId) return u;
       return {
         ...u,
@@ -1014,7 +1048,7 @@ export function App() {
     statId: string,
   ) => {
     const today = getTodayStr();
-    const next = universities.map((u) => {
+    const next = universityRef.current.map((u) => {
       if (u.id !== universityId) return u;
       return {
         ...u,
@@ -1027,20 +1061,21 @@ export function App() {
     await persistUniversities(next, "已删除该年份招录记录");
   };
 
+  const updateSubjects = async (change: (state: StudyState) => SubjectItem[], message?: string) => {
+    const { applySubjectChanges } = await import("./utils/subjectLifecycle");
+    assertCurrentWorkspace();
+    await persistStudy((prev) => applySubjectChanges(prev, change(prev)), message);
+  };
+
   const handleRequestDeleteSubject = (subject: SubjectItem) => {
     setConfirmState({
       title: `删除科目「${subject.code} ${subject.name}」`,
-      description: "删除后该科目的章节知识树与全部模考成绩台账将被一并清除。",
+      description: "该科目及其章节进度和模考成绩将归档，相关学习记录会解除科目绑定。",
       confirmText: "确认删除",
       onConfirm: () => {
         setConfirmState(null);
-        void persistStudy(
-          (prev) => ({
-            ...prev,
-            subjects: prev.subjects.filter((s) => s.id !== subject.id),
-          }),
-          `已删除科目「${subject.name}」`,
-        );
+        reportWrite(updateSubjects((prev) => prev.subjects.filter((s) => s.id !== subject.id),
+          `已删除科目「${subject.name}」`), "删除科目失败");
       },
     });
   };
@@ -1064,21 +1099,59 @@ export function App() {
   };
 
   const handleRequestDeleteMistake = (item: MistakeItem) => {
+    const typeLabel = item.cardType === "memorize" ? "背诵卡" : "错题卡";
     setConfirmState({
-      title: `删除错题「${item.chapter}」`,
-      description: "确认将该道错题及其解析备注从错题本中移除吗？",
+      title: `删除${typeLabel}「${item.chapter}」`,
+      description: "确认移除这张卡片及其备注吗？",
       confirmText: "确认删除",
-      onConfirm: () => {
+      onConfirm: async () => {
         setConfirmState(null);
-        void persistStudy(
-          (prev) => ({
-            ...prev,
-            mistakes: prev.mistakes.filter((m) => m.id !== item.id),
-          }),
-          "已删除错题记录",
-        );
+        const updatedAt = new Date().toISOString();
+        try {
+          const { updateMistakes } = await import("./utils/questionReview");
+          if (!isCurrentWorkspace()) return;
+          if (!studyRef.current.mistakes.includes(item)) {
+            showToast("这张卡片已更新，请重新确认删除");
+            return;
+          }
+          await persistStudy(
+            (prev) => prev.mistakes.includes(item) ? updateMistakes(prev, prev.mistakes.filter((m) => m !== item), updatedAt) : prev,
+            `已删除${typeLabel}`,
+          );
+        } catch (error) {
+          if (isCurrentWorkspace()) showToast(errorMessage("删除卡片失败", error));
+        }
       },
     });
+  };
+
+  const handleStartTopicPractice = async (subjectId: string, topicId: string) => {
+    try {
+      const [{ buildTopicPracticePack }, { updateQuestionBanks }, { PRACTICE_DRAFT_KEY, readPracticeDraft }] = await Promise.all([
+        import("./utils/multiRoundPractice"), import("./utils/questionReview"), import("./utils/questionPractice"),
+      ]);
+      if (!workspaceReady.current || !isCurrentWorkspace()) return;
+      const current = studyRef.current;
+      const draft = window.localStorage.getItem(PRACTICE_DRAFT_KEY);
+      if (draft && readPracticeDraft(draft, current.questionBanks)) {
+        setActiveTab("bank");
+        showToast("已有进行中的刷题草稿，请先继续或放弃");
+        return;
+      }
+      const pack = buildTopicPracticePack(current, subjectId, topicId, generateId("topic"), new Date().toISOString());
+      if (!pack) {
+        showToast("当前章节没有可组卷的题目，请到制题中心先添加题目");
+        setPendingBankSubTabToken({ id: generateId("bt"), tab: "generate" });
+      } else {
+        const existing = current.questionBanks.some((item) => item.id === pack.id);
+        void persistStudy((previous) => updateQuestionBanks(previous, existing
+          ? previous.questionBanks.map((item) => item.id === pack.id ? pack : item) : [pack, ...previous.questionBanks]));
+        setPendingBankSubTabToken({ id: generateId("bt"), tab: "practice", startPracticeBankId: pack.id });
+      }
+      setActiveTab("bank");
+    } catch (error) {
+      if (isCurrentWorkspace()) showToast(errorMessage("准备章节补漏小卷失败", error));
+    }
   };
 
   const handleRequestDeleteBank = (pack: QuestionBankPack) => {
@@ -1087,15 +1160,22 @@ export function App() {
       description: "删除后将移除该题库内的全部题目（已加入错题本的题目不受影响）。",
       confirmText: "确认删除",
       danger: true,
-      onConfirm: () => {
+      onConfirm: async () => {
         setConfirmState(null);
-        void persistStudy(
-          (prev) => ({
-            ...prev,
-            questionBanks: prev.questionBanks.filter((b) => b.id !== pack.id),
-          }),
-          `已删除题库「${pack.title}」`,
-        );
+        try {
+          const [{ updateQuestionBanks }, { clearPracticeDraftForBank }] = await Promise.all([
+            import("./utils/questionReview"), import("./utils/questionPractice"),
+          ]);
+          if (!isCurrentWorkspace()) return;
+          await persistStudy(
+            (prev) => updateQuestionBanks(prev, prev.questionBanks.filter((b) => b.id !== pack.id)),
+            `已删除题库「${pack.title}」`,
+          );
+          if (!isCurrentWorkspace()) return;
+          clearPracticeDraftForBank(window.localStorage, pack.id);
+        } catch (error) {
+          if (isCurrentWorkspace()) showToast(errorMessage("删除题库或清除本机草稿失败", error));
+        }
       },
     });
   };
@@ -1105,23 +1185,19 @@ export function App() {
     bankTitle: string,
     today: string,
     customNote?: string,
+    bankId?: string,
   ): MistakeItem => {
-    const stem = q.stem.trim();
-    const optionsBlock =
-      q.options && q.options.length > 0 ? `\n${q.options.join("\n")}` : "";
-    const questionPrefix =
-      q.imageDataUrl && q.preferImageDisplay ? "[见下方原题高清截图] " : "";
-    const trimmedCustomNote = customNote?.trim();
     return {
       id: generateId("mis"),
       subjectCategory: q.subjectCategory,
       chapter: q.chapter || "刷题错题",
       source: `${bankTitle}（${q.sourceRef || "刷题练习"}）`,
-      question: `${questionPrefix}${stem}${optionsBlock}`,
+      sourceBankId: bankId,
+      sourceQuestionId: q.id,
+      sourceQuestionSnapshot: { ...q, imageDataUrl: undefined },
+      question: formatBankMistakeQuestion(q),
       analysis: `【标准答案】${q.answer}\n${q.analysis}`,
-      note:
-        trimmedCustomNote ||
-        "由刷题/模考一键收入，建议按艾宾浩斯节奏巩固。",
+      note: customNote?.trim() || "由刷题/模考一键收入，建议按艾宾浩斯节奏巩固。",
       reasonTags: ["思路盲区"],
       imageDataUrl: q.imageDataUrl,
       mastery: "unmastered",
@@ -1133,257 +1209,245 @@ export function App() {
     };
   };
 
+  const collectBankMistakes = (
+    questions: BankQuestion[],
+    bankTitle: string,
+    notesByQuestionId?: Record<string, string>,
+    bankId?: string,
+    message?: string,
+  ): number => {
+    const today = getTodayStr();
+    const bank = { id: bankId ?? "", title: bankTitle };
+    const existing = studyRef.current.mistakes;
+    const toAdd: MistakeItem[] = [];
+    for (const question of questions) {
+      const originalBank = question.practiceSource && studyRef.current.questionBanks.find((item) => item.id === question.practiceSource?.bankId);
+      const original = originalBank?.questions.find((item) => item.id === question.practiceSource?.questionId);
+      const source = original && originalBank ? originalBank : bank;
+      const item = original ?? question;
+      if (!item.stem.trim()
+        || existing.some((mistake) => matchesBankMistake(mistake, item, source))
+        || toAdd.some((mistake) => matchesBankMistake(mistake, item, source))) continue;
+      toAdd.push(buildMistakeItemFromQuestion(item, source.title, today, notesByQuestionId?.[question.id], source.id || undefined));
+    }
+    if (toAdd.length > 0) {
+      void persistStudy((prev) => ({ ...prev, mistakes: [...toAdd, ...prev.mistakes] }), message);
+    }
+    return toAdd.length;
+  };
+
   const handleAddMistakeFromQuestion = (
     q: BankQuestion,
     bankTitle: string,
     customNote?: string,
+    bankId?: string,
   ) => {
-    const stem = q.stem.trim();
-    if (studyState.mistakes.some((m) => m.question.trim().includes(stem))) {
-      showToast("该题已在错题本中，无需重复添加");
-      return;
-    }
-    const newMistake = buildMistakeItemFromQuestion(
-      q,
-      bankTitle,
-      getTodayStr(),
-      customNote,
-    );
-    void persistStudy(
-      (prev) => ({
-        ...prev,
-        mistakes: [newMistake, ...prev.mistakes],
-      }),
+    if (!collectBankMistakes(
+      [q], bankTitle, customNote ? { [q.id]: customNote } : undefined, bankId,
       "已加入错题本并安排明日首次艾宾浩斯复习",
-    );
-  };
-
-  const handleBatchAddMistakesFromQuestions = (
-    questions: BankQuestion[],
-    bankTitle: string,
-    notesByQuestionId?: Record<string, string>,
-  ): number => {
-    const today = getTodayStr();
-    const existingTexts = new Set(
-      studyState.mistakes.map((m) => m.question.trim()),
-    );
-    const toAdd: MistakeItem[] = [];
-    for (const q of questions) {
-      const stem = q.stem.trim();
-      if (!stem) continue;
-      const duplicated = Array.from(existingTexts).some((txt) => txt.includes(stem));
-      if (duplicated) continue;
-      const item = buildMistakeItemFromQuestion(
-        q,
-        bankTitle,
-        today,
-        notesByQuestionId?.[q.id],
-      );
-      existingTexts.add(item.question.trim());
-      toAdd.push(item);
-    }
-    if (toAdd.length === 0) return 0;
-    void persistStudy((prev) => ({
-      ...prev,
-      mistakes: [...toAdd, ...prev.mistakes],
-    }));
-    return toAdd.length;
+    )) showToast("该题已在错题本中，无需重复添加");
   };
 
   const handleRecordMockExamPaper = (record: Omit<PastPaperRecord, "id">) => {
+    const { subjects, archivedExamSubjects = [], pastPapers } = studyRef.current;
+    const sessionId = record.sourceSessionId;
+    if (sessionId && (pastPapers.some((paper) => paper.sourceSessionId === sessionId) ||
+      [...subjects, ...archivedExamSubjects].some((subject) => subject.mockExams?.some((mock) => mock.sourceSessionId === sessionId)))) {
+      showToast("本次成绩已计入套卷与模考台账");
+      return;
+    }
     const nextRecord: PastPaperRecord = {
       id: generateId("paper"),
       ...record,
+      recordType: "bank_exam",
     };
     void persistStudy(
       (prev) => ({
         ...prev,
         pastPapers: [nextRecord, ...prev.pastPapers],
       }),
-      `已计入真题/模考台账（${record.score}/${record.fullScore} 分）`,
+      `已计入套卷与模考台账（${record.score}/${record.fullScore} 分）`,
     );
   };
 
-  const handleRequestDeletePastPaper = (item: PastPaperRecord) => {
+  const handleSaveLedgerEntry = async (draft: LedgerDraft, key?: string) => {
+    const epoch = workspaceOperationEpoch.current;
+    const { saveLedgerEntry } = await import("./utils/examLedgerEditing");
+    assertCurrentWorkspace();
+    if (epoch !== workspaceOperationEpoch.current) throw new Error("工作区已变更");
+    const identity = { key, id: generateId(draft.type === "mock" ? "mock" : "paper"), recordedAt: new Date().toISOString() };
+    await persistStudy((previous) => saveLedgerEntry(previous, draft, identity), key ? "已更新套卷成绩" : "已登记套卷成绩");
+  };
+
+  const handleRequestDeleteLedgerEntry = (record: ExamScoreRecord) => {
+    const epoch = workspaceOperationEpoch.current;
     setConfirmState({
-      title: `删除真题记录「${item.year} ${item.paperName}」`,
-      description: "确认从历年真题刷题台账中移除该条记录吗？",
+      title: `删除「${record.title}」的成绩`,
+      description: "确认从套卷与模考台账中删除这条成绩吗？",
       confirmText: "确认删除",
       onConfirm: () => {
         setConfirmState(null);
-        void persistStudy(
-          (prev) => ({
-            ...prev,
-            pastPapers: prev.pastPapers.filter((p) => p.id !== item.id),
-          }),
-          "已删除真题记录",
-        );
+        reportWrite(import("./utils/examLedgerEditing").then(({ deleteLedgerEntry }) => {
+          assertCurrentWorkspace();
+          if (epoch !== workspaceOperationEpoch.current) throw new Error("工作区已变更");
+          return persistStudy((previous) => deleteLedgerEntry(previous, record.id), "已删除套卷成绩");
+        }), "删除套卷成绩失败");
       },
     });
   };
 
-  const exportJsonText = useMemo(() => {
-    const payload: WorkspaceData = {
-      version: 1,
-      universities,
-      ...studyState,
-      aiConfig: {
-        ...studyState.aiConfig,
-        apiKey: "",
-      },
-      searchConfig: {
-        ...studyState.searchConfig,
-        apiKey: "",
-      },
-      syncConfig: {
-        ...studyState.syncConfig,
-        webdavUsername: "",
-        webdavPassword: "",
-      },
-    };
-    return JSON.stringify(payload, null, 2);
-  }, [universities, studyState]);
+  const getPersistedWorkspace = async () => {
+    const epoch = workspaceOperationEpoch.current;
+    for (;;) {
+      if (!workspaceReady.current || !isCurrentWorkspace() || epoch !== workspaceOperationEpoch.current) {
+        throw new Error("工作区尚未就绪或已更新，请重新导出或同步");
+      }
+      const universities = universityRef.current;
+      const studyState = studyRef.current;
+      await flushWorkspace();
+      if (isCurrentWorkspace() && epoch === workspaceOperationEpoch.current &&
+        universities === universityRef.current && studyState === studyRef.current) {
+        return { universities, studyState };
+      }
+    }
+  };
 
-  const handleDownloadBackupFile = () => {
-    const blob = new Blob([exportJsonText], {
-      type: "application/json;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `gradpath-backup-${getTodayStr()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast("已导出全量工作台备份 JSON（已自动移除 API Key 与同步密码）");
+  const getExportJsonText = async () => {
+    const epoch = workspaceOperationEpoch.current;
+    const [{ sanitizeWorkspaceForSync }, { makeWorkspaceMediaPortable }] = await Promise.all([
+      import("./utils/cloudSync"), import("./utils/workspaceMedia"),
+    ]);
+    assertCurrentWorkspace();
+    const { universities, studyState } = await getPersistedWorkspace();
+    const payload = await makeWorkspaceMediaPortable(stripCredentials({
+      ...sanitizeWorkspaceForSync(universities, studyState),
+      syncConfig: { ...studyState.syncConfig, webdavUsername: "" },
+    }));
+    if (!isCurrentWorkspace() || epoch !== workspaceOperationEpoch.current) throw new Error("工作区已变更，请重新导出");
+    return JSON.stringify(payload, null, 2);
+  };
+
+  const handleDownloadBackupFile = async () => {
+    const { nativeSaveFile } = await import("./utils/nativeSaveFile");
+    const result = await nativeSaveFile(`gradpath-backup-${getTodayStr()}.json`, await getExportJsonText());
+    showToast(result.status === "cancelled"
+      ? "已取消保存工作区备份"
+      : "已导出全量工作台备份 JSON（已自动移除 API Key 与同步密码）");
   };
 
   const applySyncedWorkspace = async (
     workspace: WorkspaceData,
-    options?: {
-      revision?: string;
-      syncedAt?: string;
-      direction?: "pull";
-      saveRollback?: boolean;
-      reason?: string;
-      message?: string;
-    },
+    options?: RestoreWorkspaceOptions & { targetTab?: NavTab; message?: string },
   ) => {
-    if (options?.saveRollback !== false) {
-      saveRollbackSnapshot(
-        universities,
-        studyState,
-        options?.reason || "同步或恢复前自动备份",
-      );
-      setRollbackSnapshot(loadRollbackSnapshot());
-    }
-
-    skipNextAutoPushRef.current = true;
-    await persistUniversities(workspace.universities);
-
-    const normalized = normalizeStudyState(workspace);
-    const nextStudy: StudyState = {
-      ...normalized,
-      aiConfig: {
-        ...normalized.aiConfig,
-        apiKey: normalized.aiConfig.apiKey || studyState.aiConfig.apiKey,
-      },
-      searchConfig: {
-        ...normalized.searchConfig,
-        apiKey: normalized.searchConfig.apiKey || studyState.searchConfig.apiKey,
-      },
-      syncConfig: {
-        ...studyState.syncConfig,
-        lastSyncedAt:
-          options?.syncedAt || studyState.syncConfig.lastSyncedAt,
-        lastSyncedRev:
-          options?.revision || studyState.syncConfig.lastSyncedRev,
-        lastSyncedDirection:
-          options?.direction || studyState.syncConfig.lastSyncedDirection,
-      },
-    };
-
-    skipNextAutoPushRef.current = true;
-    setStudyState(nextStudy);
-    await saveStudyState(nextStudy);
-    setSelectedUnivId(null);
-    if (options?.message) showToast(options.message);
+    let revertRollback: (() => Promise<void>) | undefined;
+    return await replaceWorkspace(async () => {
+      const { prepareWorkspaceRestore } = await import("./utils/workspaceReplacement");
+      const current = workspaceReady.current ? studyRef.current : startupFallback.current.study ?? studyRef.current;
+      return prepareWorkspaceRestore(workspace, current, universityRef.current, workspaceReady.current, options,
+        (restore) => { revertRollback = restore; });
+    }, options?.targetTab, options?.message, Boolean(options?.syncConfig && !options.merge),
+    options?.merge ? { universities: workspace.universities, study: workspace } : undefined, async (error) => {
+      try {
+        await revertRollback?.();
+      } catch (restoreError) {
+        throw new AggregateError([error, restoreError], "工作区替换失败，且无法恢复之前的回滚快照。");
+      }
+    });
   };
 
   const handleRestoreRollback = async () => {
-    const snap = loadRollbackSnapshot();
-    if (!snap) return;
-    await applySyncedWorkspace(snap.workspace, {
+    const { loadRollbackSnapshot, clearRollbackSnapshot } = await import("./utils/cloudSync");
+    assertCurrentWorkspace();
+    const epoch = workspaceOperationEpoch.current;
+    const snap = await loadRollbackSnapshot();
+    if (!isCurrentWorkspace() || epoch !== workspaceOperationEpoch.current) throw new Error("工作区已变更，请重新回滚");
+    if (!snap) throw new Error("找不到回滚快照");
+    const replaced = await applySyncedWorkspace(snap.workspace, {
       saveRollback: false,
-      message: "已回滚至拉取云端前的本地数据快照",
+      portableMedia: true,
+      message: "已回滚至替换前的本地数据快照",
     });
-    clearRollbackSnapshot();
-    setRollbackSnapshot(null);
-  };
-
-  const handleImportBackupText = async (rawText: string): Promise<boolean> => {
-    try {
-      const parsedArray = JSON.parse(rawText) as unknown;
-      if (Array.isArray(parsedArray)) {
-        skipNextAutoPushRef.current = true;
-        await persistUniversities(
-          parsedArray as University[],
-          `成功导入 ${parsedArray.length} 所院校数据`,
-        );
-        setSelectedUnivId(null);
-        setActiveTab("overview");
-        return true;
-      }
-
-      const envelopeOrWorkspace = parseSyncPayload(rawText);
-      if (envelopeOrWorkspace) {
-        await applySyncedWorkspace(envelopeOrWorkspace.workspace, {
-          revision: envelopeOrWorkspace.envelope?.syncMeta.revision,
-          syncedAt: envelopeOrWorkspace.envelope?.syncMeta.exportedAt,
-          reason: "手动导入 JSON 恢复前自动留档",
-          message: `已恢复工作台备份（含 ${envelopeOrWorkspace.workspace.universities.length} 所院校）`,
-        });
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
+    if (replaced) {
+      const cleared = await clearRollbackSnapshot(snap);
+      if (cleared && epoch + 1 === workspaceOperationEpoch.current) setRollbackSnapshot(null);
     }
   };
 
-  const applyWorkspaceSnapshot = (fresh: WorkspaceData, targetTab?: NavTab, msg?: string) => {
-    skipNextAutoPushRef.current = true;
-    setUniversities(fresh.universities);
-    setStudyState({
-      subjects: fresh.subjects,
-      materials: fresh.materials,
-      tasks: fresh.tasks,
-      milestones: fresh.milestones,
-      focusStats: fresh.focusStats,
-      examTarget: fresh.examTarget,
-      dailyBlocks: fresh.dailyBlocks,
-      focusHistory: fresh.focusHistory,
-      aiConfig: fresh.aiConfig,
-      activeGoal: fresh.activeGoal,
-      mistakes: fresh.mistakes,
-      pastPapers: fresh.pastPapers,
-      themeMode: fresh.themeMode,
-      userProfile: fresh.userProfile,
-      recommendations: fresh.recommendations,
-      recommendationsUpdatedAt: fresh.recommendationsUpdatedAt,
-      questionBanks: fresh.questionBanks,
-      questionAttempts: fresh.questionAttempts,
-      remoteBankSources: fresh.remoteBankSources,
-      searchConfig: fresh.searchConfig,
-      searchHistory: fresh.searchHistory,
-      syncConfig: fresh.syncConfig,
-      retestPrep: fresh.retestPrep,
+  const handleImportBackupText = async (rawText: string): Promise<boolean> => {
+    const { parseBackupImport, sanitizeWorkspaceForSync } = await import("./utils/cloudSync");
+    assertCurrentWorkspace();
+    const parsed = parseBackupImport(rawText);
+    if (!parsed) return false;
+    if (parsed.kind === "universities") {
+      if (!workspaceReady.current) throw new Error("请使用包含学习记录的完整工作台备份恢复");
+      const { studyState } = await getPersistedWorkspace();
+      return applySyncedWorkspace(sanitizeWorkspaceForSync(parsed.universities, studyState), {
+        targetTab: "overview",
+        reason: "手动导入院校数据前自动留档",
+        message: '成功导入 ' + parsed.universities.length + ' 所院校数据',
+      });
+    }
+    return applySyncedWorkspace(parsed.workspace, {
+      portableMedia: true,
+      revision: parsed.envelope?.syncMeta.revision,
+      syncedAt: parsed.envelope?.syncMeta.exportedAt,
+      reason: "手动导入 JSON 恢复前自动留档",
+      message: '已恢复工作台备份（含 ' + parsed.workspace.universities.length + ' 所院校）',
     });
-    setSelectedUnivId(null);
-    if (targetTab) setActiveTab(targetTab);
-    if (msg) showToast(msg);
+  };
+
+  const replaceWorkspace = async (
+    load: () => Promise<WorkspaceData>,
+    targetTab?: NavTab,
+    message?: string,
+    savePulledCredential = false,
+    syncBaseline?: { universities: University[]; study: StudyState },
+    onFailure?: (error: unknown) => Promise<void>,
+  ) => {
+    return runWorkspaceReplacement({
+      load, workspaceRevision, workspaceRevisionRef, workspaceOperationEpoch, setReplacingWorkspace,
+      flushWorkspace, universityRef, savePulledCredential, onFailure,
+      beforeReplace: async () => {
+        closeQuickCapture();
+        await Promise.all([desktopPomodoro.close(), quickCaptureWrite.current?.catch(() => undefined)]);
+      },
+      onApplied: (workspace, clearError) => {
+        const { version: _version, universities: nextUniversities, ...nextStudy } = workspace;
+        pomodoro.reset();
+        clearResourceSearchCache();
+        clearBasicDirectoryCache();
+        setWorkspaceRevision(++workspaceRevisionRef.current);
+        setPendingSearchQuery(null);
+        setDirectorySearch(null);
+        setPendingBankDraft(null);
+        setPendingBankSubTabToken(null);
+        setPendingFlashcardToken(null);
+        setScheduleNavigation(undefined);
+        setCommandPaletteOpen(false);
+        setWeeklyReportOpen(false);
+        setTargetAcquireModalOpen(false);
+        setCopilotOpen(false);
+        setCopilotLoaded(false);
+        setUnivModalState({ open: false });
+        setMajorModalState(null);
+        setStatModalState(null);
+        setConfirmState(null);
+        setHasRemoteSyncUpdate(false);
+        setSyncCheckFailed(false);
+        autoSyncBaselineRef.current = syncBaseline ?? { universities: nextUniversities, study: nextStudy };
+        savedUniversitiesRef.current = nextUniversities;
+        setCurrentUniversities(nextUniversities);
+        setCurrentStudy(nextStudy);
+        setSelectedUnivId(null);
+        if (targetTab || loadError) setActiveTab(targetTab ?? "dashboard");
+        if (clearError) showToast(errorMessage("工作区已替换，清除本机草稿失败", clearError));
+        else if (message) showToast(message);
+      },
+    });
   };
 
   const handleRequestResetSeed = () => {
+    if (!workspaceReady.current || workspaceReplacing.current) return;
     setConfirmState({
       title: "清空个人数据并重新引导",
       description:
@@ -1392,25 +1456,21 @@ export function App() {
       danger: true,
       onConfirm: () => {
         setConfirmState(null);
-        setHasRemoteSyncUpdate(false);
-        void import("./components/ResourceSearchView").then((m) =>
-          m.clearResourceSearchCache(),
-        );
-        void import("./components/BasicDirectoryView").then((m) =>
-          m.clearBasicDirectoryCache(),
-        );
-        void resetAllWorkspaceData().then((fresh) =>
-          applyWorkspaceSnapshot(fresh, "profile", "已清空个人数据，可重新填写你的备考信息"),
-        );
+        void replaceWorkspace(() => createResetWorkspaceData(studyRef.current), "profile",
+          "已清空个人数据，可重新填写你的备考信息")
+          .then((replaced) => { if (replaced) closeSettings(); })
+          .catch((error) => showToast(errorMessage("重置工作台失败", error)));
       },
     });
   };
 
   const handleLoadDemoData = (askConfirm: boolean) => {
+    if (!workspaceReady.current || workspaceReplacing.current) return;
     const run = () => {
-      void loadDemoWorkspaceData().then((demo) =>
-        applyWorkspaceSnapshot(demo, "dashboard", "已加载 408 完整示范数据，随时可在左下角重新清空"),
-      );
+      void replaceWorkspace(() => createDemoWorkspaceData(studyRef.current), "dashboard",
+        "已加载 408 完整示范数据")
+        .then((replaced) => { if (replaced) closeSettings(); })
+        .catch((error) => showToast(errorMessage("加载示范数据失败", error)));
     };
     if (!askConfirm) {
       run();
@@ -1421,6 +1481,7 @@ export function App() {
       description:
         "该操作将加载一套虚拟的计算机 408 备考示例（含模拟成绩、科目与日程），用于体验完整功能；会覆盖您当前的工作台记录。",
       confirmText: "确认加载示范数据",
+      danger: true,
       onConfirm: () => {
         setConfirmState(null);
         run();
@@ -1428,19 +1489,88 @@ export function App() {
     });
   };
 
-  const searchProviderLabel =
-    studyState.searchConfig.providerLabel ||
-    getSearchPreset(studyState.searchConfig.provider).providerLabel;
   const aiReady = isAiReady(studyState.aiConfig);
-  const availableUpdateVersion =
-    updateCheckResult?.status === "available" &&
-    updateCheckResult.latestVersion &&
-    updateCheckResult.latestVersion !== ignoredUpdateVersion
-      ? updateCheckResult.latestVersion
-      : null;
+  const guideIncomplete = !studyState.activeGoal || !studyState.subjects.length
+    || countMissingOfficialMilestones(studyState.milestones) > 0
+    || !studyState.materials.length || !studyState.questionBanks.length || !studyState.tasks.length;
+  const settingsRoute = getDefaultSettingsTab({
+    syncPending: hasRemoteSyncUpdate,
+    syncError: studyState.syncConfig.mode !== "off" && syncCheckFailed,
+    updateVersion: availableUpdateVersion,
+    updateError: updateCheckResult?.status === "error",
+    aiError: studyState.aiConfig.enabled && !aiReady,
+    searchError: !isSearchConfigReady(studyState.searchConfig),
+  });
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
+      {(copilotOpen || copilotLoaded) && (
+        <LazyOverlay key={workspaceRevision} title="AI 副驾" onClose={() => setCopilotOpen(false)} onErrorClose={() => setCopilotLoaded(false)}>
+          <AiCopilotDrawer
+            key={workspaceRevision}
+            workspaceRevision={workspaceRevision}
+            activeTab={activeTab}
+            onLoaded={markCopilotLoaded}
+            canWriteWorkspace={isCurrentWorkspace}
+            open={copilotOpen}
+            onToggleOpen={setCopilotOpen}
+            studyState={studyState}
+            aiConfig={studyState.aiConfig}
+            searchConfig={studyState.searchConfig}
+            onExecuteAction={(action) => {
+              if (action.kind === "tab") {
+                setActiveTab(action.tab);
+                if (action.tab !== "overview") setSelectedUnivId(null);
+                return;
+              }
+              if (action.kind === "bank_compose") {
+                openExamComposer();
+                return;
+              }
+              if (action.kind === "add_task") {
+                const today = getTodayStr();
+                const exists = studyState.tasks.some(
+                  (t) => t.date === today && t.title === action.title,
+                );
+                if (exists) {
+                  showToast(`今日日程中已有「${action.title}」`);
+                  return;
+                }
+                const newTask: ScheduleTask = {
+                  id: generateId("task"),
+                  title: action.title,
+                  subjectCategory: action.subjectCategory,
+                  date: today,
+                  estimatedMinutes: action.estimatedMinutes,
+                  priority: "high",
+                  completed: false,
+                  note: "由研路 AI 副驾一键生成",
+                };
+                void persistStudy(
+                  (prev) => ({ ...prev, tasks: [newTask, ...prev.tasks] }),
+                  `已加入今日日程：「${action.title}」`,
+                );
+                return;
+              }
+              const tab = settingsTabForAction(action.modal);
+              if (tab) openSettings(tab);
+              else if (action.modal === "target") setTargetAcquireModalOpen(true);
+            }}
+            onImportBankPack={(pack, detailMsg) => {
+              void persistStudy(
+                (prev) => ({
+                  ...prev,
+                  questionBanks: [pack, ...prev.questionBanks],
+                }),
+                detailMsg ?? `已导入题库「${pack.title}」`,
+              );
+            }}
+            onNotify={showToast}
+          />
+        </LazyOverlay>
+      )}
+
+      <div className="contents" inert={loading || loadError !== null || replacingWorkspace}>
       <Sidebar
         collapsed={sidebarCollapsed}
         activeTab={activeTab}
@@ -1455,16 +1585,13 @@ export function App() {
         questionBankCount={studyState.questionBanks.length}
         dueMistakeCount={dueMistakeCount}
         pendingTaskCount={pendingTaskCount}
-        pomodoro={pomodoro}
         isTauri={inTauri}
         appVersion={appVersion}
-        hasAppUpdate={Boolean(availableUpdateVersion)}
-        onOpenUpdateModal={handleOpenUpdateModal}
-        onRequestResetSeed={handleRequestResetSeed}
-        onRequestLoadDemo={() => handleLoadDemoData(true)}
       />
+      </div>
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="relative z-30 shrink-0" inert={loading || loadError !== null || replacingWorkspace}>
         <TopBar
           activeTab={activeTab}
           sidebarCollapsed={sidebarCollapsed}
@@ -1472,25 +1599,25 @@ export function App() {
           examTarget={studyState.examTarget}
           onChangeExamTarget={(examTarget: ExamTarget) =>
             void persistStudy(
-              (prev) => ({ ...prev, examTarget }),
+              (prev) => ({
+                ...prev,
+                examTarget,
+                examMilestoneDate: examTarget.date,
+                milestones: syncExamMilestones(examTarget, prev.milestones),
+              }),
               `目标初试已更新为「${examTarget.label}」`,
             )
           }
           activeGoalSummary={activeGoalSummary}
-          themeMode={studyState.themeMode}
-          onChangeThemeMode={(themeMode: ThemeMode) =>
-            void persistStudy((prev) => ({ ...prev, themeMode }))
-          }
           aiEnabled={aiReady}
-          searchProviderLabel={searchProviderLabel}
-          syncMode={studyState.syncConfig.mode}
-          syncLastAt={studyState.syncConfig.lastSyncedAt}
-          hasRemoteSyncUpdate={hasRemoteSyncUpdate}
-          availableUpdateVersion={availableUpdateVersion}
+          guideIncomplete={guideIncomplete}
+          settingsNotice={settingsRoute.notice}
+          onOpenSettings={() => openSettings(settingsRoute.tab)}
           copilotOpen={copilotOpen}
           onToggleCopilot={() => setCopilotOpen((v) => !v)}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-          onOpenBeginnerGuide={() => setBeginnerGuideOpen(true)}
+          onOpenQuickCapture={openQuickCapture}
+          onOpenBeginnerGuide={() => openSettings("guide")}
           onOpenTargetAcquire={() => setTargetAcquireModalOpen(true)}
           onOpenGoalUniversity={(id) => {
             setActiveTab("overview");
@@ -1500,13 +1627,32 @@ export function App() {
             setActiveTab("profile");
             setSelectedUnivId(null);
           }}
-          onOpenAiConfig={() => setAiConfigModalOpen(true)}
-          onOpenSearchConfig={() => setSearchConfigModalOpen(true)}
-          onOpenBackupModal={() => setBackupModalOpen(true)}
-          onOpenUpdateModal={handleOpenUpdateModal}
         />
+        {pomodoro.isDirty && (activeTab !== "schedule" || !pomodoroCardVisible) &&
+          <MiniPomodoroBar pomodoro={pomodoro} ambientNoise={ambientNoise}
+            desktopOpen={desktopPomodoro.isOpen} onToggleDesktop={inTauri ? desktopPomodoro.toggle : undefined}
+            onOpenSchedule={() => openScheduleDate(getTodayStr(), true)} />}
+        </div>
 
-        <main className="flex-1 overflow-y-auto pb-10">
+        <main key={workspaceRevision} aria-busy={loading || replacingWorkspace} className="flex-1 overflow-y-auto pb-10">
+        {!loading && !loadError && universitySubTabForRoute(activeTab) && (
+          <nav aria-label="院校与择校" className="mx-auto flex max-w-7xl gap-2 px-6 pt-4 lg:px-8">
+            {([{ route: "overview", label: "我的志愿池" }, { route: "directory", label: "全国院校与专业库" }] as const).map(({ route, label }) => (
+              <button key={route} type="button" aria-current={activeTab === route ? "page" : undefined}
+                onClick={() => { setSelectedUnivId(null); setActiveTab(route); }}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-600 aria-[current=page]:border-indigo-200 aria-[current=page]:bg-indigo-50 aria-[current=page]:text-indigo-700">
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
+        <ErrorBoundary
+          key={`${activeTab}:${selectedUnivId ?? ""}`}
+          onReturnToOverview={() => {
+            setSelectedUnivId(null);
+            setActiveTab("overview");
+          }}
+        >
         <Suspense
           fallback={
             <div className="flex h-full items-center justify-center text-xs text-slate-400">
@@ -1518,8 +1664,25 @@ export function App() {
           <div className="flex h-full items-center justify-center text-sm text-slate-400">
             正在加载本地考研数据工作台...
           </div>
+        ) : loadError ? (
+          <section role="alert" className="mx-auto mt-12 max-w-lg rounded-2xl border border-rose-200 bg-white p-6">
+            <h1 className="font-bold text-rose-700">无法打开本地工作台</h1>
+            <p className="mt-2 break-words text-sm text-slate-700">{loadError}</p>
+            <div className="mt-4 flex flex-wrap gap-3">
+              <button type="button" disabled={replacingWorkspace || backupModalOpen} onClick={retryWorkspaceLoad}
+                className="rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white disabled:opacity-50">
+                重试加载
+              </button>
+              <button type="button" disabled={replacingWorkspace} onClick={() => openSettings("sync")}
+                className="rounded-lg border border-slate-200 px-3 py-2 text-sm disabled:opacity-50">
+                从备份恢复
+              </button>
+            </div>
+          </section>
         ) : activeTab === "dashboard" ? (
           <DashboardView
+            onOpenWeeklyReport={() => setWeeklyReportOpen(true)}
+            examScores={examScores}
             universities={universities}
             subjects={studyState.subjects}
             dailyBlocks={studyState.dailyBlocks}
@@ -1533,40 +1696,31 @@ export function App() {
             activeGoal={studyState.activeGoal}
             milestones={studyState.milestones}
             retestPrep={studyState.retestPrep}
+            profileTargetQuery={studyState.userProfile.targetMajorQuery}
             onNavigateTab={(tab) => {
               setActiveTab(tab);
               if (tab !== "overview") setSelectedUnivId(null);
             }}
-            onOpenBeginnerGuide={() => setBeginnerGuideOpen(true)}
+            onOpenBeginnerGuide={() => openSettings("guide")}
             onOpenTargetAcquire={() => setTargetAcquireModalOpen(true)}
             onOpenGoalUniversity={(id) => {
               setActiveTab("overview");
               setSelectedUnivId(id);
             }}
+            planBusy={planBusy || replacingWorkspace}
             onSyncGoalPlan={(u, m) =>
-              handleSyncGoalToPlan(u, m, studyState.activeGoal?.safetyMargin ?? 15, false)
+              reportWrite(handleSyncGoalToPlan(u, m), "同步主目标计划失败")
             }
-            onToggleDailyBlock={(blockId) =>
-              void persistStudy((prev) => ({
-                ...prev,
-                dailyBlocks: prev.dailyBlocks.map((b) =>
-                  b.id === blockId ? { ...b, completed: !b.completed } : b,
-                ),
-              }))
-            }
-            onToggleTask={(taskId) =>
-              void persistStudy((prev) => ({
-                ...prev,
-                tasks: prev.tasks.map((t) =>
-                  t.id === taskId ? { ...t, completed: !t.completed } : t,
-                ),
-              }))
-            }
+            onToggleDailyBlock={handleToggleBlock}
+            onToggleTask={handleToggleTask}
+            onScheduleTask={handleScheduleTask}
+            onOpenScheduleDate={openScheduleDate}
             onQuickStartDueFlashcards={() => {
               setPendingFlashcardToken(generateId("fc"));
               setActiveTab("mistakes");
             }}
             onQuickOpenMockExam={() => setActiveTab("bank")}
+            onOpenExamLedger={openAllExamScores}
             onStartBlockFocus={handleStartBlockFocus}
           />
         ) : activeTab === "profile" ? (
@@ -1597,9 +1751,12 @@ export function App() {
             }
             onBatchImportRecommendations={handleBatchImportRecommendations}
             onApplySingleRecommendation={handleApplySingleRecommendation}
-            onOpenAiConfig={() => setAiConfigModalOpen(true)}
+            onOpenAiConfig={() => openSettings("ai")}
             onSkipOnboarding={() => setActiveTab("dashboard")}
             onLoadDemoData={() => handleLoadDemoData(false)}
+            replacingWorkspace={replacingWorkspace}
+            planBusy={planBusy}
+            canUseWorkspace={isCurrentWorkspace}
             onNotify={showToast}
           />
         ) : activeTab === "overview" ? (
@@ -1607,12 +1764,13 @@ export function App() {
             <UniversityDetail
               university={selectedUniversity}
               activeGoal={studyState.activeGoal}
+              planBusy={planBusy || replacingWorkspace}
               onSetPrimaryGoal={(u, m) =>
-                handleSyncGoalToPlan(u, m, studyState.activeGoal?.safetyMargin ?? 15, false)
+                reportWrite(handleSyncGoalToPlan(u, m), "同步主目标计划失败")
               }
               onBack={() => setSelectedUnivId(null)}
               onChangeTargetLevel={(level) =>
-                handleChangeTargetLevel(selectedUniversity.id, level)
+                reportWrite(handleChangeTargetLevel(selectedUniversity.id, level))
               }
               onEditUniversity={() =>
                 setUnivModalState({ open: true, editing: selectedUniversity })
@@ -1647,37 +1805,42 @@ export function App() {
                 })
               }
               onDeleteStat={(majorId, statId) =>
-                handleDeleteStat(selectedUniversity.id, majorId, statId)
+                reportWrite(handleDeleteStat(selectedUniversity.id, majorId, statId))
               }
             />
           ) : (
             <UniversityOverview
               universities={universities}
               activeGoalUniversityId={studyState.activeGoal?.universityId ?? null}
-              missingSeedCount={missingSeedUniversities.length}
               onSelectUniversity={(id) => setSelectedUnivId(id)}
               onAddUniversity={() => setUnivModalState({ open: true })}
               onOpenTargetAcquire={() => setTargetAcquireModalOpen(true)}
-              onMergeSeedUniversities={() => void handleMergeSeedUniversities()}
+              planBusy={planBusy || replacingWorkspace}
+              onMergeSeedUniversities={() => reportWrite(handleMergeSeedUniversities())}
+              onOpenDirectory={() => setActiveTab("directory")}
+              onLoadDemo={() => handleLoadDemoData(true)}
             />
           )
         ) : activeTab === "directory" ? (
           <BasicDirectoryView
             universities={universities}
+            searchRequest={directorySearch}
+            onSearchRequestApplied={() => setDirectorySearch(null)}
             onSelectLocalUniversity={(id) => {
               setActiveTab("overview");
               setSelectedUnivId(id);
             }}
             onAddCatalogUniversity={(entry) =>
-              void handleAddCatalogUniversity(entry, {
+              reportWrite(handleAddCatalogUniversity(entry, {
                 stayOnPage: true,
                 defaultTargetLevel: "safety",
-              })
+              }))
             }
             onAddSchoolMajorToLocal={(entry, record) =>
-              void handleAddSchoolMajorToLocal(entry, record)
+              reportWrite(handleAddSchoolMajorToLocal(entry, record))
             }
-            onImportRecommendedMaterials={handleImportRecommendedMaterials}
+            planBusy={planBusy || replacingWorkspace}
+            onImportRecommendedMaterials={(params) => reportWrite(handleImportRecommendedMaterials(params), "导入推荐学习资料失败")}
             onSearchResources={(query, schoolName, category) => {
               setPendingSearchQuery({
                 id: generateId("sq"),
@@ -1705,13 +1868,23 @@ export function App() {
           />
         ) : activeTab === "subjects" ? (
           <SubjectsView
+            practiceData={studyState}
+            onStartTopicPractice={(subjectId, topicId) => void handleStartTopicPractice(subjectId, topicId)}
+            examScores={examScores}
+            archivedSubjects={studyState.archivedExamSubjects}
+            openLedger={openExamLedger}
+            onLedgerOpened={() => setOpenExamLedger(false)}
             subjects={studyState.subjects}
             universities={universities}
             activeGoal={studyState.activeGoal}
+            planBusy={planBusy || replacingWorkspace}
+            onSyncTargetSubjects={handleSyncTargetSubjects}
             onChangeSubjects={(subjects: SubjectItem[], msg?: string) =>
-              void persistStudy((prev) => ({ ...prev, subjects }), msg)
+              reportWrite(updateSubjects(() => subjects, msg), "保存初试科目失败")
             }
             onRequestDeleteSubject={handleRequestDeleteSubject}
+            onSaveLedgerEntry={handleSaveLedgerEntry}
+            onDeleteLedgerEntry={handleRequestDeleteLedgerEntry}
             onSearchSubjectResources={(subjectQuery, schoolName) => {
               setPendingSearchQuery({
                 id: generateId("sq"),
@@ -1729,14 +1902,8 @@ export function App() {
               void persistStudy((prev) => ({ ...prev, materials }), msg)
             }
             onRequestDeleteMaterial={handleRequestDeleteMaterial}
-            onOpenResourceSearch={() => setActiveTab("search")}
-            onOpenSmartComposer={(localPdfPath, materialTitle) => {
-              setPendingBankSubTabToken({
-                id: generateId("bt"),
-                tab: "compose",
-                localPdfPath,
-                materialTitle,
-              });
+            onOpenPdfMaterial={(material) => {
+              setPendingBankSubTabToken({ id: generateId("bt"), tab: "generate", material });
               setActiveTab("bank");
             }}
             activeGoalLabel={
@@ -1744,19 +1911,19 @@ export function App() {
                 ? `${activeGoalPair.univ.shortName} · ${activeGoalPair.major.name}`
                 : undefined
             }
-            activeGoalMajorQuery={
-              activeGoalPair
-                ? `${activeGoalPair.major.code} ${activeGoalPair.major.name}`
-                : studyState.userProfile.targetMajorQuery || undefined
-            }
-            activeGoalSchoolName={activeGoalPair?.univ.name}
-            activeGoalReferenceBooks={activeGoalPair?.major.referenceBooks}
-            activeGoalExamMajor={activeGoalPair?.major.examMajor}
+            recommendedMaterialTarget={activeGoalPair
+              ? getGoalMaterialParameters(activeGoalPair.univ.name, activeGoalPair.major)
+              : studyState.userProfile.targetMajorQuery
+                ? { majorQuery: studyState.userProfile.targetMajorQuery }
+                : undefined}
+            planBusy={planBusy || replacingWorkspace}
             onImportRecommendedMaterials={handleImportRecommendedMaterials}
             onNotify={showToast}
           />
         ) : activeTab === "search" ? (
           <ResourceSearchView
+            key={searchGoalRevision}
+            goalRevision={searchGoalRevision}
             subjects={studyState.subjects}
             materials={studyState.materials}
             searchConfig={studyState.searchConfig}
@@ -1772,8 +1939,8 @@ export function App() {
             }
             pendingQuery={pendingSearchQuery}
             onConsumePendingQuery={() => setPendingSearchQuery(null)}
-            onOpenSearchConfig={() => setSearchConfigModalOpen(true)}
-            onOpenAiConfig={() => setAiConfigModalOpen(true)}
+            onOpenSearchConfig={() => openSettings("search")}
+            onOpenAiConfig={() => openSettings("ai")}
             onAddMaterialFromSearch={(mat) => {
               const targetLoc = mat.location.trim().toLowerCase();
               if (
@@ -1814,6 +1981,8 @@ export function App() {
           />
         ) : activeTab === "bank" ? (
           <QuestionBankView
+            shortcutsBlocked={Boolean(copilotOpen || commandPaletteOpen || weeklyReportOpen || targetAcquireModalOpen || confirmState || settingsTab)}
+            subjects={studyState.subjects}
             questionBanks={studyState.questionBanks}
             questionAttempts={studyState.questionAttempts}
             remoteBankSources={studyState.remoteBankSources}
@@ -1824,45 +1993,48 @@ export function App() {
             onConsumeIncomingDraft={() => setPendingBankDraft(null)}
             pendingSubTabToken={pendingBankSubTabToken}
             onConsumeSubTabToken={() => setPendingBankSubTabToken(null)}
-            onChangeQuestionBanks={(questionBanks, msg) =>
-              void persistStudy((prev) => ({ ...prev, questionBanks }), msg)
-            }
-            onChangeQuestionAttempts={(questionAttempts) =>
-              void persistStudy((prev) => ({ ...prev, questionAttempts }))
-            }
-            onChangeRemoteSources={(remoteBankSources, msg) =>
-              void persistStudy((prev) => ({ ...prev, remoteBankSources }), msg)
+            onUpdateStudy={(update, msg) => void persistStudy(update, msg)}
+            onChangeRemoteSources={(update, msg) =>
+              void persistStudy((prev) => ({ ...prev, remoteBankSources: typeof update === "function" ? update(prev.remoteBankSources) : update }), msg)
             }
             onRequestDeleteBank={handleRequestDeleteBank}
             onAddMistakeFromQuestion={handleAddMistakeFromQuestion}
-            onBatchAddMistakes={handleBatchAddMistakesFromQuestions}
+            onBatchAddMistakes={collectBankMistakes}
             onRecordMockExamPaper={handleRecordMockExamPaper}
-            onOpenAiConfig={() => setAiConfigModalOpen(true)}
+            onOpenAiConfig={() => openSettings("ai")}
             onNotify={showToast}
           />
         ) : activeTab === "mistakes" ? (
           <MistakesView
+            aiConfig={studyState.aiConfig}
+            shortcutsBlocked={Boolean(copilotOpen || commandPaletteOpen || weeklyReportOpen || targetAcquireModalOpen || confirmState || settingsTab)}
+            questionBanks={studyState.questionBanks}
             mistakes={studyState.mistakes}
-            pastPapers={studyState.pastPapers}
             autoStartFlashcardToken={pendingFlashcardToken}
             onConsumeFlashcardToken={() => setPendingFlashcardToken(null)}
-            onChangeMistakes={(mistakes: MistakeItem[], msg?: string) =>
-              void persistStudy((prev) => ({ ...prev, mistakes }), msg)
-            }
-            onChangePastPapers={(pastPapers: PastPaperRecord[], msg?: string) =>
-              void persistStudy((prev) => ({ ...prev, pastPapers }), msg)
-            }
-            onRequestDeleteMistake={handleRequestDeleteMistake}
-            onRequestDeletePastPaper={handleRequestDeletePastPaper}
-            onImportMistakeReviewBank={(pack) => {
-              void persistStudy((prev) => ({
-                ...prev,
-                questionBanks: [pack, ...prev.questionBanks],
-              }));
+            onUpdateStudy={(update, msg) => void persistStudy(update, msg)}
+            onRateFlashcard={(apply, message) => {
+              if (!workspaceReady.current || !isCurrentWorkspace()) return;
+              const result = apply(studyRef.current);
+              if (!result) return;
+              void persistStudy(() => result.state, message);
+              return result.undo;
             }}
+            onUndoFlashcard={(undo) => {
+              if (!workspaceReady.current || !isCurrentWorkspace()) return false;
+              const current = studyRef.current;
+              const next = undo(current);
+              if (next === current) {
+                showToast("该错题已另行更新，无法撤回本次评分");
+                return false;
+              }
+              void persistStudy(() => next, "已撤回翻卡评分");
+              return true;
+            }}
+            onRequestDeleteMistake={handleRequestDeleteMistake}
             onPushDueMistakesToSchedule={(dueCount, summary) => {
               const today = getTodayStr();
-              const title = `错题翻卡复盘：今日到期 ${dueCount} 道`;
+              const title = `翻卡复盘：今日到期 ${dueCount} 张`;
               if (
                 studyState.tasks.some(
                   (t) => t.date === today && t.title === title,
@@ -1890,20 +2062,24 @@ export function App() {
           />
         ) : activeTab === "retest" ? (
           <RetestPrepView
+            milestoneIds={new Set(studyState.milestones.map(({ id }) => id))}
+            examDate={studyState.examTarget.date}
+            examScores={examScores}
+            subjects={studyState.subjects}
             retestPrep={studyState.retestPrep}
             activeGoal={studyState.activeGoal}
             universities={universities}
-            pastPapers={studyState.pastPapers}
             userProfile={studyState.userProfile}
             aiConfig={studyState.aiConfig}
-            onChangeRetestPrep={(retestPrep) =>
-              void persistStudy((prev) => ({ ...prev, retestPrep }))
-            }
+            onChangeRetestPrep={(update) => void persistStudy((prev) => {
+              const retestPrep = update(prev.retestPrep);
+              return retestPrep === prev.retestPrep ? prev : { ...prev, retestPrep };
+            })}
             onAddCatalogUniversity={(entry) =>
-              void handleAddCatalogUniversity(entry, {
+              reportWrite(handleAddCatalogUniversity(entry, {
                 stayOnPage: true,
                 defaultTargetLevel: "safety",
-              })
+              }))
             }
             onSearchResources={(query, schoolName, category) => {
               setPendingSearchQuery({
@@ -1918,31 +2094,20 @@ export function App() {
               setActiveTab("overview");
               setSelectedUnivId(id);
             }}
-            onPushRetestChecklistToSchedule={(items: RetestChecklistItem[]) => {
+            onUpdateChecklist={(update) => {
+              void persistStudy((current) => {
+                const checklist = update(current.retestPrep.checklist);
+                return checklist === current.retestPrep.checklist ? current :
+                  { ...current, retestPrep: { ...current.retestPrep, checklist } };
+              });
+            }}
+            onPushRetestChecklistToSchedule={(ids) => {
               const today = getTodayStr();
-              const existingKeys = new Set(
-                studyState.tasks.map((t) => `${t.date}::${t.title}`),
-              );
-              const fresh: ScheduleTask[] = items
-                .filter((c) => !existingKeys.has(`${today}::[复试] ${c.title}`))
-                .map((c) => ({
-                  id: generateId("task"),
-                  title: `[复试] ${c.title}`,
-                  subjectCategory: "专业课",
-                  date: today,
-                  estimatedMinutes: 35,
-                  priority: "high",
-                  completed: false,
-                  note: `${c.category}：${c.tip}`,
-                }));
-              if (fresh.length === 0) {
-                showToast("未完成复试清单已全部在今日日程中");
-                return;
-              }
-              void persistStudy(
-                (prev) => ({ ...prev, tasks: [...fresh, ...prev.tasks] }),
-                `已推送 ${fresh.length} 项未完成复试准备到「复习日程」`,
-              );
+              const updatedAt = new Date().toISOString();
+              const selected = new Set(ids);
+              void import("./utils/retestChecklist").then(({ scheduleRetestChecklist }) =>
+                persistStudy((current) => scheduleRetestChecklist(current, selected, today, updatedAt), "已排入复试里程碑"),
+              ).catch((error) => showToast(errorMessage("复试清单排程失败", error)));
             }}
             onNotify={showToast}
           />
@@ -1950,278 +2115,240 @@ export function App() {
           <ScheduleView
             tasks={studyState.tasks}
             dailyBlocks={studyState.dailyBlocks}
-            subjects={studyState.subjects}
             aiConfig={studyState.aiConfig}
             activeGoalInfo={activeGoalInfo}
-            examTarget={studyState.examTarget}
             milestones={studyState.milestones}
             focusStats={studyState.focusStats}
             pomodoro={pomodoro}
-            onChangeTasks={(tasks: ScheduleTask[], msg?: string) =>
-              void persistStudy((prev) => ({ ...prev, tasks }), msg)
+            ambientNoise={ambientNoise}
+            desktopOpen={desktopPomodoro.isOpen}
+            onToggleDesktop={inTauri ? desktopPomodoro.toggle : undefined}
+            planningData={studyState}
+            scheduleNavigation={scheduleNavigation}
+            onConsumeScheduleNavigation={consumeScheduleNavigation}
+            onPomodoroCardVisible={setPomodoroCardVisible}
+            onUpdatePlanning={updatePlanning}
+            onToggleBlock={handleToggleBlock}
+            onToggleTask={handleToggleTask}
+            onScheduleTask={handleScheduleTask}
+            onOpenScheduleDate={openScheduleDate}
+            onChangeMilestones={(milestones: ExamMilestone[], msg?: string, editedId?: string) =>
+              void persistStudy((prev) => applyMilestoneEdit(prev, milestones, editedId), msg)
             }
-            onChangeDailyBlocks={(dailyBlocks: DailyTimeBlock[], msg?: string) =>
-              void persistStudy((prev) => ({ ...prev, dailyBlocks }), msg)
-            }
-            onChangeMilestones={(milestones: ExamMilestone[], msg?: string) =>
-              void persistStudy((prev) => ({ ...prev, milestones }), msg)
-            }
-            onOpenAiConfig={() => setAiConfigModalOpen(true)}
+            onOpenAiConfig={() => openSettings("ai")}
             onStartBlockFocus={handleStartBlockFocus}
           />
         )}
         </Suspense>
+        </ErrorBoundary>
       </main>
       </div>
 
       {univModalState.open && (
-        <UniversityModal
-          initial={univModalState.editing}
-          onClose={() => setUnivModalState({ open: false })}
-          onSave={handleSaveUniversity}
-        />
+        <LazyOverlay title="院校编辑" onClose={() => setUnivModalState({ open: false })}>
+          <UniversityModal
+            initial={univModalState.editing}
+            onClose={() => setUnivModalState({ open: false })}
+            onSave={(university) => reportWrite(handleSaveUniversity(university))}
+          />
+        </LazyOverlay>
       )}
 
       {majorModalState?.open && (
-        <MajorModal
-          universityId={majorModalState.universityId}
-          initial={majorModalState.editing}
-          onClose={() => setMajorModalState(null)}
-          onSave={(major) => handleSaveMajor(majorModalState.universityId, major)}
-        />
+        <LazyOverlay title="专业编辑" onClose={() => setMajorModalState(null)}>
+          <MajorModal
+            universityId={majorModalState.universityId}
+            initial={majorModalState.editing}
+            onClose={() => setMajorModalState(null)}
+            onSave={(major) => reportWrite(handleSaveMajor(majorModalState.universityId, major))}
+          />
+        </LazyOverlay>
       )}
 
       {statModalState?.open && (
-        <StatModal
-          majorId={statModalState.majorId}
-          initial={statModalState.editing}
-          onClose={() => setStatModalState(null)}
-          onSave={(stat) =>
-            handleSaveStat(statModalState.universityId, statModalState.majorId, stat)
-          }
-        />
+        <LazyOverlay title="录取统计编辑" onClose={() => setStatModalState(null)}>
+          <StatModal
+            majorId={statModalState.majorId}
+            initial={statModalState.editing}
+            onClose={() => setStatModalState(null)}
+            onSave={(stat) =>
+              reportWrite(handleSaveStat(statModalState.universityId, statModalState.majorId, stat))
+            }
+          />
+        </LazyOverlay>
       )}
 
-      <Suspense fallback={null}>
       {targetAcquireModalOpen && (
-        <TargetAcquireModal
-          aiConfig={studyState.aiConfig}
-          onOpenAiConfig={() => setAiConfigModalOpen(true)}
-          onApply={handleApplyAcquiredTarget}
-          onClose={() => setTargetAcquireModalOpen(false)}
-        />
-      )}
-
-      {aiConfigModalOpen && (
-        <AiConfigModal
-          initial={studyState.aiConfig}
-          onSave={(aiConfig) => {
-            setAiConfigModalOpen(false);
-            void persistStudy(
-              (prev) => ({ ...prev, aiConfig }),
-              aiConfig.enabled
-                ? `已保存 AI 服务配置（${aiConfig.providerLabel}）`
-                : "已切换为离线智能引擎",
-            );
-          }}
-          onClose={() => setAiConfigModalOpen(false)}
-        />
-      )}
-
-      {searchConfigModalOpen && (
-        <SearchConfigModal
-          initial={studyState.searchConfig}
-          onSave={(searchConfig) => {
-            setSearchConfigModalOpen(false);
-            void persistStudy(
-              (prev) => ({ ...prev, searchConfig }),
-              `已切换搜索引擎为「${searchConfig.providerLabel}」`,
-            );
-          }}
-          onClose={() => setSearchConfigModalOpen(false)}
-        />
-      )}
-
-      {backupModalOpen && (
-        <BackupModal
-          isTauri={inTauri}
-          syncConfig={studyState.syncConfig}
-          universities={universities}
-          studyState={studyState}
-          hasRemoteUpdate={hasRemoteSyncUpdate}
-          rollbackSnapshot={rollbackSnapshot}
-          exportJsonText={exportJsonText}
-          onSaveSyncConfig={(syncConfig: SyncConfig, message?: string) => {
-            void persistStudy((prev) => ({ ...prev, syncConfig }), message);
-          }}
-          onApplyPulledWorkspace={(workspace, meta) =>
-            applySyncedWorkspace(workspace, {
-              revision: meta?.revision,
-              syncedAt: meta?.syncedAt,
-              direction: meta?.direction,
-              reason: "拉取云端备份前本地自动留档",
-              message: meta?.message,
-            })
-          }
-          onRestoreRollback={handleRestoreRollback}
-          onClearRemoteUpdateFlag={() => setHasRemoteSyncUpdate(false)}
-          onDownloadFile={handleDownloadBackupFile}
-          onImportText={handleImportBackupText}
-          onClose={() => setBackupModalOpen(false)}
-        />
+        <LazyOverlay title="目标院校专业" onClose={() => setTargetAcquireModalOpen(false)}>
+          <TargetAcquireModal
+            aiConfig={studyState.aiConfig}
+            onOpenAiConfig={() => openSettings("ai")}
+            onApply={handleApplyAcquiredTarget}
+            onClose={() => setTargetAcquireModalOpen(false)}
+          />
+        </LazyOverlay>
       )}
 
       {commandPaletteOpen && (
-        <CommandPaletteModal
-          universities={universities}
-          studyState={studyState}
-          onSelectUniversity={(id) => {
-            setActiveTab("overview");
-            setSelectedUnivId(id);
-          }}
-          onNavigateTab={(tab) => {
-            setActiveTab(tab);
-            if (tab !== "overview") setSelectedUnivId(null);
-          }}
-          onOpenBeginnerGuide={() => setBeginnerGuideOpen(true)}
-          onOpenCopilot={() => setCopilotOpen(true)}
-          onOpenTargetAcquire={() => setTargetAcquireModalOpen(true)}
-          onOpenAiConfig={() => setAiConfigModalOpen(true)}
-          onOpenSearchConfig={() => setSearchConfigModalOpen(true)}
-          onOpenBackupModal={() => setBackupModalOpen(true)}
-          onOpenUpdateModal={handleOpenUpdateModal}
-          onChangeThemeMode={(themeMode) =>
-            void persistStudy((prev) => ({ ...prev, themeMode }))
-          }
-          onClose={() => setCommandPaletteOpen(false)}
-        />
+        <LazyOverlay title="命令面板" onClose={() => setCommandPaletteOpen(false)}>
+          <CommandPaletteModal
+            universities={universities}
+            onSearchDirectory={(request) => {
+              setDirectorySearch(request);
+              setSelectedUnivId(null);
+              setActiveTab("directory");
+            }}
+            studyState={studyState}
+            onSelectUniversity={(id) => {
+              setActiveTab("overview");
+              setSelectedUnivId(id);
+            }}
+            onNavigateTab={(tab) => {
+              setActiveTab(tab);
+              if (tab !== "overview") setSelectedUnivId(null);
+            }}
+            onOpenBeginnerGuide={() => openSettings("guide")}
+            onOpenCopilot={() => setCopilotOpen(true)}
+            onOpenTargetAcquire={() => setTargetAcquireModalOpen(true)}
+            onOpenAiConfig={() => openSettings("ai")}
+            onOpenSearchConfig={() => openSettings("search")}
+            onOpenBackupModal={() => openSettings("sync")}
+            onOpenAppearance={() => openSettings("appearance")}
+            onOpenUpdateModal={handleOpenUpdateModal}
+            onOpenExamLedger={openAllExamScores}
+            onOpenExamComposer={openExamComposer}
+            onOpenWeeklyReport={() => setWeeklyReportOpen(true)}
+            onOpenQuickCapture={openQuickCapture}
+            onClose={() => setCommandPaletteOpen(false)}
+          />
+        </LazyOverlay>
       )}
 
-      {updateModalOpen && (
-        <UpdateModal
-          currentVersion={appVersion}
-          checkResult={updateCheckResult}
-          checking={checkingUpdate}
-          onRecheck={(proxyUrl) => handleCheckForUpdates({ silent: false, proxyUrl })}
-          onIgnoreVersion={(ver) => {
-            setIgnoredUpdateVersionState(ver);
-            showToast(`已暂时忽略 v${ver} 更新提醒`);
-          }}
-          onNotify={showToast}
-          onClose={() => setUpdateModalOpen(false)}
-        />
-      )}
+      {weeklyReportOpen && <LazyOverlay title="备考周报" onClose={() => setWeeklyReportOpen(false)}>
+        <WeeklyReportModal key={workspaceRevision} state={studyState} examScores={examScores} universities={universities}
+          onClose={() => setWeeklyReportOpen(false)} />
+      </LazyOverlay>}
 
-      {beginnerGuideOpen && (
-        <BeginnerGuideModal
-          examTarget={studyState.examTarget}
-          existingMilestones={studyState.milestones}
-          hasGoal={Boolean(studyState.activeGoal)}
-          subjectCount={studyState.subjects.length}
-          materialCount={studyState.materials.length}
-          bankCount={studyState.questionBanks.length}
-          taskCount={studyState.tasks.length}
-          onImportMilestones={(items) => {
-            const existingTitles = new Set(
-              studyState.milestones.map((m) => m.title.trim()),
-            );
-            const toAdd = items.filter((item) => !existingTitles.has(item.title.trim()));
-            if (toAdd.length === 0) {
-              showToast("官方关键节点均已在日程里程碑中");
-              return 0;
-            }
-            void persistStudy((prev) => {
-              const prevTitles = new Set(prev.milestones.map((m) => m.title.trim()));
-              const fresh = items.filter((item) => !prevTitles.has(item.title.trim()));
-              if (fresh.length === 0) return prev;
-              const merged = [...prev.milestones, ...fresh].sort((a, b) =>
-                a.date.localeCompare(b.date),
-              );
-              return { ...prev, milestones: merged };
-            });
-            showToast(`已导入 ${toAdd.length} 个考研官方节点到日程里程碑`);
-            return toAdd.length;
-          }}
-          onNavigateTab={(tab) => {
-            setActiveTab(tab);
-            if (tab !== "overview") setSelectedUnivId(null);
-          }}
-          onOpenTargetAcquire={() => setTargetAcquireModalOpen(true)}
-          onClose={() => setBeginnerGuideOpen(false)}
-        />
+      {quickCaptureEpoch !== null && <LazyOverlay title="快速记录" onClose={closeQuickCapture} captureEscape>
+        <QuickCaptureModal key={workspaceRevision} defaultSubject={captureSubject(studyState.subjects,
+          pomodoro.isDirty ? { category: pomodoro.focusSubject, subjectId: pomodoro.binding?.subjectId } : undefined)}
+          isCurrent={isCurrentCapture} onAddMistake={handleQuickCapture} onClose={closeQuickCapture} />
+      </LazyOverlay>}
+
+      {settingsTab && (
+        <LazyOverlay title="设置中心" onClose={closeSettings} captureEscape={!confirmState}>
+          <SettingsCenterModal
+            tab={settingsTab}
+            onSelect={openSettings}
+            onClose={closeSettings}
+            blocked={Boolean(confirmState) || replacingWorkspace}
+            confirmationOpen={Boolean(confirmState)}
+            recoveryOnly={loadError !== null}
+            themeMode={studyState.themeMode}
+            onChangeTheme={(themeMode) => void persistStudy((prev) => ({ ...prev, themeMode }))}
+            ai={{
+              initial: studyState.aiConfig,
+              onSave: async (aiConfig) => {
+                  assertCurrentWorkspace();
+                  await saveCredentialSetting("ai", aiConfig.apiKey);
+                  assertCurrentWorkspace();
+                  const saved = persistStudy((prev) => ({ ...prev, aiConfig }),
+                    aiConfig.enabled ? `已保存 AI 服务配置（${aiConfig.providerLabel}）` : "已切换为离线智能引擎");
+                  await Promise.all([saved, flushPendingStudyStateSave()]);
+                  closeSettings();
+                },
+            }}
+            search={{
+              initial: studyState.searchConfig,
+              onSave: async (searchConfig) => {
+                  assertCurrentWorkspace();
+                  await saveCredentialSetting("search", searchConfig.apiKey);
+                  assertCurrentWorkspace();
+                  const saved = persistStudy((prev) => ({ ...prev, searchConfig }),
+                    `已切换搜索引擎为「${searchConfig.providerLabel}」`);
+                  await Promise.all([saved, flushPendingStudyStateSave()]);
+                  closeSettings();
+                },
+            }}
+            sync={{
+              isTauri: inTauri,
+              syncConfig: studyState.syncConfig,
+              getPersistedWorkspace: getPersistedWorkspace,
+              hasRemoteUpdate: hasRemoteSyncUpdate,
+              rollbackSnapshot: rollbackSnapshot,
+              getExportJsonText: getExportJsonText,
+              onSaveSyncConfig: async (syncConfig: SyncConfig, message?: string) => {
+                  if (!workspaceReady.current) throw new Error("工作区尚未就绪");
+                  assertCurrentWorkspace();
+                  const epoch = workspaceOperationEpoch.current;
+                  await saveCredentialSetting("webdav", syncConfig.webdavPassword);
+                  assertCurrentWorkspace();
+                  if (epoch !== workspaceOperationEpoch.current) throw new Error("工作区已变更");
+                  setSyncCheckFailed(false);
+                  const saved = persistStudy((prev) => ({ ...prev, syncConfig }));
+                  await Promise.all([saved, flushPendingStudyStateSave()]);
+                  if (message) showToast(message);
+                },
+              onApplyPulledWorkspace: (workspace, syncConfig, message, merge) =>
+                  applySyncedWorkspace(workspace, {
+                    syncConfig,
+                    merge,
+                    reason: merge ? "合并双端变更前本地自动留档" : "拉取云端备份前本地自动留档",
+                    message,
+                  }),
+              onRestoreRollback: handleRestoreRollback,
+              onClearRemoteUpdateFlag: () => setHasRemoteSyncUpdate(false),
+              onDownloadFile: handleDownloadBackupFile,
+              onImportText: handleImportBackupText,
+              onRequestLoadDemo: () => handleLoadDemoData(true),
+              onRequestReset: handleRequestResetSeed,
+              confirmationOpen: Boolean(confirmState),
+              replacingWorkspace: replacingWorkspace,
+              recoveryOnly: loadError !== null,
+            }}
+            appearance={{ ...appearance, onNotify: showToast }}
+            guide={{
+              examTarget: studyState.examTarget,
+              existingMilestones: studyState.milestones,
+              hasGoal: Boolean(studyState.activeGoal),
+              subjectCount: studyState.subjects.length,
+              materialCount: studyState.materials.length,
+              bankCount: studyState.questionBanks.length,
+              taskCount: studyState.tasks.length,
+              onImportMilestones: (items) => {
+                  const current = studyRef.current;
+                  const keys = new Set(current.milestones.map(officialMilestoneKey));
+                  const added = items.filter((item) => !keys.has(officialMilestoneKey(item))).length;
+                  void persistStudy((prev) => ({
+                    ...prev, milestones: syncExamMilestones(prev.examTarget, prev.milestones),
+                  }), added ? `已导入 ${added} 个考研官方节点` : "已同步官方关键节点");
+                  return added;
+                },
+              onNavigateTab: (tab) => {
+                  setActiveTab(tab);
+                  if (tab !== "overview") setSelectedUnivId(null);
+                },
+              onOpenTargetAcquire: () => setTargetAcquireModalOpen(true),
+            }}
+          />
+        </LazyOverlay>
       )}
 
       {confirmState && (
-        <ConfirmModal
-          title={confirmState.title}
-          description={confirmState.description}
-          confirmText={confirmState.confirmText}
-          danger={confirmState.danger}
-          onCancel={() => setConfirmState(null)}
-          onConfirm={confirmState.onConfirm}
-        />
+        <LazyOverlay title="确认操作" captureEscape onClose={() => {
+          if (!workspaceReplacing.current) setConfirmState(null);
+        }}>
+          <ConfirmModal
+            blocked={replacingWorkspace}
+            title={confirmState.title}
+            description={confirmState.description}
+            confirmText={confirmState.confirmText}
+            danger={confirmState.danger}
+            onCancel={() => setConfirmState(null)}
+            onConfirm={confirmState.onConfirm}
+          />
+        </LazyOverlay>
       )}
-
-      <AiCopilotDrawer
-        open={copilotOpen}
-        onToggleOpen={setCopilotOpen}
-        studyState={studyState}
-        aiConfig={studyState.aiConfig}
-        searchConfig={studyState.searchConfig}
-        onExecuteAction={(action) => {
-          if (action.kind === "tab") {
-            setActiveTab(action.tab);
-            if (action.tab !== "overview") setSelectedUnivId(null);
-            return;
-          }
-          if (action.kind === "bank_compose") {
-            setPendingBankSubTabToken({ id: generateId("bt"), tab: "compose" });
-            setActiveTab("bank");
-            return;
-          }
-          if (action.kind === "add_task") {
-            const today = getTodayStr();
-            const exists = studyState.tasks.some(
-              (t) => t.date === today && t.title === action.title,
-            );
-            if (exists) {
-              showToast(`今日日程中已有「${action.title}」`);
-              return;
-            }
-            const newTask: ScheduleTask = {
-              id: generateId("task"),
-              title: action.title,
-              subjectCategory: action.subjectCategory,
-              date: today,
-              estimatedMinutes: action.estimatedMinutes,
-              priority: "high",
-              completed: false,
-              note: "由研路 AI 副驾一键生成",
-            };
-            void persistStudy(
-              (prev) => ({ ...prev, tasks: [newTask, ...prev.tasks] }),
-              `已加入今日日程：「${action.title}」`,
-            );
-            return;
-          }
-          if (action.modal === "guide") setBeginnerGuideOpen(true);
-          else if (action.modal === "target") setTargetAcquireModalOpen(true);
-          else if (action.modal === "ai_config") setAiConfigModalOpen(true);
-          else if (action.modal === "search_config") setSearchConfigModalOpen(true);
-          else if (action.modal === "backup") setBackupModalOpen(true);
-        }}
-        onImportBankPack={(pack, detailMsg) => {
-          void persistStudy(
-            (prev) => ({
-              ...prev,
-              questionBanks: [pack, ...prev.questionBanks],
-            }),
-            detailMsg ?? `已导入题库「${pack.title}」`,
-          );
-        }}
-        onNotify={showToast}
-      />
-      </Suspense>
 
       {toast && (
         <div className="fixed right-6 bottom-6 z-[60] rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg">

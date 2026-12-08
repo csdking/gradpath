@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { Scale, X } from "lucide-react";
 import { useModalEscape } from "../hooks/useModalEscape";
-import { TARGET_LEVEL_META, type AdmissionStat, type Major, type University } from "../types/university";
+import { TARGET_LEVEL_META, type University } from "../types/university";
+import { selectUniversityComparisonMajor } from "../utils/universityComparison";
 import { UniversityLogo } from "./UniversityLogo";
 
 interface UniversityCompareModalProps {
@@ -9,28 +11,17 @@ interface UniversityCompareModalProps {
   onClose: () => void;
 }
 
-function getPrimaryMajorInfo(u: University): {
-  major: Major | null;
-  latestStat: AdmissionStat | null;
-} {
-  const major = u.majors[0] ?? null;
-  if (!major || major.stats.length === 0) {
-    return { major, latestStat: null };
-  }
-  const latestStat = [...major.stats].sort((a, b) => b.year - a.year)[0] ?? null;
-  return { major, latestStat };
-}
-
 export function UniversityCompareModal({
   universities,
   onRemove,
   onClose,
 }: UniversityCompareModalProps) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
+  const [selectedMajorIds, setSelectedMajorIds] = useState<Record<string, string>>({});
 
   const enriched = universities.map((u) => ({
     u,
-    ...getPrimaryMajorInfo(u),
+    ...selectUniversityComparisonMajor(u, selectedMajorIds[u.id]),
   }));
 
   const rows: Array<{
@@ -96,33 +87,44 @@ export function UniversityCompareModal({
       render: ({ u }) => u.policy.englishRequirement || "—",
     },
     {
-      group: "代表专业与最新报录比",
-      label: "代表专业",
+      group: "所选专业与招生数据",
+      label: "所选专业",
       render: ({ major }) =>
         major ? `${major.code} ${major.name}（${major.degreeType}）` : "暂未录入专业",
     },
     {
-      group: "代表专业与最新报录比",
-      label: "业务课（数学/专业课）",
-      render: ({ major }) =>
-        major ? `${major.examMath} / ${major.examMajor}` : "—",
+      group: "所选专业与招生数据",
+      label: "初试科目",
+      render: ({ major }) => major
+        ? [major.examPolitics, major.examEnglish, major.examMath, major.examMajor].filter(Boolean).join(" / ") || "—"
+        : "—",
     },
     {
-      group: "代表专业与最新报录比",
+      group: "所选专业与招生数据",
+      label: "复试科目",
+      render: ({ major }) => major?.retestSubjects || "—",
+    },
+    {
+      group: "所选专业与招生数据",
+      label: "专业学费 / 学制",
+      render: ({ major }) => major ? `${major.tuition || "—"} / ${major.duration || "—"}` : "—",
+    },
+    {
+      group: "所选专业与招生数据",
       label: "最新年份报录比",
       render: ({ latestStat }) =>
         latestStat ? `${latestStat.year}年 · ${latestStat.applyAdmitRatio || "—"}` : "—",
       highlight: true,
     },
     {
-      group: "代表专业与最新报录比",
+      group: "所选专业与招生数据",
       label: "最新复试总分线",
       render: ({ latestStat }) =>
         latestStat?.retestScore ? `${latestStat.year}年 · ${latestStat.retestScore} 分` : "—",
       highlight: true,
     },
     {
-      group: "代表专业与最新报录比",
+      group: "所选专业与招生数据",
       label: "统考拟录取 / 推免",
       render: ({ latestStat }) =>
         latestStat
@@ -130,7 +132,7 @@ export function UniversityCompareModal({
           : "—",
     },
     {
-      group: "代表专业与最新报录比",
+      group: "所选专业与招生数据",
       label: "拟录最低分 / 平均分",
       render: ({ latestStat }) =>
         latestStat
@@ -144,7 +146,7 @@ export function UniversityCompareModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-label="目标院校横向对比"
         className="flex max-h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -158,7 +160,7 @@ export function UniversityCompareModal({
                 目标院校横向对比（{universities.length} 所）
               </h3>
               <p className="text-xs text-slate-500">
-                政策明细、代表专业科目与最新年份报录比同屏并排对照（按 Esc 可关闭）
+                政策明细、所选专业科目与最新年份报录比同屏并排对照（按 Esc 可关闭）
               </p>
             </div>
           </div>
@@ -176,7 +178,7 @@ export function UniversityCompareModal({
             <thead>
               <tr className="border-b border-slate-200">
                 <th className="w-40 pb-4 pr-4 font-semibold text-slate-500">对比维度</th>
-                {enriched.map(({ u }) => (
+                {enriched.map(({ u, major }) => (
                   <th key={u.id} className="min-w-[220px] pb-4 px-3">
                     <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-3">
                       <div className="flex items-center gap-2.5">
@@ -205,6 +207,23 @@ export function UniversityCompareModal({
                         </button>
                       )}
                     </div>
+                    {u.majors.length > 1 && (
+                      <select
+                        aria-label={`${u.name}对比专业`}
+                        value={major?.id ?? ""}
+                        onChange={(event) => {
+                          const majorId = event.target.value;
+                          setSelectedMajorIds((previous) => ({ ...previous, [u.id]: majorId }));
+                        }}
+                        className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 font-normal text-slate-700"
+                      >
+                        {u.majors.map((option) => (
+                          <option key={option.id} value={option.id}>
+                            {option.code} {option.name}（{option.degreeType}）
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </th>
                 ))}
               </tr>

@@ -1,8 +1,10 @@
-import {
-  CHINA_UNIVERSITY_CATALOG,
-  type CatalogUniversityEntry,
-} from "../db/chinaUniversityCatalog";
-import type { UserProfile } from "../types/study";
+import { getLatestValidRetestScore } from "../db/studySeed";
+import { examCohortFromDate } from "./examMilestones";
+import { findMajorDirectoryEntry } from "../db/majorDirectory";
+import { matchMajorKnowledge } from "../db/majorKnowledgeBase";
+import { summarizeRetestScores } from "./examScoreLedger";
+import { examSubjectKey, legacyExamScheme, resolveRetestExamScheme, type ExamSubject } from "./examScheme";
+import type { SubjectItem, UserProfile } from "../types/study";
 import type { Major, RegionZone, University } from "../types/university";
 
 export interface NationalScoreLineRef {
@@ -17,135 +19,60 @@ export interface NationalScoreLineRef {
   note: string;
 }
 
-/**
- * 近年全国硕士研究生招生考试参考国家线（学术/专硕常见门类基准，实际以当年教育部公布为准）
- */
+export const NATIONAL_SCORE_LINE_YEAR = 2026;
+export const NATIONAL_SCORE_LINE_SOURCE = "https://www.moe.gov.cn/jyb_xwfb/gzdt_gzdt/s5987/202602/W020260228373276320816.pdf";
+
+const standardNote = "普通计划参考线，招生单位复试要求以当年公告为准。";
+const clinicalNote = "临床医学、口腔医学、中医、针灸专业学位由招生单位自主划定复试线；此线供招生单位参考，也是该类考生调剂至其他专业的基本成绩要求。";
+
+function scoreLine(
+  disciplineKey: string,
+  label: string,
+  [areaATotal, areaASingle100, areaASingle150, areaBTotal, areaBSingle100, areaBSingle150]: [number, number, number, number, number, number],
+  note = standardNote,
+): NationalScoreLineRef {
+  return { disciplineKey, label: `${disciplineKey} ${label}`, areaATotal, areaASingle100, areaASingle150, areaBTotal, areaBSingle100, areaBSingle150, note };
+}
+
+// The historical Single150 field means “full score over 100” in the official table.
 export const NATIONAL_SCORE_LINES: NationalScoreLineRef[] = [
-  {
-    disciplineKey: "08",
-    label: "08 工学（含计算机/电子信息/机械等）",
-    areaATotal: 273,
-    areaASingle100: 37,
-    areaASingle150: 56,
-    areaBTotal: 263,
-    areaBSingle100: 34,
-    areaBSingle150: 51,
-    note: "热门院校计算机/电子信息实际院线常比国家线高 40–100 分。",
-  },
-  {
-    disciplineKey: "07",
-    label: "07 理学（数学/物理/化学/生物等）",
-    areaATotal: 288,
-    areaASingle100: 41,
-    areaASingle150: 62,
-    areaBTotal: 278,
-    areaBSingle100: 38,
-    areaBSingle150: 57,
-    note: "单科线相对工学略高，注意数学或专业课单科达标。",
-  },
-  {
-    disciplineKey: "02",
-    label: "02 经济学（金融/应用统计/理论经济学）",
-    areaATotal: 338,
-    areaASingle100: 48,
-    areaASingle150: 72,
-    areaBTotal: 328,
-    areaBSingle100: 45,
-    areaBSingle150: 68,
-    note: "经管类国家线逐年波动较小但名校竞争激烈。",
-  },
-  {
-    disciplineKey: "12",
-    label: "12 管理学（会计/工商/公共管理等）",
-    areaATotal: 347,
-    areaASingle100: 49,
-    areaASingle150: 74,
-    areaBTotal: 337,
-    areaBSingle100: 46,
-    areaBSingle150: 69,
-    note: "注：MBA/MPAcc 等 300 分制管理类联考国家线约 A区 162–201 / B区 152–191。",
-  },
-  {
-    disciplineKey: "03",
-    label: "03 法学（法学/法律硕士/社会工作）",
-    areaATotal: 331,
-    areaASingle100: 45,
-    areaASingle150: 68,
-    areaBTotal: 321,
-    areaBSingle100: 42,
-    areaBSingle150: 63,
-    note: "法硕非法学与法学近年来院线普遍高于国家线 20–40 分。",
-  },
-  {
-    disciplineKey: "04",
-    label: "04 教育学（教育硕士/心理学等）",
-    areaATotal: 350,
-    areaASingle100: 51,
-    areaASingle150: 77,
-    areaBTotal: 340,
-    areaBSingle100: 48,
-    areaBSingle150: 72,
-    note: "教育学与新传、文学同属高国家线门类，注意政治英语单科。",
-  },
-  {
-    disciplineKey: "05",
-    label: "05 文学（中文/新闻传播/外语等）",
-    areaATotal: 365,
-    areaASingle100: 55,
-    areaASingle150: 83,
-    areaBTotal: 355,
-    areaBSingle100: 52,
-    areaBSingle150: 78,
-    note: "英语与政治单科线要求高，过单科线至关重要。",
-  },
-  {
-    disciplineKey: "06",
-    label: "06 历史学",
-    areaATotal: 345,
-    areaASingle100: 49,
-    areaASingle150: 74,
-    areaBTotal: 335,
-    areaBSingle100: 46,
-    areaBSingle150: 69,
-    note: "调剂缺额相对集中在地方师范及综合类院校。",
-  },
-  {
-    disciplineKey: "10",
-    label: "10 医学（临床医学/口腔/药学等）",
-    areaATotal: 304,
-    areaASingle100: 42,
-    areaASingle150: 126,
-    areaBTotal: 294,
-    areaBSingle100: 39,
-    areaBSingle150: 117,
-    note: "306 西医综合满分为 300 分（单科线按 150 分制的 3 倍或对应比例）。",
-  },
-  {
-    disciplineKey: "09",
-    label: "09 农学",
-    areaATotal: 251,
-    areaASingle100: 33,
-    areaASingle150: 50,
-    areaBTotal: 241,
-    areaBSingle100: 30,
-    areaBSingle150: 45,
-    note: "调剂机会相对充足，关注农林高校官方调剂公告。",
-  },
-  {
-    disciplineKey: "13",
-    label: "13 艺术学（设计/音乐/美术等）",
-    areaATotal: 362,
-    areaASingle100: 40,
-    areaASingle150: 60,
-    areaBTotal: 352,
-    areaBSingle100: 37,
-    areaBSingle150: 56,
-    note: "专业课分值大，同时不能忽视英语政治单科门槛。",
-  },
+  scoreLine("01", "哲学", [326, 41, 62, 316, 38, 57]),
+  scoreLine("02", "经济学", [324, 40, 60, 314, 37, 56]),
+  scoreLine("03", "法学", [321, 40, 60, 311, 37, 56]),
+  scoreLine("04", "教育学（其他学科专业）", [347, 48, 144, 337, 45, 135]),
+  scoreLine("05", "文学", [354, 48, 72, 344, 45, 68]),
+  scoreLine("06", "历史学", [341, 45, 135, 331, 42, 126]),
+  scoreLine("07", "理学", [275, 35, 53, 265, 32, 48]),
+  scoreLine("08", "工学（非照顾专业）", [264, 35, 53, 254, 32, 48]),
+  scoreLine("09", "农学", [240, 33, 50, 230, 30, 45]),
+  scoreLine("10", "医学（学术学位）", [294, 36, 108, 284, 33, 99]),
+  scoreLine("11", "军事学", [260, 34, 51, 250, 31, 47]),
+  scoreLine("12", "管理学（其他学科专业）", [332, 41, 62, 322, 38, 57]),
+  scoreLine("13", "艺术学", [354, 38, 57, 344, 35, 53]),
+  scoreLine("14", "交叉学科", [266, 35, 53, 256, 32, 48], "2026 年国家线按报考门类 14 划线。自设交叉方向请按招生目录中的报考代码和院校公告确认适用线。"),
+  scoreLine("0351", "法律（专业学位）", [321, 40, 60, 311, 37, 56], "教育部将法律专业学位列入法学各学科专业，执行同一国家线。"),
+  scoreLine("0403", "体育学（学术学位）", [310, 38, 114, 300, 35, 105]),
+  scoreLine("0451", "教育／国际中文教育（专业学位）", [347, 48, 72, 337, 45, 68]),
+  scoreLine("0452", "体育（专业学位）", [310, 38, 114, 300, 35, 105]),
+  scoreLine("0454", "应用心理（专业学位）", [347, 48, 144, 337, 45, 135]),
+  scoreLine("0651", "博物馆（专业学位）", [341, 45, 135, 331, 42, 126]),
+  scoreLine("08-care", "工学照顾专业", [251, 33, 50, 241, 30, 45], "仅适用于教育部公布的工学照顾专业代码。"),
+  scoreLine("105", "医学（专业学位）", [294, 36, 108, 284, 33, 99]),
+  scoreLine("105-clinical", "临床医学类（专业学位，院校自划）", [294, 36, 108, 284, 33, 99], clinicalNote),
+  scoreLine("1251", "工商管理（专业学位）", [146, 35, 70, 136, 30, 60]),
+  scoreLine("1252", "公共管理（专业学位）", [168, 39, 78, 158, 34, 68]),
+  scoreLine("1253", "会计（专业学位）", [199, 51, 102, 189, 46, 92]),
+  scoreLine("1254", "旅游管理（专业学位）", [151, 35, 70, 141, 30, 60]),
+  scoreLine("1255", "图书情报（专业学位）", [199, 51, 102, 189, 46, 92]),
+  scoreLine("1256", "工程管理（专业学位）", [166, 39, 78, 156, 34, 68]),
+  scoreLine("1257", "审计（专业学位）", [199, 51, 102, 189, 46, 92]),
 ];
+
+const engineeringCare = new Set(["0801", "0806", "0807", "0815", "0818", "0819", "0824", "0825", "0826", "0827", "0828"]);
 
 export type ScoreVerdictLevel =
   | "incomplete"
+  | "unavailable"
   | "safe"
   | "borderline"
   | "adjust_a"
@@ -155,7 +82,8 @@ export type ScoreVerdictLevel =
 export interface ScoreEvaluationResult {
   level: ScoreVerdictLevel;
   totalScore: number;
-  allFourEntered: boolean;
+  allFourEntered: boolean; // Historical callers use this as the completeness flag.
+  allEntered: boolean;
   passAreaA: boolean;
   passAreaB: boolean;
   singleIssuesA: string[];
@@ -167,95 +95,182 @@ export interface ScoreEvaluationResult {
 }
 
 export function inferDisciplineKeyFromMajorCode(code?: string): string {
-  if (!code || code.trim().length < 2) return "08";
-  const prefix = code.trim().slice(0, 2);
-  return NATIONAL_SCORE_LINES.some((item) => item.disciplineKey === prefix)
-    ? prefix
-    : "08";
+  const value = code?.trim() ?? "";
+  const group = value.slice(0, 4);
+  if (group === "1258") return "1258";
+  if (group === "0453") return "0451";
+  if (engineeringCare.has(group)) return "08-care";
+  if (["1051", "1052", "1057", "1059"].includes(group)) return "105-clinical";
+  if (value.startsWith("105")) return "105";
+  if (NATIONAL_SCORE_LINES.some((line) => line.disciplineKey === group)) return group;
+  const discipline = value.slice(0, 2);
+  return NATIONAL_SCORE_LINES.some((line) => line.disciplineKey === discipline) ? discipline : "08";
+}
+
+export function resolveScoreLineKey(majorCode: string | undefined, scheme: ExamSubject[], selectedKey?: string) {
+  const management = scheme.some((paper) => paper.fullScore === 200);
+  if (management && (majorCode?.trim().startsWith("1258") || selectedKey === "1258")) return "1258";
+  const hasSelectedLine = NATIONAL_SCORE_LINES.some((line) => line.disciplineKey === selectedKey);
+  const hasKnownDiscipline = NATIONAL_SCORE_LINES.some((line) => line.disciplineKey === majorCode?.trim().slice(0, 2));
+  const candidate = hasSelectedLine ? selectedKey ?? ""
+    : hasKnownDiscipline ? inferDisciplineKeyFromMajorCode(majorCode) : "";
+  if (management) return /^125[1-7]$/.test(candidate) ? candidate : "";
+  if (candidate) return candidate;
+  const comprehensive = scheme.find((paper) => paper.fullScore === 300);
+  if (!comprehensive) return majorCode ? "" : "08";
+  if (comprehensive.code === "313") return "06";
+  if (["311", "312"].includes(comprehensive.code)) return "04";
+  if (comprehensive.code === "346") return "0452";
+  if (comprehensive.code === "347") return "0454";
+  if (comprehensive.code === "348") return "0651";
+  if (["306", "307", "308", "349", "350", "352", "353"].includes(comprehensive.code)) return "10";
+  return "";
+}
+
+export const HOSPITAL_MANAGEMENT_LINE_NOTE = "教育部 2026 年原表未单列 1258 医院管理国家线。请核查当年招生单位简章与官方公告。";
+
+const representativeMajorCodes: Record<string, string> = {
+  "01": "010101", "02": "020101", "03": "030101", "0351": "035101", "05": "050101",
+  "07": "070101", "08-care": "080100", "09": "090101", "11": "110100",
+  "12": "120100", "13": "130100", "14": "140100",
+  "04": "040100", "0403": "040300", "0451": "045101", "0452": "045201", "0454": "045400",
+  "06": "060200", "0651": "065100", "08": "085404", "10": "100201",
+  "105": "105500", "105-clinical": "105101",
+};
+
+export function parseRetestTarget(query: string) {
+  const text = query.normalize("NFKC").trim();
+  const code = text.match(/(?<![a-z0-9])\d{4}[a-z0-9]{2}(?![a-z0-9])/i)?.[0]?.toUpperCase();
+  const directory = findMajorDirectoryEntry(text);
+  return {
+    code: code ?? directory?.code,
+    name: code ? text.replace(new RegExp(code, "i"), "").replace(/^[\s・·:：-]+|[\s・·:：-]+$/g, "") || directory?.name : directory?.name ?? text,
+    degreeType: !code || directory?.code === code ? directory?.degreeType : undefined,
+  };
+}
+
+export function resolveRetestContext(
+  subjects: SubjectItem[],
+  profileQuery: string,
+  disciplineKey: string,
+  major?: Parameters<typeof resolveRetestExamScheme>[1],
+) {
+  const profile = parseRetestTarget(profileQuery);
+  const manualCode = /^125[1-8]$/.test(disciplineKey)
+    ? disciplineKey.padEnd(6, "0") : representativeMajorCodes[disciplineKey];
+  const code = disciplineKey ? manualCode : profile.code;
+  const template = code && !major
+    ? matchMajorKnowledge(disciplineKey ? code : `${code} ${profile.name ?? ""}`.trim(),
+      disciplineKey ? undefined : profile.degreeType)
+    : undefined;
+  const manualSubjectScheme = !major && !disciplineKey && subjects.length > 0 &&
+    new Set(subjects.map(examSubjectKey)).size === subjects.length;
+  const scheme = manualSubjectScheme ? subjects : resolveRetestExamScheme(subjects, major ?? template);
+  const goalCode = major?.code ?? profile.code;
+  const inferredDisciplineKey = resolveScoreLineKey(goalCode, scheme);
+  const effectiveDisciplineKey = resolveScoreLineKey(major ? goalCode : code ?? (disciplineKey ? undefined : goalCode), scheme, disciplineKey);
+  return { scheme, profile, inferredDisciplineKey, effectiveDisciplineKey };
+}
+
+const comprehensiveScoreLines = new Set(["04", "0403", "0452", "0454", "06", "0651", "10", "105", "105-clinical"]);
+
+export function getSingleSubjectThreshold(line: NationalScoreLineRef, fullScore: number, zone: "A" | "B") {
+  const hundred = zone === "A" ? line.areaASingle100 : line.areaBSingle100;
+  const business = zone === "A" ? line.areaASingle150 : line.areaBSingle150;
+  const officialFull = comprehensiveScoreLines.has(line.disciplineKey) ? 300
+    : /^125[1-7]$/.test(line.disciplineKey) ? 200 : 150;
+  if (fullScore === 100) return { score: hundred, official: true };
+  if (fullScore === officialFull) return { score: business, official: true };
+  return { score: Math.round(hundred * fullScore / 100), official: false };
+}
+
+export function getNationalScoreLine(key: string) {
+  return NATIONAL_SCORE_LINES.find((line) => line.disciplineKey === key);
+}
+
+export type PreliminaryScore = Pick<ExamSubject, "name" | "fullScore"> & { score: number | null };
+
+export function resolveAdjustmentRegion(level: ScoreEvaluationResult["level"], selected?: "all" | RegionZone) {
+  return selected ?? (level === "adjust_b" ? "B区" : "all");
 }
 
 export function evaluatePreliminaryScore(params: {
   disciplineKey: string;
-  politics: number | null;
-  english: number | null;
-  pro1: number | null;
-  pro2: number | null;
+  scores?: PreliminaryScore[];
+  politics?: number | null;
+  english?: number | null;
+  pro1?: number | null;
+  pro2?: number | null;
   targetUniv?: University | null;
   targetMajor?: Major | null;
 }): ScoreEvaluationResult {
-  const { disciplineKey, politics, english, pro1, pro2, targetUniv, targetMajor } =
-    params;
-  const line =
-    NATIONAL_SCORE_LINES.find((l) => l.disciplineKey === disciplineKey) ??
-    NATIONAL_SCORE_LINES[0];
+  const { disciplineKey, targetUniv, targetMajor } = params;
+  const line = getNationalScoreLine(disciplineKey);
+  const scores = params.scores ?? [
+    { name: "政治", fullScore: 100, score: params.politics ?? null },
+    { name: "外国语", fullScore: 100, score: params.english ?? null },
+    { name: "业务课一", fullScore: 150, score: params.pro1 ?? null },
+    { name: "业务课二", fullScore: 150, score: params.pro2 ?? null },
+  ];
+  const { allEntered, totalScore } = summarizeRetestScores(scores);
+  const latestTargetLine = getLatestValidRetestScore(targetMajor?.stats ?? [])?.retestScore ?? null;
 
-  const allFourEntered =
-    politics !== null && english !== null && pro1 !== null && pro2 !== null;
-  const totalScore =
-    (politics ?? 0) + (english ?? 0) + (pro1 ?? 0) + (pro2 ?? 0);
-
-  const latestTargetLine =
-    targetMajor && targetMajor.stats.length > 0
-      ? [...targetMajor.stats]
-          .sort((a, b) => b.year - a.year)
-          .find((s) => s.retestScore !== null)?.retestScore ?? null
-      : null;
-
-  if (!allFourEntered) {
+  if (!allEntered) {
     return {
       level: "incomplete",
       totalScore,
-      allFourEntered: false,
+      allEntered,
+      allFourEntered: allEntered,
       passAreaA: false,
       passAreaB: false,
       singleIssuesA: [],
       singleIssuesB: [],
       targetLine: latestTargetLine,
-      diffToTarget: latestTargetLine !== null ? totalScore - latestTargetLine : null,
-      headline: "请先录入初试 4 科成绩（或估分）",
-      advice:
-        "填完政治、英语、业务课一、业务课二后，将自动对照 A/B 区参考国家线与主目标复试线给出复试/调剂策略。",
+      diffToTarget: null,
+      headline: `请先录入初试 ${scores.length} 科成绩（或估分）`,
+      advice: "成绩录齐后，对照 A/B 区参考国家线和主目标历史复试线。",
     };
   }
 
-  const singleIssuesA: string[] = [];
-  if ((politics ?? 0) < line.areaASingle100)
-    singleIssuesA.push(`政治(${politics}) < A区线(${line.areaASingle100})`);
-  if ((english ?? 0) < line.areaASingle100)
-    singleIssuesA.push(`英语(${english}) < A区线(${line.areaASingle100})`);
-  if ((pro1 ?? 0) < line.areaASingle150)
-    singleIssuesA.push(`业务课一(${pro1}) < A区线(${line.areaASingle150})`);
-  if (
-    disciplineKey !== "10" &&
-    (pro2 ?? 0) < line.areaASingle150
-  ) {
-    singleIssuesA.push(`业务课二(${pro2}) < A区线(${line.areaASingle150})`);
+  if (!line) {
+    return {
+      level: "unavailable", totalScore, allEntered, allFourEntered: allEntered,
+      passAreaA: false, passAreaB: false, singleIssuesA: [], singleIssuesB: [],
+      targetLine: latestTargetLine, diffToTarget: null,
+      headline: disciplineKey === "1258" ? `总分 ${totalScore} 分，医院管理分数线待核查`
+        : `总分 ${totalScore} 分，请选择适用的国家线`,
+      advice: disciplineKey === "1258" ? HOSPITAL_MANAGEMENT_LINE_NOTE
+        : "请选择报考门类及专业学位类别，系统才能判断是否过线。",
+    };
   }
 
-  const singleIssuesB: string[] = [];
-  if ((politics ?? 0) < line.areaBSingle100)
-    singleIssuesB.push(`政治(${politics}) < B区线(${line.areaBSingle100})`);
-  if ((english ?? 0) < line.areaBSingle100)
-    singleIssuesB.push(`英语(${english}) < B区线(${line.areaBSingle100})`);
-  if ((pro1 ?? 0) < line.areaBSingle150)
-    singleIssuesB.push(`业务课一(${pro1}) < B区线(${line.areaBSingle150})`);
-  if (
-    disciplineKey !== "10" &&
-    (pro2 ?? 0) < line.areaBSingle150
-  ) {
-    singleIssuesB.push(`业务课二(${pro2}) < B区线(${line.areaBSingle150})`);
-  }
+  const issues = (zone: "A" | "B") => scores.flatMap(({ score, fullScore, name }) => {
+    const threshold = getSingleSubjectThreshold(line, fullScore, zone);
+    return score! < threshold.score
+      ? [`${name}（${score}）低于 ${zone} 区${threshold.official ? "线" : "折算参考"}（${threshold.score}）`] : [];
+  });
+  const singleIssuesA = issues("A");
+  const singleIssuesB = issues("B");
 
   const passAreaA = totalScore >= line.areaATotal && singleIssuesA.length === 0;
   const passAreaB = totalScore >= line.areaBTotal && singleIssuesB.length === 0;
   const diffToTarget =
     latestTargetLine !== null ? totalScore - latestTargetLine : null;
 
+  if (disciplineKey === "105-clinical" && !passAreaB) {
+    return {
+      level: "below_line", allEntered, allFourEntered: allEntered, totalScore, passAreaA, passAreaB,
+      singleIssuesA, singleIssuesB, targetLine: latestTargetLine, diffToTarget,
+      headline: `总分 ${totalScore} 分，未达到 B 区发布的临床医学类参考线`,
+      advice: clinicalNote,
+    };
+  }
   if (!passAreaB) {
     return {
       level: "below_line",
       totalScore,
       allFourEntered: true,
+      allEntered,
       passAreaA: false,
       passAreaB: false,
       singleIssuesA,
@@ -277,6 +292,7 @@ export function evaluatePreliminaryScore(params: {
         level: "safe",
         totalScore,
         allFourEntered: true,
+      allEntered,
         passAreaA,
         passAreaB,
         singleIssuesA,
@@ -294,6 +310,7 @@ export function evaluatePreliminaryScore(params: {
         level: "borderline",
         totalScore,
         allFourEntered: true,
+      allEntered,
         passAreaA,
         passAreaB,
         singleIssuesA,
@@ -310,6 +327,7 @@ export function evaluatePreliminaryScore(params: {
       level: passAreaA ? "adjust_a" : "adjust_b",
       totalScore,
       allFourEntered: true,
+      allEntered,
       passAreaA,
       passAreaB,
       singleIssuesA,
@@ -320,7 +338,7 @@ export function evaluatePreliminaryScore(params: {
         ? `总分 ${totalScore} 分（过 A 区线），预计低于一志愿线，建议主攻 A/B 区调剂`
         : `总分 ${totalScore} 分（过 B 区线未过 A 区线），重点锁定 B 区调剂`,
       advice: passAreaA
-        ? "你已具备调剂 A/B 区高校资格！请抓住出分到调剂系统开放前的黄金时间窗口，筛选同专业代码（前 4 位相同或相近）的缺额院校发邮件自荐。"
+        ? "已达 A 区参考国家线。请核对招生单位公布的调剂专业范围、初试科目和缺额。"
         : "受限于 A 区总分或单科线，仅可调剂 B 区（广西/云南/贵州/甘肃/宁夏/青海/新疆/内蒙/海南/西藏）院校，请立刻在「调剂选校」中筛选 B 区高校。",
     };
   }
@@ -329,6 +347,7 @@ export function evaluatePreliminaryScore(params: {
     level: passAreaA ? "adjust_a" : "adjust_b",
     totalScore,
     allFourEntered: true,
+    allEntered,
     passAreaA,
     passAreaB,
     singleIssuesA,
@@ -344,10 +363,12 @@ export function evaluatePreliminaryScore(params: {
 }
 
 export function generateMentorEmailTemplate(params: {
+  examDate?: string;
   universityName?: string;
   majorName?: string;
   totalScore?: number | null;
   profile: UserProfile;
+  scores?: PreliminaryScore[];
 }): string {
   const school = params.universityName || "贵校";
   const major = params.majorName || params.profile.targetMajorQuery || "贵院相关专业";
@@ -355,17 +376,18 @@ export function generateMentorEmailTemplate(params: {
     params.profile.undergradSchool && params.profile.undergradMajor
       ? `${params.profile.undergradSchool}${params.profile.undergradMajor}专业`
       : "【请填写本科院校及专业】";
-  const scoreLine =
-    params.totalScore && params.totalScore > 0
-      ? `初试总分 ${params.totalScore} 分`
-      : "初试成绩【请填写总分及各科分数】";
+  const scoreLine = params.totalScore != null
+    ? `初试总分 ${params.totalScore} 分`
+    : "初试总分【请填写】";
+  const details = (params.scores ?? legacyExamScheme.map((paper) => ({ ...paper, score: null })))
+    .map(({ name, score }) => `${name} ${score ?? "【请填写】"}`).join("、");
 
   return `主题：考研复试自荐 - 【你的姓名】 - 报考${school}${major}（${scoreLine}）
 
 尊敬的【XX】老师：
 您好！
 
-我是202X届考生【你的姓名】，本科就读于${undergrad}。今年报考了${school}${major}方向，${scoreLine}（政治 XX、英语 XX、业务一 XX、业务二 XX）。
+我是${examCohortFromDate(params.examDate ?? "") ?? "202X"}届考生【你的姓名】，本科就读于${undergrad}。今年报考了${school}${major}方向，${scoreLine}（${details}）。
 
 在认真研读了您的主页与近年发表的研究成果后，我对您在【请填写老师具体研究方向，例如：大模型推理/智能制造/区域经济】领域的工作非常感兴趣。本科期间，我系统学习了专业核心课程（GPA/排名：【请补充】），并参与过【简述1项毕设、竞赛或科研项目经历及你负责的核心工作】，具备较好的【编程/实验/数据分析/文献检索】基础。
 
@@ -458,47 +480,3 @@ export const ADJUSTMENT_RULES: Array<{ title: string; detail: string }> = [
       "很多院校会在系统开放前收集预调剂意向表，但所有正规调剂复试与拟录取都必须走中国研究生招生信息网（yz.chsi.com.cn）调剂服务系统。",
   },
 ];
-
-export function searchAdjustmentCandidates(params: {
-  keyword: string;
-  regionFilter: "all" | RegionZone;
-  tierFilter: "all" | "985_211" | "ordinary";
-  excludeNames?: string[];
-  limit?: number;
-}): CatalogUniversityEntry[] {
-  const kw = params.keyword.trim().toLowerCase();
-  const excluded = new Set((params.excludeNames ?? []).map((n) => n.trim()));
-
-  const filtered = CHINA_UNIVERSITY_CATALOG.filter((entry) => {
-    if (excluded.has(entry.name)) return false;
-    if (params.regionFilter !== "all" && entry.regionZone !== params.regionFilter) {
-      return false;
-    }
-    if (params.tierFilter === "985_211") {
-      if (!entry.tags.includes("985") && !entry.tags.includes("211") && !entry.tags.includes("双一流")) {
-        return false;
-      }
-    } else if (params.tierFilter === "ordinary") {
-      if (entry.tags.includes("985")) return false;
-    }
-
-    if (!kw) return true;
-    const text = `${entry.name} ${entry.shortName} ${entry.province} ${entry.city} ${entry.tags.join(" ")}`.toLowerCase();
-    return text.includes(kw);
-  });
-
-  // 调剂视角优先排序：B区或双非/211更容易出现调剂缺额，985放后面
-  const sorted = [...filtered].sort((a, b) => {
-    const scoreOf = (e: CatalogUniversityEntry) => {
-      let s = 0;
-      if (e.regionZone === "B区") s += 4;
-      if (e.tags.includes("985")) s -= 3;
-      else if (e.tags.includes("211")) s += 1;
-      else s += 2;
-      return s;
-    };
-    return scoreOf(b) - scoreOf(a);
-  });
-
-  return sorted.slice(0, params.limit ?? 30);
-}

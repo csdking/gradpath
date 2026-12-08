@@ -12,7 +12,6 @@ import {
   HardDriveDownload,
   HelpCircle,
   Library,
-  Moon,
   Search,
   Settings2,
   Sparkles,
@@ -23,7 +22,8 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalEscape } from "../hooks/useModalEscape";
-import type { StudyState, ThemeMode } from "../types/study";
+import type { StudyState } from "../types/study";
+import { searchCommandPaletteDirectory, type DirectorySearchRequest } from "../utils/commandPaletteDirectory";
 import type { University } from "../types/university";
 import type { NavTab } from "./Sidebar";
 
@@ -42,14 +42,19 @@ interface CommandPaletteModalProps {
   studyState: StudyState;
   onSelectUniversity: (id: string) => void;
   onNavigateTab: (tab: NavTab) => void;
+  onSearchDirectory: (request: DirectorySearchRequest) => void;
   onOpenBeginnerGuide?: () => void;
   onOpenCopilot?: () => void;
   onOpenTargetAcquire: () => void;
   onOpenAiConfig: () => void;
   onOpenSearchConfig?: () => void;
   onOpenBackupModal: () => void;
+  onOpenAppearance: () => void;
   onOpenUpdateModal?: () => void;
-  onChangeThemeMode: (mode: ThemeMode) => void;
+  onOpenExamLedger: () => void;
+  onOpenExamComposer: () => void;
+  onOpenWeeklyReport: () => void;
+  onOpenQuickCapture: () => void;
   onClose: () => void;
 }
 
@@ -58,17 +63,22 @@ export function CommandPaletteModal({
   studyState,
   onSelectUniversity,
   onNavigateTab,
+  onSearchDirectory,
   onOpenBeginnerGuide,
   onOpenCopilot,
   onOpenTargetAcquire,
   onOpenAiConfig,
   onOpenSearchConfig,
   onOpenBackupModal,
+  onOpenAppearance,
   onOpenUpdateModal,
-  onChangeThemeMode,
+  onOpenExamLedger,
+  onOpenExamComposer,
+  onOpenWeeklyReport,
+  onOpenQuickCapture,
   onClose,
 }: CommandPaletteModalProps) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
 
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -79,8 +89,13 @@ export function CommandPaletteModal({
   }, []);
 
   const allItems = useMemo<CommandItem[]>(() => {
-    const nextTheme: ThemeMode = studyState.themeMode === "dark" ? "light" : "dark";
     const items: CommandItem[] = [
+      { id: "act-quick-capture", group: "快捷操作", title: "快速记录错题或背诵卡", subtitle: "Ctrl / ⌘ + Shift + M",
+        icon: ClipboardList, keywords: "快记 截图 艾宾浩斯 便签",
+        action: () => { onClose(); onOpenQuickCapture(); } },
+      { id: "act-weekly-report", group: "快捷操作", title: "备考周报", subtitle: "近 7 天学习记录和下周行动",
+        icon: CalendarDays, keywords: "周报 学习 学情 复盘 统计 weekly report",
+        action: () => { onClose(); onOpenWeeklyReport(); } },
       ...(onOpenCopilot
         ? [
             {
@@ -132,7 +147,7 @@ export function CommandPaletteModal({
       {
         id: "act-directory",
         group: "快捷操作",
-        title: "院校基础资料 · 全国高校官网与专业组代码总表",
+        title: "全国院校与专业库 · 全国高校官网与专业组代码总表",
         subtitle: "查看全国各省市大学官网、5 位院校代码及 14 大学科门类考研专业代码",
         icon: Library,
         keywords: "官网 院校代码 专业代码 专业组 学科门类 目录 directory",
@@ -162,7 +177,7 @@ export function CommandPaletteModal({
         keywords: "题库 刷题 组卷 拼卷 模拟卷 pdf 规律 仿写 生成 导入 bank",
         action: () => {
           onClose();
-          onNavigateTab("bank");
+          onOpenExamComposer();
         },
       },
       {
@@ -204,16 +219,13 @@ export function CommandPaletteModal({
       {
         id: "act-theme",
         group: "快捷操作",
-        title:
-          nextTheme === "dark"
-            ? "切换为深色模式 (Dark Mode)"
-            : "切换为浅色模式 (Light Mode)",
-        subtitle: "全局主题即刻切换并持久化到本地",
-        icon: nextTheme === "dark" ? Moon : Sun,
-        keywords: "深色 浅色 暗黑 dark light theme 主题",
+        title: "外观与主题设置",
+        subtitle: "选择浅色、深色或跟随系统",
+        icon: Sun,
+        keywords: "深色 浅色 暗黑 dark light theme 主题 设置",
         action: () => {
-          onChangeThemeMode(nextTheme);
           onClose();
+          onOpenAppearance();
         },
       },
       {
@@ -340,14 +352,14 @@ export function CommandPaletteModal({
     for (const pp of studyState.pastPapers) {
       items.push({
         id: `pp-${pp.id}`,
-        group: "历年真题",
+        group: "套卷与模考台账",
         title: `${pp.year}年 ${pp.paperName}（${pp.round}）`,
         subtitle: `${pp.subjectCategory} · 得分 ${pp.score}/${pp.fullScore}`,
         icon: BookMarked,
         keywords: `${pp.year} ${pp.paperName} ${pp.subjectCategory} 真题`,
         action: () => {
           onClose();
-          onNavigateTab("mistakes");
+          onOpenExamLedger();
         },
       });
     }
@@ -389,10 +401,18 @@ export function CommandPaletteModal({
     onSelectUniversity,
     onNavigateTab,
     onOpenTargetAcquire,
+    onOpenBeginnerGuide,
+    onOpenCopilot,
+    onOpenSearchConfig,
+    onOpenUpdateModal,
+    onOpenAppearance,
+    onOpenExamLedger,
+    onOpenExamComposer,
+    onOpenWeeklyReport,
+    onOpenQuickCapture,
     onOpenAiConfig,
     onOpenBackupModal,
-    onChangeThemeMode,
-    onClose,
+      onClose,
   ]);
 
   const filtered = useMemo(() => {
@@ -404,20 +424,48 @@ export function CommandPaletteModal({
       return [...shortcuts, ...topUnivs];
     }
     const tokens = q.split(/\s+/).filter(Boolean);
-    return allItems
+    const localItems = allItems
       .filter((item) => {
         const hay = `${item.group} ${item.title} ${item.subtitle} ${item.keywords}`.toLowerCase();
         return tokens.every((tok) => hay.includes(tok));
       })
       .slice(0, 18);
-  }, [allItems, query]);
+
+    const { schools, majors } = searchCommandPaletteDirectory(q);
+    const openDirectory = (request: DirectorySearchRequest) => {
+      onClose();
+      onSearchDirectory(request);
+    };
+    const schoolItems = schools.map((school): CommandItem => ({
+      id: `catalog-school-${school.schoolCode}`,
+      group: "全国院校",
+      title: `${school.name} · ${school.schoolCode}`,
+      subtitle: `${school.province} · ${school.city}`,
+      icon: Globe,
+      keywords: "",
+      action: () => openDirectory({ tab: "universities", query: school.name }),
+    }));
+    const majorItems = majors.map((major): CommandItem => ({
+      id: `catalog-major-${major.code}`,
+      group: "标准专业代码",
+      title: `${major.code} ${major.name}`,
+      subtitle: `${major.disciplineName} · ${major.groupName}`,
+      icon: BookOpen,
+      keywords: "",
+      action: () => openDirectory({ tab: "majors", query: major.code }),
+    }));
+    const directoryItems = [...schoolItems, ...majorItems];
+    return /^\d{5,6}$/.test(q.normalize("NFKC"))
+      ? [...directoryItems, ...localItems]
+      : [...localItems, ...directoryItems];
+  }, [allItems, query, onClose, onSearchDirectory]);
 
   useEffect(() => {
     setActiveIndex(0);
   }, [query]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (filtered.length === 0) return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229 || filtered.length === 0) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setActiveIndex((prev) => (prev + 1) % filtered.length);
@@ -435,7 +483,7 @@ export function CommandPaletteModal({
       className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/50 px-4 pt-20 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-label="命令面板"
         className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}

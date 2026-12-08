@@ -30,11 +30,17 @@ jobs:
           if [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ github.event.inputs.target_os }}" == "windows-only" ]]; then
             echo 'matrix={"include":[{"platform":"windows-latest","args":"--bundles nsis","artifact_name":"gradpath-windows-x64"}]}' >> "$GITHUB_OUTPUT"
           else
-            echo 'matrix={"include":[{"platform":"macos-latest","args":"--target aarch64-apple-darwin","artifact_name":"gradpath-macos-aarch64"},{"platform":"macos-latest","args":"--target x86_64-apple-darwin","artifact_name":"gradpath-macos-x64"},{"platform":"windows-latest","args":"--bundles nsis","artifact_name":"gradpath-windows-x64"}]}' >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"platform":"macos-latest","args":"--target aarch64-apple-darwin","rust_target":"aarch64-apple-darwin","artifact_name":"gradpath-macos-aarch64"},{"platform":"macos-latest","args":"--target x86_64-apple-darwin","rust_target":"x86_64-apple-darwin","artifact_name":"gradpath-macos-x64"},{"platform":"windows-latest","args":"--bundles nsis","artifact_name":"gradpath-windows-x64"}]}' >> "$GITHUB_OUTPUT"
           fi
 
-  publish-tauri:
+  quality:
     needs: prepare
+    uses: ./.github/workflows/ci.yml
+    with:
+      quality-matrix: ${{ needs.prepare.outputs.matrix }}
+
+  publish-tauri:
+    needs: [prepare, quality]
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
@@ -63,6 +69,7 @@ jobs:
         uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: ${{ matrix.rust_target || 'native' }}
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile

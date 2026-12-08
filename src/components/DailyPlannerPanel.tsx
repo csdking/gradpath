@@ -1,24 +1,24 @@
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Bot,
   CheckCircle2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Circle,
   Clock,
   Edit3,
-  Layers,
   Play,
   Plus,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { generateId } from "../db/storage";
-import { addDaysStr, getTodayStr } from "../db/studySeed";
-import { useModalEscape } from "../hooks/useModalEscape";
+import { getTodayStr } from "../db/studySeed";
+import { isTopModal, useModalEscape } from "../hooks/useModalEscape";
 import {
   SUBJECT_CATEGORIES,
   type AiConfig,
@@ -28,20 +28,28 @@ import {
   type SubjectCategory,
   type SubjectItem,
 } from "../types/study";
-import { timeToMinutes } from "../utils/aiClient";
+import { applyDailySchedulePreview, type DailyScheduleRequest } from "../utils/aiClient";
+import { blockMinutes, blockRange, buildDailyTemplate, buildPlanningContext, copyPreviousSchedule, DAILY_TEMPLATES,
+  overlaps, replaceWithNearestBlocks, shiftPlanningDate, swapAdjacentTimeBlocks, timeToMinutes, updateScheduleBlocks,
+  type DailyTemplate, type PlanningData, type PlanningUpdate } from "../utils/schedulePlanning";
+import { LinkedTaskBadge } from "./TaskScheduleAction";
+import { ScheduleSubjectSelect } from "./ScheduleSubjectSelect";
+
+const BLOCK_CATEGORIES = [...SUBJECT_CATEGORIES, "通用", "休息"] as const;
 import { AiScheduleModal } from "./AiScheduleModal";
 
 interface DailyPlannerPanelProps {
   selectedDate?: string;
   onSelectDate?: (date: string) => void;
   dailyBlocks: DailyTimeBlock[];
-  subjects: SubjectItem[];
   tasks: ScheduleTask[];
   aiConfig: AiConfig;
   activeGoalInfo?: string;
-  onChangeDailyBlocks: (next: DailyTimeBlock[], toastMsg?: string) => void;
+  planningData: PlanningData;
+  onUpdatePlanning: (update: PlanningUpdate) => void;
+  onToggleBlock: (id: string) => void;
   onOpenAiConfig: () => void;
-  onStartBlockFocus: (category: SubjectCategory, durationMinutes: number) => void;
+  onStartBlockFocus: (block: DailyTimeBlock) => void;
 }
 
 const CATEGORY_COLOR: Record<SubjectCategory | "通用" | "休息", { bar: string; badge: string }> = {
@@ -60,75 +68,16 @@ const SOURCE_BADGE: Record<DailyBlockSource, { label: string; cls: string }> = {
   template: { label: "模板", cls: "bg-emerald-50 text-emerald-700" },
 };
 
-interface TemplateSpec {
-  id: string;
-  label: string;
-  desc: string;
-  items: Array<{
-    startTime: string;
-    endTime: string;
-    title: string;
-    subjectCategory: SubjectCategory | "通用" | "休息";
-    note: string;
-  }>;
-}
-
-const DAILY_TEMPLATES: TemplateSpec[] = [
-  {
-    id: "full-day",
-    label: "全天脱产备考（10小时黄金节律）",
-    desc: "早英语 + 上午数学 + 下午专业课 + 晚间政治/复盘",
-    items: [
-      { startTime: "08:00", endTime: "09:00", title: "考研核心词汇 + 英语长难句精翻", subjectCategory: "英语", note: "晨间黄金记忆" },
-      { startTime: "09:10", endTime: "11:50", title: "数学专项刷题与大题推导训练", subjectCategory: "数学", note: "上午整块运算训练" },
-      { startTime: "14:00", endTime: "16:40", title: "专业课核心章节精讲与综合题训练", subjectCategory: "专业课", note: "重点标记错题" },
-      { startTime: "16:55", endTime: "18:00", title: "英语阅读真题 / 作文模板打磨", subjectCategory: "英语", note: "控制做题节奏" },
-      { startTime: "19:30", endTime: "20:50", title: "政治选择题刷题 + 原理背诵", subjectCategory: "政治", note: "整理错题选项" },
-      { startTime: "21:00", endTime: "22:00", title: "当日复盘与明日待办规划", subjectCategory: "通用", note: "汇总错题归档" },
-    ],
-  },
-  {
-    id: "campus-evening",
-    label: "在校有课 / 实习高效版",
-    desc: "避开白天整段课程，聚焦早晚黄金碎片时间",
-    items: [
-      { startTime: "07:30", endTime: "08:30", title: "早读背词 + 政治核心考点速记", subjectCategory: "英语", note: "课前 1 小时效率最高" },
-      { startTime: "12:30", endTime: "13:15", title: "午间阅读 1 篇精翻（防困）", subjectCategory: "英语", note: "午休前轻量保持手感" },
-      { startTime: "18:45", endTime: "20:45", title: "数学 / 专业课高优核心大题专练", subjectCategory: "数学", note: "晚间黄金整块时段" },
-      { startTime: "21:00", endTime: "22:30", title: "专业课知识梳理与错题复盘", subjectCategory: "专业课", note: "睡前回顾关键公式/概念" },
-    ],
-  },
-  {
-    id: "mock-day",
-    label: "周末全真模考冲刺日",
-    desc: "严格对齐考研初试作息（上午 8:30 / 下午 14:00）",
-    items: [
-      { startTime: "08:30", endTime: "11:30", title: "全真模拟（政治 / 数学，严格计时3小时）", subjectCategory: "数学", note: "还原考场答题卡与时间分配" },
-      { startTime: "14:00", endTime: "17:00", title: "全真模拟（英语 / 专业课，严格计时3小时）", subjectCategory: "专业课", note: "训练下午抗疲劳能力" },
-      { startTime: "19:00", endTime: "21:30", title: "全卷批改、分数折算与错因深度复盘", subjectCategory: "通用", note: "同步登记至模考成绩台账" },
-    ],
-  },
-];
-
-function shiftDate(dateStr: string, delta: number): string {
-  const base = new Date(`${dateStr}T00:00:00`);
-  if (Number.isNaN(base.getTime())) return addDaysStr(delta);
-  base.setDate(base.getDate() + delta);
-  const y = base.getFullYear();
-  const m = String(base.getMonth() + 1).padStart(2, "0");
-  const d = String(base.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
 export function DailyPlannerPanel({
   selectedDate: controlledDate,
   onSelectDate,
   dailyBlocks,
-  subjects,
   tasks,
   aiConfig,
   activeGoalInfo,
-  onChangeDailyBlocks,
+  planningData,
+  onUpdatePlanning,
+  onToggleBlock,
   onOpenAiConfig,
   onStartBlockFocus,
 }: DailyPlannerPanelProps) {
@@ -136,7 +85,6 @@ export function DailyPlannerPanel({
   const [internalDate, setInternalDate] = useState(today);
   const selectedDate = controlledDate ?? internalDate;
   const setSelectedDate = onSelectDate ?? setInternalDate;
-  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [blockModal, setBlockModal] = useState<{
     open: boolean;
@@ -154,12 +102,11 @@ export function DailyPlannerPanel({
   // 检测时间段重叠冲突
   const conflictIds = useMemo(() => {
     const ids = new Set<string>();
-    for (let i = 0; i < dayBlocks.length - 1; i++) {
-      const curr = dayBlocks[i];
-      const next = dayBlocks[i + 1];
-      if (timeToMinutes(curr.endTime) > timeToMinutes(next.startTime)) {
-        ids.add(curr.id);
-        ids.add(next.id);
+    for (const [index, block] of dayBlocks.entries()) {
+      for (const other of dayBlocks.slice(index + 1)) {
+        if (!overlaps(blockRange(block), blockRange(other))) continue;
+        ids.add(block.id);
+        ids.add(other.id);
       }
     }
     return ids;
@@ -168,7 +115,7 @@ export function DailyPlannerPanel({
   const dayStats = useMemo(() => {
     const completed = dayBlocks.filter((b) => b.completed).length;
     const totalMinutes = dayBlocks.reduce(
-      (acc, b) => acc + Math.max(0, timeToMinutes(b.endTime) - timeToMinutes(b.startTime)),
+      (acc, b) => acc + blockMinutes(b),
       0,
     );
     return {
@@ -178,93 +125,66 @@ export function DailyPlannerPanel({
     };
   }, [dayBlocks]);
 
-  const handleToggleBlock = (id: string) => {
-    onChangeDailyBlocks(
-      dailyBlocks.map((b) => (b.id === id ? { ...b, completed: !b.completed } : b)),
-    );
-  };
-
   const handleDeleteBlock = (id: string) => {
-    onChangeDailyBlocks(
-      dailyBlocks.filter((b) => b.id !== id),
-      "已删除时间块",
-    );
+    onUpdatePlanning((state) => ({
+      state: updateScheduleBlocks(state, state.dailyBlocks.filter((block) => block.id !== id)),
+      message: "已删除时间块",
+    }));
   };
 
   const handleSaveBlock = (saved: DailyTimeBlock) => {
+    const isEdit = Boolean(blockModal.editing);
     setBlockModal({ open: false });
-    const exists = dailyBlocks.some((b) => b.id === saved.id);
-    const next = exists
-      ? dailyBlocks.map((b) => (b.id === saved.id ? saved : b))
-      : [...dailyBlocks, saved];
-    onChangeDailyBlocks(next, exists ? "已更新时段安排" : "已添加时间块");
+    onUpdatePlanning((state) => {
+      const existing = state.dailyBlocks.find((block) => block.id === saved.id);
+      if (isEdit && !existing) return { state, message: "这个时间块已删除" };
+      const blocks = existing ? state.dailyBlocks.map((block) => block.id === saved.id
+        ? { ...saved, completed: block.completed, linkedTaskId: block.linkedTaskId } : block) : [...state.dailyBlocks, saved];
+      return { state: updateScheduleBlocks(state, blocks), message: existing ? "已更新时段安排" : "已添加时间块" };
+    });
   };
 
-  const handleApplyTemplate = (tpl: TemplateSpec) => {
-    setTemplateMenuOpen(false);
-    const completedToday = dailyBlocks.filter(
-      (b) => b.date === selectedDate && b.completed,
-    );
-    const others = dailyBlocks.filter((b) => b.date !== selectedDate);
-    const generated: DailyTimeBlock[] = tpl.items.map((item) => ({
-      id: generateId("blk"),
-      date: selectedDate,
-      startTime: item.startTime,
-      endTime: item.endTime,
-      title: item.title,
-      subjectCategory: item.subjectCategory,
-      completed: false,
-      source: "template",
-      note: item.note,
-    }));
-    onChangeDailyBlocks(
-      [...others, ...completedToday, ...generated],
-      `已套用「${tpl.label}」（保留已完成时段）`,
-    );
+  const handleApplyTemplate = (template: DailyTemplate) => {
+    const prefix = generateId("blk");
+    onUpdatePlanning((state) => {
+      let nextId = 0;
+      const context = buildPlanningContext(state, selectedDate);
+      const candidates = buildDailyTemplate(context, template, () => `${prefix}-${++nextId}`);
+      const result = replaceWithNearestBlocks(state.dailyBlocks, selectedDate, candidates);
+      const label = DAILY_TEMPLATES.find((item) => item.id === template)?.label;
+      return {
+        state: updateScheduleBlocks(state, result.blocks),
+        message: candidates.length ? `「${label}」已安排 ${result.added} 个时段${result.skipped ? `，空档不足跳过 ${result.skipped} 个` : ""}`
+          : "请先设置考试科目，再套用模板",
+      };
+    });
   };
 
   const handleCopyPreviousDay = () => {
-    setTemplateMenuOpen(false);
-    const prevDate = shiftDate(selectedDate, -1);
-    const prevBlocks = dailyBlocks.filter((b) => b.date === prevDate);
-    if (prevBlocks.length === 0) {
-      onChangeDailyBlocks(dailyBlocks, `${prevDate} 暂无排期可复制`);
-      return;
-    }
-    const others = dailyBlocks.filter((b) => b.date !== selectedDate);
-    const completedToday = dailyBlocks.filter(
-      (b) => b.date === selectedDate && b.completed,
-    );
-    const copied = prevBlocks.map((b) => ({
-      ...b,
-      id: generateId("blk"),
-      date: selectedDate,
-      completed: false,
-    }));
-    onChangeDailyBlocks(
-      [...others, ...completedToday, ...copied],
-      `已复制 ${prevDate} 的 ${copied.length} 条排期`,
-    );
+    const previous = shiftPlanningDate(selectedDate, -1);
+    const prefix = generateId("blk");
+    onUpdatePlanning((state) => {
+      let nextId = 0;
+      const result = copyPreviousSchedule(state.dailyBlocks, selectedDate, () => `${prefix}-${++nextId}`);
+      return {
+        state: updateScheduleBlocks(state, result.blocks),
+        message: result.added || result.skipped
+          ? `已复制 ${result.added} 个时段${result.skipped ? `，空档不足跳过 ${result.skipped} 个` : ""}`
+          : `${previous} 暂无排期可复制`,
+      };
+    });
   };
 
-  const handleApplyAiBlocks = (
-    newBlocks: DailyTimeBlock[],
-    mode: "replace_uncompleted" | "append",
-  ) => {
-    const targetDate = newBlocks[0]?.date ?? selectedDate;
-    setSelectedDate(targetDate);
-    if (mode === "append") {
-      onChangeDailyBlocks([...dailyBlocks, ...newBlocks], `已追加 ${newBlocks.length} 个 AI 排程时间块`);
-      return;
-    }
-    const others = dailyBlocks.filter((b) => b.date !== targetDate);
-    const completedOnTarget = dailyBlocks.filter(
-      (b) => b.date === targetDate && b.completed,
-    );
-    onChangeDailyBlocks(
-      [...others, ...completedOnTarget, ...newBlocks],
-      `已更新 ${targetDate} 的 AI 智能安排（${newBlocks.length} 个时段）`,
-    );
+  const handleApplyAiBlocks = (newBlocks: DailyTimeBlock[], request: DailyScheduleRequest) => {
+    setSelectedDate(request.date);
+    onUpdatePlanning((state) => {
+      const result = applyDailySchedulePreview(state, newBlocks, request);
+      return {
+        state: updateScheduleBlocks(state, result.blocks),
+        message: result.added ? `已应用 ${result.added} 个时段${result.skipped ? `，当前排期或任务有变动，跳过 ${result.skipped} 个` : ""}`
+          : "当前排期或待办已变化，方案暂无可应用的时段",
+      };
+    });
   };
 
   return (
@@ -284,11 +204,39 @@ export function DailyPlannerPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* 添加时间块按钮 */}
+          <button
+            type="button"
+            onClick={() => setBlockModal({ open: true })}
+            className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            添加时间块
+          </button>
+          <button type="button" onClick={handleCopyPreviousDay}
+            className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            复制前一天
+          </button>
+
+          {/* 智能排程按钮 */}
+          <button
+            type="button"
+            onClick={() => setAiModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:opacity-95"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            智能排程
+          </button>
+
+        </div>
+      </div>
+
+      <div className="mt-3 flex">
           {/* 日期切换 */}
           <div className="flex items-center rounded-xl border border-slate-200 bg-slate-50/70 p-0.5">
             <button
               type="button"
-              onClick={() => setSelectedDate(shiftDate(selectedDate, -1))}
+              onClick={() => setSelectedDate(shiftPlanningDate(selectedDate, -1))}
               className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-slate-900"
               title="前一天"
             >
@@ -311,7 +259,7 @@ export function DailyPlannerPanel({
             )}
             <button
               type="button"
-              onClick={() => setSelectedDate(shiftDate(selectedDate, 1))}
+              onClick={() => setSelectedDate(shiftPlanningDate(selectedDate, 1))}
               className="rounded-lg p-1.5 text-slate-500 hover:bg-white hover:text-slate-900"
               title="后一天"
             >
@@ -319,63 +267,6 @@ export function DailyPlannerPanel({
             </button>
           </div>
 
-          {/* AI 智能安排按钮 */}
-          <button
-            type="button"
-            onClick={() => setAiModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:opacity-95"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            AI 智能安排
-          </button>
-
-          {/* 套用模板下拉 */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setTemplateMenuOpen((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              <Layers className="h-3.5 w-3.5 text-slate-500" />
-              套用模板
-              <ChevronDown className="h-3 w-3 text-slate-400" />
-            </button>
-
-            {templateMenuOpen && (
-              <div className="absolute right-0 z-30 mt-1.5 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl">
-                {DAILY_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    onClick={() => handleApplyTemplate(tpl)}
-                    className="w-full rounded-xl px-3 py-2 text-left transition hover:bg-indigo-50/70"
-                  >
-                    <div className="text-xs font-semibold text-slate-900">{tpl.label}</div>
-                    <div className="mt-0.5 text-[11px] text-slate-500">{tpl.desc}</div>
-                  </button>
-                ))}
-                <div className="my-1 border-t border-slate-100" />
-                <button
-                  type="button"
-                  onClick={handleCopyPreviousDay}
-                  className="w-full rounded-xl px-3 py-2 text-left text-xs font-semibold text-indigo-700 transition hover:bg-indigo-50"
-                >
-                  复制前一天（{shiftDate(selectedDate, -1)}）全部排期
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* 手动添加按钮 */}
-          <button
-            type="button"
-            onClick={() => setBlockModal({ open: true })}
-            className="inline-flex items-center gap-1 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            手动添加
-          </button>
-        </div>
       </div>
 
       {/* 时间冲突警告 */}
@@ -397,7 +288,7 @@ export function DailyPlannerPanel({
               {selectedDate} 暂未排定时间表
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              你可以手动添加时间块，或者点击上方「AI 智能安排」一键生成合理作息
+              添加时间块，或使用「智能排程」生成当天作息。
             </p>
             <div className="mt-3 flex items-center gap-2">
               <button
@@ -413,24 +304,16 @@ export function DailyPlannerPanel({
                 onClick={() => setBlockModal({ open: true })}
                 className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
               >
-                自己手动添加
+                自己添加时间块
               </button>
             </div>
           </div>
         ) : (
-          dayBlocks.map((blk) => {
-            const durMin = Math.max(
-              0,
-              timeToMinutes(blk.endTime) - timeToMinutes(blk.startTime),
-            );
+          dayBlocks.map((blk, index) => {
+            const durMin = blockMinutes(blk);
             const colorMeta = CATEGORY_COLOR[blk.subjectCategory] ?? CATEGORY_COLOR["通用"];
             const srcMeta = SOURCE_BADGE[blk.source] ?? SOURCE_BADGE.manual;
             const hasConflict = conflictIds.has(blk.id);
-            const focusCat: SubjectCategory =
-              blk.subjectCategory === "通用" || blk.subjectCategory === "休息"
-                ? "专业课"
-                : blk.subjectCategory;
-
             return (
               <div
                 key={blk.id}
@@ -446,7 +329,7 @@ export function DailyPlannerPanel({
                   {/* 完成勾选 */}
                   <button
                     type="button"
-                    onClick={() => handleToggleBlock(blk.id)}
+                    onClick={() => onToggleBlock(blk.id)}
                     className="mt-0.5 shrink-0"
                     title={blk.completed ? "标为未完成" : "标为已完成"}
                   >
@@ -484,6 +367,7 @@ export function DailyPlannerPanel({
                       >
                         {srcMeta.label}
                       </span>
+                      <LinkedTaskBadge block={blk} tasks={tasks} />
                       {hasConflict && (
                         <span className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
                           时段冲突
@@ -508,18 +392,31 @@ export function DailyPlannerPanel({
                   {!blk.completed && blk.subjectCategory !== "休息" && (
                     <button
                       type="button"
-                      onClick={() => onStartBlockFocus(focusCat, durMin)}
+                      onClick={() => onStartBlockFocus(blk)}
                       className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
-                      title={`启动「${focusCat}」番茄专注`}
+                      title={`启动「${blk.title}」番茄专注`}
                     >
                       <Play className="h-3 w-3" />
                       专注
                     </button>
                   )}
+                  {!blk.completed && ([-1, 1] as const).map((direction) => {
+                    const label = direction === -1 ? "上移时间块" : "下移时间块";
+                    const neighbor = dayBlocks[index + direction];
+                    return <button key={direction} type="button" disabled={!neighbor || neighbor.completed}
+                      aria-label={label} title={label} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                      onClick={() => onUpdatePlanning((state) => {
+                        const next = swapAdjacentTimeBlocks(state.dailyBlocks, blk.id, direction);
+                        return { state: updateScheduleBlocks(state, next),
+                          message: next === state.dailyBlocks ? "相邻时段有冲突或已完成" : "已调整时间块顺序" };
+                      })}>
+                      {direction === -1 ? <ArrowUp className="h-3.5 w-3.5" /> : <ArrowDown className="h-3.5 w-3.5" />}
+                    </button>;
+                  })}
                   <button
                     type="button"
                     onClick={() => setBlockModal({ open: true, editing: blk })}
-                    className="rounded-lg p-1.5 text-slate-400 opacity-0 transition group-hover:opacity-100 hover:bg-slate-100 hover:text-slate-700"
+                    className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
                     title="编辑时段"
                   >
                     <Edit3 className="h-3.5 w-3.5" />
@@ -527,7 +424,7 @@ export function DailyPlannerPanel({
                   <button
                     type="button"
                     onClick={() => handleDeleteBlock(blk.id)}
-                    className="rounded-lg p-1.5 text-slate-400 opacity-0 transition group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600"
+                    className="rounded-lg p-2 text-slate-500 hover:bg-rose-50 hover:text-rose-600"
                     title="删除时段"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -539,12 +436,13 @@ export function DailyPlannerPanel({
         )}
       </div>
 
-      {/* 手动添加/编辑时间块弹窗 */}
+      {/* 添加时间块/编辑时间块弹窗 */}
       {blockModal.open && (
         <TimeBlockFormModal
           defaultDate={selectedDate}
           initial={blockModal.editing}
-          existingBlocks={dayBlocks}
+          existingBlocks={dailyBlocks}
+          subjects={planningData.subjects}
           onClose={() => setBlockModal({ open: false })}
           onSave={handleSaveBlock}
         />
@@ -555,12 +453,14 @@ export function DailyPlannerPanel({
         <AiScheduleModal
           targetDate={selectedDate}
           aiConfig={aiConfig}
-          subjects={subjects}
-          tasks={tasks}
-          existingBlocksOnDate={dailyBlocks}
+          planningData={planningData}
           activeGoalInfo={activeGoalInfo}
           onOpenAiConfig={onOpenAiConfig}
+          onSavePreferences={(schedulePreferences) => onUpdatePlanning((state) => ({
+            state: { ...state, schedulePreferences },
+          }))}
           onApplyBlocks={handleApplyAiBlocks}
+          onApplyTemplate={handleApplyTemplate}
           onClose={() => setAiModalOpen(false)}
         />
       )}
@@ -572,6 +472,7 @@ interface TimeBlockFormModalProps {
   defaultDate: string;
   initial?: DailyTimeBlock;
   existingBlocks: DailyTimeBlock[];
+  subjects: SubjectItem[];
   onClose: () => void;
   onSave: (block: DailyTimeBlock) => void;
 }
@@ -579,22 +480,24 @@ interface TimeBlockFormModalProps {
 const formInputCls =
   "mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none";
 
-function TimeBlockFormModal({
+export function TimeBlockFormModal({
   defaultDate,
   initial,
   existingBlocks,
+  subjects,
   onClose,
   onSave,
 }: TimeBlockFormModalProps) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
+  const submitted = useRef(false);
 
   const [date, setDate] = useState(initial?.date ?? defaultDate);
   const [startTime, setStartTime] = useState(initial?.startTime ?? "09:00");
   const [endTime, setEndTime] = useState(initial?.endTime ?? "10:30");
   const [title, setTitle] = useState(initial?.title ?? "");
-  const [subjectCategory, setSubjectCategory] = useState<
-    SubjectCategory | "通用" | "休息"
-  >(initial?.subjectCategory ?? "数学");
+  const [subject, setSubject] = useState<Pick<DailyTimeBlock, "subjectCategory" | "subjectId">>({
+    subjectCategory: initial?.subjectCategory ?? "通用", subjectId: initial?.subjectId,
+  });
   const [note, setNote] = useState(initial?.note ?? "");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -615,22 +518,25 @@ function TimeBlockFormModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitted.current || !isTopModal(layer)) return;
     if (!title.trim()) {
       setErrorMsg("请填写该时间段的学习内容。");
       return;
     }
-    if (timeToMinutes(endTime) <= timeToMinutes(startTime)) {
+    if (!(timeToMinutes(endTime) > timeToMinutes(startTime))) {
       setErrorMsg("结束时间必须晚于开始时间。");
       return;
     }
     setErrorMsg(null);
+    submitted.current = true;
     onSave({
       id: initial?.id ?? generateId("blk"),
-      date,
+      date: date || defaultDate,
       startTime,
       endTime,
       title: title.trim(),
-      subjectCategory,
+      linkedTaskId: initial?.linkedTaskId,
+      ...subject,
       completed: initial?.completed ?? false,
       source: initial?.source ?? "manual",
       note: note.trim(),
@@ -642,13 +548,13 @@ function TimeBlockFormModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-labelledby="time-block-form-title"
         className="w-full max-w-md rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-          <h3 className="text-base font-bold text-slate-900">
-            {initial ? "编辑时间块" : "手动添加每日安排时段"}
+          <h3 id="time-block-form-title" className="text-base font-bold text-slate-900">
+            {initial ? "编辑时间块" : "添加时间块每日安排时段"}
           </h3>
           <button
             type="button"
@@ -665,6 +571,7 @@ function TimeBlockFormModal({
               <label className="text-xs font-semibold text-slate-700">日期</label>
               <input
                 type="date"
+                required
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
                 className={formInputCls}
@@ -711,21 +618,8 @@ function TimeBlockFormModal({
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-700">所属分类</label>
-              <select
-                value={subjectCategory}
-                onChange={(e) =>
-                  setSubjectCategory(
-                    e.target.value as SubjectCategory | "通用" | "休息",
-                  )
-                }
-                className={formInputCls}
-              >
-                {[...SUBJECT_CATEGORIES, "通用", "休息"].map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <ScheduleSubjectSelect categories={BLOCK_CATEGORIES} subjects={subjects}
+                value={subject} onChange={setSubject} className={formInputCls} />
             </div>
           </div>
 

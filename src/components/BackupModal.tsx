@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import {
   AlertTriangle,
   ArrowDownToLine,
@@ -22,8 +23,9 @@ import {
   Wifi,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { openLocalPath, pickLocalDirectory } from "../db/storage";
+import { errorMessage } from "../utils/errorMessage";
 import { useModalEscape } from "../hooks/useModalEscape";
 import type {
   StudyState,
@@ -36,6 +38,7 @@ import {
   getWebDavPreset,
   inspectRemoteSync,
   JIANGUOYUN_GUIDE_STEPS,
+  getPulledSyncConfig,
   pullWorkspaceFromSync,
   pushWorkspaceToSync,
   testSyncConnection,
@@ -44,37 +47,41 @@ import {
   type RollbackSnapshot,
 } from "../utils/cloudSync";
 
-type BackupTab = "webdav" | "folder" | "json";
+type BackupTab = "webdav" | "folder" | "json" | "maintenance";
+type BusyAction = "test" | "push" | "pull" | "rollback" | "config" | "directory" | "download" | "copy" | "import";
 
 interface BackupModalProps {
+  embedded?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   isTauri: boolean;
   syncConfig: SyncConfig;
-  universities: University[];
-  studyState: StudyState;
+  getPersistedWorkspace: () => Promise<{ universities: University[]; studyState: StudyState }>;
   hasRemoteUpdate: boolean;
   rollbackSnapshot: RollbackSnapshot | null;
-  exportJsonText: string;
-  onSaveSyncConfig: (next: SyncConfig, message?: string) => void;
+  getExportJsonText: () => Promise<string>;
+  onSaveSyncConfig: (next: SyncConfig, message?: string) => Promise<void>;
   onApplyPulledWorkspace: (
     workspace: WorkspaceData,
-    syncMeta?: {
-      revision?: string;
-      syncedAt?: string;
-      direction?: "pull";
-      message?: string;
-    },
-  ) => Promise<void>;
+    syncConfig: SyncConfig,
+    message: string,
+    merge?: boolean,
+  ) => Promise<boolean>;
   onRestoreRollback: () => Promise<void>;
   onClearRemoteUpdateFlag: () => void;
-  onDownloadFile: () => void;
+  onDownloadFile: () => Promise<void>;
   onImportText: (rawText: string) => Promise<boolean>;
+  onRequestLoadDemo: () => void;
+  onRequestReset: () => void;
+  confirmationOpen: boolean;
+  replacingWorkspace: boolean;
+  recoveryOnly: boolean;
   onClose: () => void;
 }
 
 function formatSyncTime(isoText?: string): string {
   if (!isoText) return "尚未同步";
   const d = new Date(isoText);
-  if (Number.isNaN(d.getTime())) return isoText;
+  if (Number.isNaN(d.getTime())) return "同步时间无法识别";
   return d.toLocaleString("zh-CN", {
     month: "2-digit",
     day: "2-digit",
@@ -86,30 +93,42 @@ function formatSyncTime(isoText?: string): string {
 export function BackupModal({
   isTauri,
   syncConfig,
-  universities,
-  studyState,
+  getPersistedWorkspace,
   hasRemoteUpdate,
   rollbackSnapshot,
-  exportJsonText,
+  getExportJsonText,
   onSaveSyncConfig,
   onApplyPulledWorkspace,
   onRestoreRollback,
   onClearRemoteUpdateFlag,
   onDownloadFile,
   onImportText,
+  onRequestLoadDemo,
+  onRequestReset,
+  confirmationOpen,
+  replacingWorkspace,
+  recoveryOnly,
   onClose,
+  embedded,
+  onBusyChange,
 }: BackupModalProps) {
-  useModalEscape(onClose);
-
   const [activeTab, setActiveTab] = useState<BackupTab>(() =>
-    syncConfig.mode === "folder" ? "folder" : "webdav",
+    recoveryOnly || syncConfig.mode === "off" ? "json" : syncConfig.mode,
   );
   const [draft, setDraft] = useState<SyncConfig>(() => ({ ...syncConfig }));
   const [showPassword, setShowPassword] = useState(false);
   const [guideExpanded, setGuideExpanded] = useState(false);
-  const [busyAction, setBusyAction] = useState<
-    null | "test" | "push" | "pull" | "rollback"
-  >(null);
+  const [busyAction, setBusyAction] = useState<BusyAction | null>(null);
+  const actionInProgress = useRef(false);
+  const blocked = busyAction !== null || replacingWorkspace;
+  useLayoutEffect(() => {
+    onBusyChange?.(blocked);
+    return () => onBusyChange?.(false);
+  }, [blocked, onBusyChange]);
+  const closeIfIdle = () => {
+    if (!actionInProgress.current && !replacingWorkspace) onClose();
+  };
+  const layer = useModalEscape<HTMLDivElement>(closeIfIdle, !embedded && !confirmationOpen && !blocked);
   const [statusFeedback, setStatusFeedback] = useState<{
     tone: "success" | "error" | "info";
     text: string;
@@ -171,99 +190,96 @@ export function BackupModal({
     }
   };
 
-  const handleSaveConfig = (targetMode: "webdav" | "folder") => {
-    const next: SyncConfig = {
-      ...draft,
-      mode: draft.mode === targetMode ? targetMode : draft.mode,
-      webdavDir: draft.webdavDir.trim() || "/GradPath",
-      deviceName: draft.deviceName.trim() || "研路桌面端",
-    };
-    setDraft(next);
-    onSaveSyncConfig(next, "已保存云同步配置");
-    setStatusFeedback({
-      tone: "success",
-      text:
-        next.mode === "off"
-          ? "已保存配置参数（当前同步开关为关闭，可在上方一键开启）"
-          : `已保存并启用「${next.mode === "webdav" ? "WebDAV 云同步" : "本地云盘目录同步"}」`,
-    });
-  };
-
-  const handleToggleMode = (targetMode: "webdav" | "folder") => {
-    const enabled = draft.mode === targetMode;
-    const next: SyncConfig = {
-      ...draft,
-      mode: enabled ? "off" : targetMode,
-      webdavDir: draft.webdavDir.trim() || "/GradPath",
-      deviceName: draft.deviceName.trim() || "研路桌面端",
-    };
-    setDraft(next);
-    setConflictRemote(null);
-    onSaveSyncConfig(
-      next,
-      enabled
-        ? "已暂停自动云同步"
-        : `已启用「${targetMode === "webdav" ? "WebDAV 云同步" : "本地云盘目录同步"}」`,
-    );
-  };
-
-  const handleTestConnection = async (targetMode: "webdav" | "folder") => {
-    setBusyAction("test");
-    setStatusFeedback(null);
-    setConflictRemote(null);
-    const effective = buildEffectiveConfig(targetMode);
-    if (targetMode === "webdav" && !effective.webdavUrl.trim()) {
-      setBusyAction(null);
-      setStatusFeedback({ tone: "error", text: "请先填写 WebDAV 服务器地址。" });
-      return;
-    }
-    if (targetMode === "folder" && !effective.folderPath.trim()) {
-      setBusyAction(null);
-      setStatusFeedback({ tone: "error", text: "请先选择或填写本地云盘同步文件夹。" });
-      return;
-    }
-    const res = await testSyncConnection(effective);
-    setBusyAction(null);
-    if (res.remote) setRemoteMeta(res.remote);
-    setStatusFeedback({
-      tone: res.ok ? "success" : "error",
-      text: res.message,
-    });
-  };
-
-  const handlePush = async (
-    targetMode: "webdav" | "folder",
-    force = false,
+  const runAction = async (
+    action: BusyAction,
+    failureMessage: string,
+    task: () => Promise<void>,
   ) => {
-    setBusyAction("push");
-    setStatusFeedback(null);
-    const effective = buildEffectiveConfig(targetMode);
-    if (targetMode === "webdav" && !effective.webdavUrl.trim()) {
+    if (actionInProgress.current || replacingWorkspace || (recoveryOnly && action !== "import" && action !== "rollback")) return;
+    actionInProgress.current = true;
+    setBusyAction(action);
+    const isJson = action === "download" || action === "copy" || action === "import";
+    if (isJson) setJsonErrorMsg(null);
+    else setStatusFeedback(null);
+    try {
+      await task();
+    } catch (error) {
+      const text = errorMessage(failureMessage, error);
+      if (isJson) setJsonErrorMsg(text);
+      else setStatusFeedback({ tone: "error", text });
+    } finally {
+      actionInProgress.current = false;
       setBusyAction(null);
-      setStatusFeedback({ tone: "error", text: "请先填写 WebDAV 服务器地址。" });
-      return;
     }
-    if (targetMode === "folder" && !effective.folderPath.trim()) {
-      setBusyAction(null);
-      setStatusFeedback({ tone: "error", text: "请先选择本地云盘同步文件夹。" });
-      return;
-    }
+  };
 
-    const res = await pushWorkspaceToSync(effective, universities, studyState, {
-      force,
+  const requireSyncTarget = (config: SyncConfig) => {
+    if (config.mode === "webdav" && !config.webdavUrl.trim()) {
+      throw new Error("请先填写 WebDAV 服务器地址。");
+    }
+    if (config.mode === "folder" && !config.folderPath.trim()) {
+      throw new Error("请先选择或填写本地云盘同步文件夹。");
+    }
+  };
+
+  const handleSaveConfig = (targetMode: "webdav" | "folder") =>
+    runAction("config", "保存同步配置失败", async () => {
+      const next = { ...buildEffectiveConfig(targetMode), mode: draft.mode };
+      await onSaveSyncConfig(next, "已保存云同步配置");
+      setDraft(next);
+      setStatusFeedback({
+        tone: "success",
+        text: next.mode === "off"
+          ? "已保存配置参数，当前同步开关为关闭"
+          : `已保存「${next.mode === "webdav" ? "WebDAV 云同步" : "本地云盘目录同步"}」配置`,
+      });
     });
-    setBusyAction(null);
 
-    if (res.conflict && res.remote) {
-      setRemoteMeta(res.remote);
-      setConflictRemote(res.remote);
-      setStatusFeedback({ tone: "info", text: res.message });
-      return;
-    }
-
-    if (res.ok) {
+  const handleToggleMode = (targetMode: "webdav" | "folder") =>
+    runAction("config", "切换同步模式失败", async () => {
+      const enabled = draft.mode === targetMode;
+      const next: SyncConfig = { ...buildEffectiveConfig(targetMode), mode: enabled ? "off" : targetMode };
+      await onSaveSyncConfig(
+        next,
+        enabled
+          ? "已暂停自动云同步"
+          : `已启用「${targetMode === "webdav" ? "WebDAV 云同步" : "本地云盘目录同步"}」`,
+      );
+      setDraft(next);
       setConflictRemote(null);
+    });
+
+  const handleTestConnection = (targetMode: "webdav" | "folder") =>
+    runAction("test", "测试连接失败", async () => {
+      setConflictRemote(null);
+      const effective = buildEffectiveConfig(targetMode);
+      requireSyncTarget(effective);
+      const res = await testSyncConnection(effective);
       if (res.remote) setRemoteMeta(res.remote);
+      setStatusFeedback({ tone: res.ok ? "success" : "error", text: res.message });
+    });
+
+  const handlePush = (targetMode: "webdav" | "folder", force = false) =>
+    runAction("push", "推送备份失败", async () => {
+      const effective = buildEffectiveConfig(targetMode);
+      requireSyncTarget(effective);
+      const { universities, studyState } = await getPersistedWorkspace();
+      const res = await pushWorkspaceToSync(effective, universities, studyState, {
+        force, expectedRevision: force ? conflictRemote?.revision : undefined,
+      });
+
+      if (res.remote) setRemoteMeta(res.remote);
+      if (res.conflict && res.remote) {
+        setConflictRemote(res.remote);
+        setStatusFeedback({ tone: "info", text: res.message });
+        return;
+      }
+      if (!res.ok) {
+        setStatusFeedback({ tone: "error", text: res.message });
+        return;
+      }
+
+      setConflictRemote(null);
       onClearRemoteUpdateFlag();
       const updated: SyncConfig = {
         ...effective,
@@ -271,140 +287,115 @@ export function BackupModal({
         lastSyncedRev: res.revision || effective.lastSyncedRev,
         lastSyncedDirection: "push",
       };
+      await onSaveSyncConfig(updated);
       setDraft(updated);
-      onSaveSyncConfig(updated);
       setStatusFeedback({ tone: "success", text: res.message });
-    } else {
-      setStatusFeedback({ tone: "error", text: res.message });
-    }
-  };
+    });
 
-  const handlePull = async (targetMode: "webdav" | "folder") => {
-    setBusyAction("pull");
-    setStatusFeedback(null);
-    const effective = buildEffectiveConfig(targetMode);
-    const res = await pullWorkspaceFromSync(effective);
-    if (!res.ok || !res.workspace) {
-      setBusyAction(null);
+  const handlePull = (targetMode: "webdav" | "folder", merge = false) =>
+    runAction("pull", merge ? "合并双端备份失败" : "拉取备份失败", async () => {
+      const effective = buildEffectiveConfig(targetMode);
+      requireSyncTarget(effective);
+      await getPersistedWorkspace();
+      const res = await pullWorkspaceFromSync(effective);
       if (res.remote) setRemoteMeta(res.remote);
-      setStatusFeedback({ tone: "error", text: res.message });
-      return;
-    }
+      if (!res.ok || !res.workspace) {
+        setStatusFeedback({ tone: "error", text: res.message });
+        return;
+      }
 
-    await onApplyPulledWorkspace(res.workspace, {
-      revision: res.remote?.revision,
-      syncedAt: new Date().toISOString(),
-      direction: "pull",
-      message: res.message,
-    });
-
-    const updated: SyncConfig = {
-      ...effective,
-      lastSyncedAt: new Date().toISOString(),
-      lastSyncedRev: res.remote?.revision || effective.lastSyncedRev,
-      lastSyncedDirection: "pull",
-    };
-    setDraft(updated);
-    onSaveSyncConfig(updated);
-    onClearRemoteUpdateFlag();
-    setConflictRemote(null);
-    if (res.remote) setRemoteMeta(res.remote);
-    setBusyAction(null);
-    setStatusFeedback({
-      tone: "success",
-      text: `${res.message}（已为您在本地自动保留拉取前的回滚快照，且本机 API 密钥未受影响）`,
-    });
-  };
-
-  const handleRefreshRemoteInfo = async (targetMode: "webdav" | "folder") => {
-    setBusyAction("test");
-    const effective = buildEffectiveConfig(targetMode);
-    const inspected = await inspectRemoteSync(effective);
-    setBusyAction(null);
-    if (inspected.remote) setRemoteMeta(inspected.remote);
-    setStatusFeedback({
-      tone: inspected.ok ? "info" : "error",
-      text: inspected.message,
-    });
-  };
-
-  const handlePickSyncDirectory = async () => {
-    if (!isTauri) {
+      if (merge && res.remote?.revision !== conflictRemote?.revision) {
+        setConflictRemote(res.remote ?? null);
+        setStatusFeedback({ tone: "info", text: "云端版本已变更，请确认最新版本后重新合并。" });
+        return;
+      }
+      const updated = getPulledSyncConfig(effective, res.remote?.revision, new Date().toISOString());
+      const message = merge ? "已合并双端记录，可将合并结果推送到云端。" : res.message;
+      if (!(await onApplyPulledWorkspace(res.workspace, updated, message, merge))) {
+        throw new Error("工作区正在替换或已变更，请重新拉取。");
+      }
+      setDraft(merge ? { ...updated, webdavPassword: syncConfig.webdavPassword } : updated);
+      onClearRemoteUpdateFlag();
+      setConflictRemote(null);
       setStatusFeedback({
-        tone: "info",
-        text: "浏览器预览模式无法弹出系统文件夹选择器；在桌面端可点击直接选定 OneDrive / iCloud / 坚果云同步文件夹，或直接在此粘贴目录路径预览。",
+        tone: "success",
+        text: message + " 已保存本机回滚快照。",
       });
-      return;
-    }
-    const dir = await pickLocalDirectory();
-    if (dir) {
-      setDraft((prev) => ({
-        ...prev,
-        folderPath: dir,
-        mode: "folder",
-      }));
+    });
+
+  const handleRefreshRemoteInfo = (targetMode: "webdav" | "folder") =>
+    runAction("test", "读取远端备份信息失败", async () => {
+      const effective = buildEffectiveConfig(targetMode);
+      requireSyncTarget(effective);
+      const inspected = await inspectRemoteSync(effective);
+      if (inspected.remote) setRemoteMeta(inspected.remote);
+      setStatusFeedback({ tone: inspected.ok ? "info" : "error", text: inspected.message });
+    });
+
+  const handlePickSyncDirectory = () =>
+    runAction("directory", "选择目录失败", async () => {
+      if (!isTauri) {
+        setStatusFeedback({
+          tone: "info",
+          text: "浏览器预览模式无法弹出系统文件夹选择器；在桌面端可点击直接选定 OneDrive / iCloud / 坚果云同步文件夹，或直接在此粘贴目录路径预览。",
+        });
+        return;
+      }
+      const dir = await pickLocalDirectory();
+      if (!dir) return;
+      setDraft((prev) => ({ ...prev, folderPath: dir, mode: "folder" }));
       setStatusFeedback({
         tone: "success",
         text: `已选定云盘同步目录：${dir}，点击「保存配置」或直接「写入云盘目录」即可同步。`,
       });
-    }
-  };
-
-  const handleOpenSyncDirectory = async () => {
-    if (!draft.folderPath.trim()) {
-      setStatusFeedback({ tone: "error", text: "请先选择同步文件夹路径。" });
-      return;
-    }
-    const res = await openLocalPath(draft.folderPath);
-    if (!res.ok) {
-      setStatusFeedback({ tone: "info", text: res.message });
-    }
-  };
-
-  const handleRollback = async () => {
-    setBusyAction("rollback");
-    await onRestoreRollback();
-    setBusyAction(null);
-    setStatusFeedback({
-      tone: "success",
-      text: "已恢复到拉取云端前的本地回滚快照",
     });
-  };
 
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(exportJsonText);
+  const handleOpenSyncDirectory = () =>
+    runAction("directory", "打开同步目录失败", async () => {
+      if (!draft.folderPath.trim()) throw new Error("请先选择同步文件夹路径。");
+      const res = await openLocalPath(draft.folderPath);
+      if (!res.ok) setStatusFeedback({ tone: "info", text: res.message });
+    });
+
+  const handleRollback = () =>
+    runAction("rollback", "恢复回滚快照失败", async () => {
+      await onRestoreRollback();
+      setStatusFeedback({ tone: "success", text: "已恢复到拉取云端前的本地回滚快照" });
+    });
+
+  const handleCopy = () =>
+    runAction("copy", "复制备份失败", async () => {
+      setCopied(false);
+      if (!navigator.clipboard) throw new Error("当前环境无法写入剪贴板，请下载 JSON 备份文件。");
+      const json = getExportJsonText();
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+        try {
+          const text = json.then((value) => new Blob([value], { type: "text/plain" }));
+          // WebKit requires clipboard access to start during the click.
+          const write = async () => navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
+          await Promise.all([text, write()]);
+        } catch {
+          await navigator.clipboard.writeText(await json);
+        }
+      } else {
+        await navigator.clipboard.writeText(await json);
+      }
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setJsonErrorMsg("剪贴板写入被拒绝，请尝试直接下载 JSON 备份文件。");
-    }
+    });
+
+  const handleImport = async (raw: Promise<string> | string) => {
+    const text = await raw;
+    if (!text.trim()) throw new Error("请先提供 JSON 备份文本。");
+    if (!(await onImportText(text))) throw new Error("内容不是有效的研路工作台备份、同步包或院校数据。");
+    onClose();
   };
 
-  const handleFileChange = async (file: File) => {
-    setJsonErrorMsg(null);
-    const text = await file.text();
-    const ok = await onImportText(text);
-    if (ok) {
-      onClose();
-    } else {
-      setJsonErrorMsg("文件内容不是有效的研路工作台备份、同步包或院校数据 JSON。");
-    }
-  };
+  const handleFileChange = (file: File) =>
+    runAction("import", "导入备份文件失败", () => handleImport(file.text()));
 
-  const handleImportPaste = async () => {
-    setJsonErrorMsg(null);
-    if (!pasteText.trim()) {
-      setJsonErrorMsg("请先粘贴 JSON 备份文本。");
-      return;
-    }
-    const ok = await onImportText(pasteText);
-    if (ok) {
-      onClose();
-    } else {
-      setJsonErrorMsg("JSON 格式解析失败，请确认内容完整无截断。");
-    }
-  };
+  const handleImportPaste = () =>
+    runAction("import", "导入备份文本失败", () => handleImport(pasteText));
 
   const renderRemoteAndActionFooter = (targetMode: "webdav" | "folder") => (
     <div className="space-y-3">
@@ -493,7 +484,7 @@ export function BackupModal({
         </div>
         <button
           type="button"
-          disabled={busyAction !== null}
+          disabled={blocked}
           onClick={() => void handleRefreshRemoteInfo(targetMode)}
           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
         >
@@ -536,10 +527,19 @@ export function BackupModal({
                   ? `，含 ${conflictRemote.counts.universities} 院校 / ${conflictRemote.counts.subjects} 科目 / ${conflictRemote.counts.mistakes} 错题。`
                   : "。"}
               </p>
+              <p className="text-[11px] leading-relaxed text-amber-800">合并保留双方独有条目，重复记录按已有时间选择，时间相同或缺失时以本机为准。已删除的条目可能从另一端恢复。</p>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  disabled={busyAction !== null}
+                  disabled={blocked}
+                  onClick={() => void handlePull(targetMode, true)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  智能合并双端变更（推荐）
+                </button>
+                <button
+                  type="button"
+                  disabled={blocked}
                   onClick={() => void handlePull(targetMode)}
                   className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
                 >
@@ -548,7 +548,7 @@ export function BackupModal({
                 </button>
                 <button
                   type="button"
-                  disabled={busyAction !== null}
+                  disabled={blocked}
                   onClick={() => void handlePush(targetMode, true)}
                   className="inline-flex items-center gap-1 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
                 >
@@ -569,7 +569,7 @@ export function BackupModal({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={busyAction !== null}
+            disabled={blocked}
             onClick={() => handleSaveConfig(targetMode)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
@@ -578,7 +578,7 @@ export function BackupModal({
           </button>
           <button
             type="button"
-            disabled={busyAction !== null}
+            disabled={blocked}
             onClick={() => void handleTestConnection(targetMode)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
@@ -589,24 +589,12 @@ export function BackupModal({
             )}
             {targetMode === "webdav" ? "测试连接并建目录" : "检测目录可读写"}
           </button>
-          {rollbackSnapshot && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void handleRollback()}
-              title={`恢复至 ${formatSyncTime(rollbackSnapshot.savedAt)} 拉取前快照`}
-              className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              撤销上次拉取
-            </button>
-          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={busyAction !== null}
+            disabled={blocked}
             onClick={() => void handlePull(targetMode)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
           >
@@ -619,7 +607,7 @@ export function BackupModal({
           </button>
           <button
             type="button"
-            disabled={busyAction !== null}
+            disabled={blocked}
             onClick={() => void handlePush(targetMode, false)}
             className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
           >
@@ -637,11 +625,12 @@ export function BackupModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
-      onClick={onClose}
+      className={embedded ? "contents" : "fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"}
+      onClick={closeIfIdle}
     >
-      <div
-        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+      <div ref={embedded ? undefined : layer} role={embedded ? undefined : "dialog"}
+        aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : "云同步与数据备份中心"}
+        className={embedded ? "flex min-h-0 w-full flex-1 flex-col overflow-hidden" : "flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"}
         onClick={(e) => e.stopPropagation()}
       >
         {/* 顶部标题 */}
@@ -671,17 +660,32 @@ export function BackupModal({
               零服务器私有同步：支持坚果云 / AList / NAS WebDAV、OneDrive / iCloud 同步目录，以及本地脱敏 JSON 导入导出
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭弹窗"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex flex-wrap justify-end gap-2">
+            {rollbackSnapshot && (
+              <button
+                type="button"
+                disabled={blocked}
+                onClick={() => void handleRollback()}
+                title={`${formatSyncTime(rollbackSnapshot.savedAt)} · ${rollbackSnapshot.reason}`}
+                className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                恢复本机快照
+              </button>
+            )}
+            {!embedded && <button
+              type="button"
+              disabled={blocked}
+              onClick={closeIfIdle}
+              aria-label="关闭弹窗"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+            >
+              <X className="h-5 w-5" />
+            </button>}
+          </div>
         </div>
 
-        {/* 3 页签切换栏 */}
+        {/* 页签切换栏 */}
         <div className="border-b border-slate-100 bg-slate-50/60 px-6 pt-2.5">
           <div className="flex flex-wrap gap-1.5">
             {[
@@ -696,6 +700,7 @@ export function BackupModal({
                 label: "手动备份 (JSON)",
                 icon: HardDriveDownload,
               },
+              { id: "maintenance" as const, label: "数据维护", icon: RotateCcw },
             ].map((tab) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
@@ -703,6 +708,7 @@ export function BackupModal({
                 <button
                   key={tab.id}
                   type="button"
+                  disabled={blocked || (recoveryOnly && tab.id !== "json")}
                   onClick={() => {
                     setActiveTab(tab.id);
                     setStatusFeedback(null);
@@ -722,12 +728,43 @@ export function BackupModal({
           </div>
         </div>
 
+        {replacingWorkspace && (
+          <p role="status" className="px-6 pt-3 text-xs font-medium text-indigo-700">正在替换本地工作台…</p>
+        )}
+
         {/* 主体区域 */}
-        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
-          {!isTauri && activeTab !== "json" && (
+        <fieldset disabled={blocked} className="min-w-0 flex-1 space-y-4 overflow-y-auto px-6 py-5">
+          {!isTauri && (activeTab === "webdav" || activeTab === "folder") && (
             <div className="rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs leading-relaxed text-sky-800">
               当前处于浏览器预览模式，可正常预览与保存同步配置；实际发起原生 WebDAV 请求或读写本地云盘同步文件夹需在 macOS / Windows 桌面客户端内运行（也可随时切换「手动备份 (JSON)」导入导出）。
             </div>
+          )}
+
+          {activeTab === "maintenance" && (
+            <section className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <h4 className="text-sm font-bold text-slate-900">替换当前工作台</h4>
+              <p className="text-xs leading-relaxed text-slate-600">
+                两项操作都会替换当前工作区的数据，请按需先导出备份。
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={blocked}
+                  onClick={() => { if (!actionInProgress.current) onRequestLoadDemo(); }}
+                  className="rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
+                >
+                  加载示范数据
+                </button>
+                <button
+                  type="button"
+                  disabled={blocked}
+                  onClick={() => { if (!actionInProgress.current) onRequestReset(); }}
+                  className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                >
+                  清空全部并重新引导
+                </button>
+              </div>
+            </section>
           )}
 
           {activeTab === "webdav" && (
@@ -744,6 +781,7 @@ export function BackupModal({
                 </div>
                 <button
                   type="button"
+                  disabled={blocked}
                   onClick={() => handleToggleMode("webdav")}
                   className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                     draft.mode === "webdav"
@@ -872,7 +910,7 @@ export function BackupModal({
 
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-[11px] font-semibold text-slate-600">
-                    应用密码 / 授权密码（仅保存在本机 SQLite，绝不上传云端）
+                    应用密码 / 授权密码（保存在独立的本机凭据库）
                   </label>
                   <div className="relative">
                     <input
@@ -920,6 +958,7 @@ export function BackupModal({
                 </div>
                 <button
                   type="button"
+                  disabled={blocked}
                   onClick={() => handleToggleMode("folder")}
                   className={`rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
                     draft.mode === "folder"
@@ -948,6 +987,7 @@ export function BackupModal({
                     />
                     <button
                       type="button"
+                      disabled={blocked}
                       onClick={() => void handlePickSyncDirectory()}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800"
                     >
@@ -957,6 +997,7 @@ export function BackupModal({
                     {draft.folderPath.trim() && (
                       <button
                         type="button"
+                        disabled={blocked}
                         onClick={() => void handleOpenSyncDirectory()}
                         className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                       >
@@ -980,40 +1021,44 @@ export function BackupModal({
 
           {activeTab === "json" && (
             <div className="space-y-4">
-              {/* 导出备份 */}
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-                <div className="text-sm font-bold text-slate-900">导出当前全量备份</div>
-                <p className="mt-1 text-xs text-slate-500">
-                  导出包会自动移除 AI API Key、搜索 API Key 与 WebDAV 密码，可放心保存或迁移到其他电脑。
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={onDownloadFile}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    下载 .json 备份文件
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCopy}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                  >
-                    {copied ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
-                        已复制完整 JSON
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5 text-slate-500" />
-                        复制 JSON 到剪贴板
-                      </>
-                    )}
+              {!recoveryOnly && (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
+                  <div className="text-sm font-bold text-slate-900">导出当前全量备份</div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    备份排除 AI API Key、搜索 API Key 与 WebDAV 密码。导入或回滚会保留当前设备的凭据。
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      onClick={() => void runAction("download", "导出备份失败", onDownloadFile)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      下载 .json 备份文件
+                    </button>
+                    <button
+                      type="button"
+                      disabled={blocked}
+                      onClick={handleCopy}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      {copied ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          已复制完整 JSON
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5 text-slate-500" />
+                          复制 JSON 到剪贴板
+                        </>
+                      )}
                   </button>
                 </div>
               </div>
+
+              )}
 
               {/* 导入恢复 */}
               <div className="rounded-2xl border border-slate-200 bg-white p-4">
@@ -1023,7 +1068,7 @@ export function BackupModal({
                       从备份文件或文本恢复
                     </div>
                     <p className="mt-0.5 text-xs text-slate-500">
-                      兼容普通备份 JSON、云同步生成的 gradpath-sync.json 以及旧版院校数据包，恢复前会自动保留一份本地回滚快照。
+                      {recoveryOnly ? "请选择包含学习记录的完整工作台备份。" : "兼容普通备份 JSON、云同步生成的 gradpath-sync.json 以及旧版院校数据包，恢复前会自动保留一份本地回滚快照。"}
                     </p>
                   </div>
                   <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100">
@@ -1032,6 +1077,7 @@ export function BackupModal({
                     <input
                       type="file"
                       accept="application/json,.json"
+                      disabled={blocked}
                       className="hidden"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
@@ -1059,6 +1105,7 @@ export function BackupModal({
                 <div className="mt-3 flex justify-end">
                   <button
                     type="button"
+                    disabled={blocked}
                     onClick={handleImportPaste}
                     className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
                   >
@@ -1068,7 +1115,7 @@ export function BackupModal({
               </div>
             </div>
           )}
-        </div>
+        </fieldset>
 
         {activeTab === "webdav" && renderFixedActionBar("webdav")}
         {activeTab === "folder" && renderFixedActionBar("folder")}

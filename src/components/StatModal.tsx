@@ -29,7 +29,7 @@ function calcRatioText(applicants: string, admitted: string): string {
 }
 
 export function StatModal({ majorId, initial, onClose, onSave }: StatModalProps) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
   const [year, setYear] = useState(String(initial?.year ?? 2025));
   const [applicants, setApplicants] = useState(
     initial?.applicants !== null && initial?.applicants !== undefined
@@ -105,7 +105,7 @@ export function StatModal({ majorId, initial, onClose, onSave }: StatModalProps)
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-label="录取统计编辑"
         className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >

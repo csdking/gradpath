@@ -1,3 +1,5 @@
+import { compressImageToDataUrl } from "./imageCompression";
+import { retainImage } from "./mediaStore";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { generateId } from "../db/storage";
 
@@ -28,7 +30,7 @@ export interface PdfExtractionResult {
   warnings: string[];
 }
 
-export function detectFormulaLoss(text: string): boolean {
+function detectFormulaLoss(text: string): boolean {
   const cleaned = text.replace(/\r\n/g, "\n");
   if (!cleaned.trim()) return false;
   const patterns = [
@@ -45,37 +47,8 @@ export function detectFormulaLoss(text: string): boolean {
   return hitCount >= 1;
 }
 
-export function compressMaterialImage(
-  file: Blob,
-  maxWidth = 1080,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const scale = img.width > maxWidth ? maxWidth / img.width : 1;
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const canvas = document.createElement("canvas");
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          reject(new Error("Canvas 初始化失败"));
-          return;
-        }
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, w, h);
-        ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL("image/jpeg", 0.84));
-      };
-      img.onerror = () => reject(new Error("图片加载失败"));
-      img.src = String(reader.result);
-    };
-    reader.onerror = () => reject(new Error("文件读取失败"));
-    reader.readAsDataURL(file);
-  });
+export function compressMaterialImage(file: Blob, maxWidth = 1080): Promise<string> {
+  return compressImageToDataUrl(file, { maxWidth, quality: 0.84 });
 }
 
 export function parseManualOutlineLines(rawText: string): ExtractedOutlineItem[] {
@@ -230,22 +203,40 @@ const QUESTION_START_LINE_RE =
 const ANSWER_HEADER_LINE_RE =
   /^(?:【?(?:参考)?答案(?:与解析|及解析)?】?|答案速览|Answers?)\s*[:：]?$/i;
 
-export async function extractPdfMaterial(
-  file: File,
-  options: {
-    mode: "outline_only" | "page_range";
-    startPage?: number;
-    endPage?: number;
-    maxRenderScanPages?: number;
-    captureQuestionSlices?: boolean;
-  },
-): Promise<PdfExtractionResult> {
+interface PdfExtractionOptions {
+  mode: "outline_only" | "page_range";
+  startPage?: number;
+  endPage?: number;
+  maxRenderScanPages?: number;
+  captureQuestionSlices?: boolean;
+  signal?: AbortSignal;
+}
+
+export async function extractPdfMaterial(file: File, options: PdfExtractionOptions): Promise<PdfExtractionResult> {
+  options.signal?.throwIfAborted();
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
   const buffer = await file.arrayBuffer();
+  options.signal?.throwIfAborted();
   const loadingTask = pdfjs.getDocument({ data: buffer });
-  const pdf = await loadingTask.promise;
+  let disposal: Promise<void> | undefined;
+  const dispose = () => { disposal ??= loadingTask.destroy().catch(() => {}); };
+  options.signal?.addEventListener("abort", dispose, { once: true });
+  try {
+    return await extractLoadedPdf(await loadingTask.promise, file.name, options);
+  } finally {
+    options.signal?.removeEventListener("abort", dispose);
+    dispose();
+    await disposal;
+  }
+}
+
+async function extractLoadedPdf(
+  pdf: import("pdfjs-dist").PDFDocumentProxy, fileName: string, options: PdfExtractionOptions,
+): Promise<PdfExtractionResult> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   const pageCount = pdf.numPages;
   const warnings: string[] = [];
 
@@ -275,12 +266,14 @@ export async function extractPdfMaterial(
       walk(rawOutline, 1);
     }
   } catch {
+    signal?.throwIfAborted();
     // 忽略部分 PDF 书签损坏，降级到前几页文本识别
   }
 
   const readPageRangeText = async (from: number, to: number): Promise<string> => {
     const chunks: string[] = [];
     for (let p = from; p <= to; p++) {
+      signal?.throwIfAborted();
       const page = await pdf.getPage(p);
       const content = await page.getTextContent();
       const lines: string[] = [];
@@ -315,6 +308,7 @@ export async function extractPdfMaterial(
     const images: string[] = [];
     const cappedTo = Math.min(to, from + limit - 1);
     for (let p = from; p <= cappedTo; p++) {
+      signal?.throwIfAborted();
       const page = await pdf.getPage(p);
       const baseViewport = page.getViewport({ scale: 1 });
       const targetScale = Math.min(1.8, 1000 / Math.max(1, baseViewport.width));
@@ -380,6 +374,7 @@ export async function extractPdfMaterial(
       let enteredGlobalAnswerSection = false;
 
       for (let p = safeStart; p <= cappedEnd && !reachedSliceLimit; p++) {
+        signal?.throwIfAborted();
         const page = await pdf.getPage(p);
         const baseViewport = page.getViewport({ scale: 1 });
         const scale = Math.min(2.0, 1280 / Math.max(1, baseViewport.width));
@@ -476,6 +471,7 @@ export async function extractPdfMaterial(
         await page.render({ canvas, viewport }).promise;
 
         for (let i = 0; i < qAnchors.length; i++) {
+          signal?.throwIfAborted();
           if (questionSlices.length >= MAX_SLICES) {
             reachedSliceLimit = true;
             break;
@@ -517,7 +513,7 @@ export async function extractPdfMaterial(
             questionNumber: curr.num,
             pageNumber: p,
             rawBlockText,
-            imageDataUrl: croppedImg,
+            imageDataUrl: await retainImage(croppedImg).catch(() => croppedImg),
             hasFormulaLoss: detectFormulaLoss(rawBlockText),
           });
         }
@@ -549,8 +545,9 @@ export async function extractPdfMaterial(
     }
   }
 
+  signal?.throwIfAborted();
   return {
-    fileName: file.name,
+    fileName,
     pageCount,
     hasOutline,
     outlineItems,

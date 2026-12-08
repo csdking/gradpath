@@ -1,5 +1,13 @@
+import { createSerialQueue } from "../db/writeQueue";
+import { sha256 } from "./mediaStore";
+import { clearLegacyRollback, lockRollback, readLegacyRollback, readRollbackStorage, writeRollbackStorage } from "./rollbackStorage";
+import { makeWorkspaceMediaPortable, restoreWorkspaceMedia } from "./workspaceMedia";
+import { isRecord, textValue, validateBackupUniversities, validateBackupWorkspace } from "./backupSchema";
+import { getCredentials, hasLegacyCredentialFields, restoreLocalCredentials, stripCredentials } from "./credentialStore";
+import { errorMessage, redactCredentialText } from "./errorMessage";
 import { invoke } from "@tauri-apps/api/core";
-import { isTauriRuntime } from "../db/storage";
+import { hydrateUniversityLogos, isTauriRuntime, normalizeStudyState } from "../db/storage";
+import { reconcileActiveGoal } from "./goalLifecycle";
 import { createDefaultSyncConfig } from "../db/studySeed";
 import type {
   StudyState,
@@ -12,7 +20,35 @@ import type {
 import type { University } from "../types/university";
 
 export const SYNC_FILE_NAME = "gradpath-sync.json";
-const ROLLBACK_STORAGE_KEY = "gradpath_v1_sync_rollback";
+export const SYNC_META_NAME = "gradpath-sync-meta.json";
+const MAX_META_BYTES = 1023;
+const MAX_SYNC_BYTES = 100 * 1024 * 1024;
+const pushQueue = createSerialQueue();
+
+
+export function prepareRestoredWorkspace(workspace: WorkspaceData, current: StudyState, options?: {
+  syncConfig?: SyncConfig;
+  syncedAt?: string;
+  revision?: string;
+}): WorkspaceData {
+  const study = restoreLocalCredentials(normalizeStudyState(workspace), current);
+  const universities = hydrateUniversityLogos(workspace.universities);
+  const syncConfig = options?.syncConfig ?? {
+    ...current.syncConfig,
+    lastSyncedAt: options?.syncedAt || current.syncConfig.lastSyncedAt,
+    lastSyncedRev: options?.revision || current.syncConfig.lastSyncedRev,
+  };
+  return { ...reconcileActiveGoal({ ...study, syncConfig }, universities), universities, version: workspace.version };
+}
+
+export function getPulledSyncConfig(effective: SyncConfig, revision: string | undefined, syncedAt: string): SyncConfig {
+  return {
+    ...effective,
+    lastSyncedAt: syncedAt,
+    lastSyncedRev: revision || effective.lastSyncedRev,
+    lastSyncedDirection: "pull",
+  };
+}
 
 export interface WebDavProviderPreset {
   id: WebDavProviderId;
@@ -99,10 +135,12 @@ interface SyncFolderReadResponse {
   modifiedMs: number;
   sizeBytes: number;
   filePath: string;
+  validator: string;
 }
 
 interface SyncFolderWriteResponse {
   ok: boolean;
+  validator: string;
   filePath: string;
   modifiedMs: number;
   sizeBytes: number;
@@ -115,6 +153,7 @@ export interface RemoteSyncMeta {
   deviceName: string;
   sizeBytes: number;
   lastModifiedText?: string;
+  validator?: string;
   counts?: SyncSummaryCounts;
 }
 
@@ -186,17 +225,29 @@ export function buildWebDavTargetUrls(
   return { rootUrl, dirUrls, targetDirUrl, fileUrl };
 }
 
+export function isSyncConfigValid(config: SyncConfig): boolean {
+  if (config.mode === "folder") return config.folderPath.trim().length > 0;
+  if (config.mode !== "webdav") return false;
+  const address = config.webdavUrl.trim();
+  if (!/^https?:\/\//i.test(address)) return false;
+  try {
+    return Boolean(new URL(address).hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function summarizeWorkspaceCounts(
   universities: University[],
   studyState: StudyState,
 ): SyncSummaryCounts {
   return {
     universities: universities.length,
-    subjects: studyState.subjects.length,
-    materials: studyState.materials.length,
-    questionBanks: studyState.questionBanks.length,
-    mistakes: studyState.mistakes.length,
-    tasks: studyState.tasks.length,
+    subjects: studyState.subjects?.length ?? 0,
+    materials: studyState.materials?.length ?? 0,
+    questionBanks: studyState.questionBanks?.length ?? 0,
+    mistakes: studyState.mistakes?.length ?? 0,
+    tasks: studyState.tasks?.length ?? 0,
   };
 }
 
@@ -205,18 +256,9 @@ export function sanitizeWorkspaceForSync(
   studyState: StudyState,
 ): WorkspaceData {
   return {
+    ...stripCredentials({ ...studyState, syncConfig: createDefaultSyncConfig() }),
     version: 1,
     universities,
-    ...studyState,
-    aiConfig: {
-      ...studyState.aiConfig,
-      apiKey: "",
-    },
-    searchConfig: {
-      ...studyState.searchConfig,
-      apiKey: "",
-    },
-    syncConfig: createDefaultSyncConfig(),
   };
 }
 
@@ -238,115 +280,170 @@ export function buildSyncEnvelope(
   const exportedAt = new Date().toISOString();
   const counts = summarizeWorkspaceCounts(universities, studyState);
   const digest = quickHash36(JSON.stringify(workspace));
-  const revision = `rev-${Date.now().toString(36)}-${digest}`;
+  const nonce = globalThis.crypto?.getRandomValues(new Uint32Array(1))[0]?.toString(36);
+  const revision = `rev-${Date.now().toString(36)}-${digest}${nonce ? `-${nonce}` : ""}`;
 
   return {
     format: "gradpath-sync-v1",
     syncMeta: {
       revision,
       exportedAt,
-      deviceName: deviceName.trim() || "研路桌面端",
+      deviceName: redactCredentialText(deviceName.trim(), Object.values(getCredentials(studyState))) || "研路桌面端",
       counts,
     },
     workspace,
   };
 }
 
-export function parseSyncPayload(rawText: string): {
-  envelope: SyncEnvelope | null;
-  workspace: WorkspaceData;
-  counts: SyncSummaryCounts;
-} | null {
+function readJson(rawText: string): unknown {
   try {
-    const parsed = JSON.parse(rawText) as
-      | Partial<SyncEnvelope>
-      | Partial<WorkspaceData>;
-    if (
-      parsed &&
-      "format" in parsed &&
-      parsed.format === "gradpath-sync-v1" &&
-      parsed.workspace &&
-      Array.isArray(parsed.workspace.universities)
-    ) {
-      const ws = parsed.workspace as WorkspaceData;
-      const counts =
-        parsed.syncMeta?.counts ??
-        summarizeWorkspaceCounts(ws.universities, ws);
-      const envelope: SyncEnvelope = {
-        format: "gradpath-sync-v1",
-        syncMeta: {
-          revision:
-            parsed.syncMeta?.revision || `legacy-${quickHash36(rawText)}`,
-          exportedAt: parsed.syncMeta?.exportedAt || "",
-          deviceName: parsed.syncMeta?.deviceName || "未知设备",
-          counts,
-        },
-        workspace: ws,
-      };
-      return { envelope, workspace: ws, counts };
-    }
-
-    if (
-      parsed &&
-      "universities" in parsed &&
-      Array.isArray(parsed.universities)
-    ) {
-      const ws = parsed as WorkspaceData;
-      const counts = summarizeWorkspaceCounts(ws.universities, ws);
-      return { envelope: null, workspace: ws, counts };
-    }
-    return null;
+    return JSON.parse(rawText);
   } catch {
     return null;
   }
 }
 
-export function saveRollbackSnapshot(
-  universities: University[],
-  studyState: StudyState,
-  reason: string,
-): boolean {
+type ParsedSync = {
+  envelope: SyncEnvelope | null;
+  workspace: WorkspaceData;
+  counts: SyncSummaryCounts;
+  revision: string;
+};
+
+function legacyRevision(workspace: Record<string, unknown>): string {
+  return `legacy-${quickHash36(JSON.stringify(stripCredentials(workspace)))}`;
+}
+
+function parseSyncValue(parsed: unknown, secrets: string[] = []): ParsedSync | null {
+  if (!isRecord(parsed)) return null;
+  if (parsed.format === undefined) {
+    const workspace = validateBackupWorkspace(parsed);
+    if (!workspace) return null;
+    return { envelope: null, workspace, revision: legacyRevision(parsed), counts: summarizeWorkspaceCounts(workspace.universities, workspace) };
+  }
+  if (parsed.format !== "gradpath-sync-v1") return null;
+  if (!isRecord(parsed.workspace) || (parsed.syncMeta !== undefined && !isRecord(parsed.syncMeta))) return null;
+  const workspace = validateBackupWorkspace(parsed.workspace);
+  if (!workspace) return null;
+  const meta = isRecord(parsed.syncMeta) ? parsed.syncMeta : {};
+  if ([meta.revision, meta.exportedAt, meta.deviceName].some((field) => field !== undefined && !textValue(field))) return null;
+  const counts = summarizeWorkspaceCounts(workspace.universities, workspace);
+  const revision = textValue(meta.revision) && meta.revision ? meta.revision : legacyRevision(parsed.workspace);
+  const envelope: SyncEnvelope = {
+    format: "gradpath-sync-v1",
+    syncMeta: {
+      revision,
+      exportedAt: textValue(meta.exportedAt) ? meta.exportedAt : "",
+      deviceName: textValue(meta.deviceName) ? redactCredentialText(meta.deviceName, secrets) : "未知设备",
+      counts,
+    },
+    workspace,
+  };
+  return { envelope, workspace, counts, revision };
+}
+
+export function parseSyncPayload(rawText: string, secrets: string[] = []): ParsedSync | null {
+  return parseSyncValue(readJson(rawText), secrets);
+}
+
+export function parseBackupImport(rawText: string) {
+  const parsed = readJson(rawText);
+  if (Array.isArray(parsed)) {
+    const universities = validateBackupUniversities(parsed);
+    return universities ? { kind: "universities" as const, universities } : null;
+  }
+  const sync = parseSyncValue(parsed);
+  return sync ? { kind: "workspace" as const, ...sync } : null;
+}
+
+async function serializeRollbackSnapshot(universities: University[], study: StudyState, reason: string): Promise<string> {
+  const snapshot: RollbackSnapshot = {
+    savedAt: new Date().toISOString(),
+    reason: redactCredentialText(reason, Object.values(getCredentials(study))),
+    workspace: await makeWorkspaceMediaPortable(sanitizeWorkspaceForSync(universities, study)),
+  };
+  return JSON.stringify(snapshot);
+}
+
+function parseRollbackSnapshot(raw: string | null): { snapshot: RollbackSnapshot; clean: string } | null {
+  if (!raw) return null;
+  const parsed = readJson(raw);
+  if (!isRecord(parsed) || !isRecord(parsed.workspace)) return null;
+  const workspace = validateBackupWorkspace(parsed.workspace);
+  if (!workspace) return null;
+  const snapshot = {
+    savedAt: textValue(parsed.savedAt) ? parsed.savedAt : "",
+    reason: textValue(parsed.reason)
+      ? redactCredentialText(parsed.reason, Object.values(getCredentials(parsed.workspace)))
+      : "云端拉取前自动备份",
+    workspace,
+  };
+  return { snapshot, clean: hasLegacyCredentialFields(parsed.workspace) ? JSON.stringify(snapshot) : raw };
+}
+
+export async function saveRollbackSnapshot(universities: University[], study: StudyState, reason: string): Promise<boolean> {
   try {
-    const snapshot: RollbackSnapshot = {
-      savedAt: new Date().toISOString(),
-      reason,
-      workspace: sanitizeWorkspaceForSync(universities, studyState),
-    };
-    localStorage.setItem(ROLLBACK_STORAGE_KEY, JSON.stringify(snapshot));
+    await lockRollback(async () => {
+      const payload = await serializeRollbackSnapshot(universities, study, reason);
+      const legacy = readLegacyRollback();
+      await writeRollbackStorage(payload);
+      if (legacy !== null) clearLegacyRollback(legacy);
+    });
     return true;
   } catch {
     return false;
   }
 }
 
-export function loadRollbackSnapshot(): RollbackSnapshot | null {
-  try {
-    const raw = localStorage.getItem(ROLLBACK_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<RollbackSnapshot>;
-    if (
-      parsed &&
-      parsed.workspace &&
-      Array.isArray(parsed.workspace.universities)
-    ) {
-      return {
-        savedAt: parsed.savedAt || "",
-        reason: parsed.reason || "云端拉取前自动备份",
-        workspace: parsed.workspace,
-      };
+export async function stageRollbackSnapshot(universities: University[], study: StudyState, reason: string): Promise<() => Promise<void>> {
+  const { staged, previous } = await lockRollback(async () => {
+    const staged = await serializeRollbackSnapshot(universities, study, reason);
+    const current = await readRollbackStorage({ forReplacement: true });
+    const legacy = readLegacyRollback({ forReplacement: true });
+    const previous = parseRollbackSnapshot(current ?? legacy)?.clean ?? null;
+    await writeRollbackStorage(staged, { forReplacement: true });
+    if (legacy !== null) clearLegacyRollback(legacy);
+    return { staged, previous };
+  }).catch((error) => {
+    throw new Error(errorMessage("无法安全保存回滚快照，已停止覆盖本机数据", error));
+  });
+  return () => lockRollback(async () => {
+    if (await readRollbackStorage({ forReplacement: true }) === staged) {
+      await writeRollbackStorage(previous ?? "null", { forReplacement: true });
     }
-    return null;
-  } catch {
-    return null;
-  }
+  });
 }
 
-export function clearRollbackSnapshot(): void {
-  try {
-    localStorage.removeItem(ROLLBACK_STORAGE_KEY);
-  } catch {
-    // 忽略本地存储异常
-  }
+export function loadRollbackSnapshot(): Promise<RollbackSnapshot | null> {
+  return lockRollback(async () => {
+    const legacy = readLegacyRollback();
+    let raw: string | null;
+    try { raw = await readRollbackStorage(); } catch {
+      if (legacy !== null) return parseRollbackSnapshot(legacy)?.snapshot ?? null;
+      throw new Error("无法读取应用回滚快照");
+    }
+    const parsed = parseRollbackSnapshot(raw ?? legacy);
+    if (parsed && (raw === null || raw !== parsed.clean)) {
+      try {
+        await writeRollbackStorage(parsed.clean);
+        if (legacy !== null) clearLegacyRollback(legacy);
+      } catch { /* The older durable copy can still be used for recovery. */ }
+    }
+    return parsed?.snapshot ?? null;
+  });
+}
+
+export function clearRollbackSnapshot(expected?: RollbackSnapshot): Promise<boolean> {
+  return lockRollback(async () => {
+    if (expected) {
+      const current = parseRollbackSnapshot(await readRollbackStorage() ?? readLegacyRollback());
+      if (!current || current.snapshot.savedAt !== expected.savedAt || current.snapshot.reason !== expected.reason) return false;
+    }
+    const legacy = readLegacyRollback();
+    await writeRollbackStorage("null");
+    if (legacy !== null) clearLegacyRollback(legacy);
+    return true;
+  });
 }
 
 function describeWebDavHttpError(status: number, actionLabel: string): string {
@@ -372,24 +469,31 @@ async function callWebDav(params: {
   headers?: Record<string, string>;
   body?: string;
 }): Promise<WebDavInvokeResponse> {
-  return invoke<WebDavInvokeResponse>("webdav_request", {
-    req: {
-      method: params.method,
-      url: params.url,
-      username: params.config.webdavUsername.trim() || undefined,
-      password: params.config.webdavPassword || undefined,
-      headers: params.headers ?? {},
-      body: params.body,
-      timeoutMs: 22_000,
-    },
-  });
+  const secrets = [params.config.webdavPassword];
+  try {
+    return await invoke<WebDavInvokeResponse>("webdav_request", {
+      req: {
+        method: params.method,
+        url: params.url,
+        username: params.config.webdavUsername.trim() || undefined,
+        password: params.config.webdavPassword || undefined,
+        headers: params.headers ?? {},
+        body: params.body,
+        timeoutMs: 22_000,
+      },
+    });
+  } catch (error) {
+    throw new Error(redactCredentialText(errorMessage("WebDAV 请求失败", error), secrets));
+  }
 }
 
 async function ensureWebDavDirectories(
   config: SyncConfig,
   dirUrls: string[],
+  isCurrent?: () => boolean,
 ): Promise<void> {
   for (const dirUrl of dirUrls) {
+    if (isCurrent?.() === false) return;
     const resp = await callWebDav({
       method: "MKCOL",
       url: dirUrl,
@@ -406,12 +510,13 @@ function buildRemoteMetaFromText(
   rawText: string,
   sizeBytes: number,
   lastModifiedText?: string,
+  secrets: string[] = [],
 ): RemoteSyncMeta {
-  const parsed = parseSyncPayload(rawText);
+  const parsed = parseSyncPayload(rawText, secrets);
   if (!parsed) {
     return {
       exists: true,
-      revision: `unknown-${quickHash36(rawText)}`,
+      revision: `unknown-${sizeBytes.toString(36)}`,
       exportedAt: "",
       deviceName: "格式无法识别的云端文件",
       sizeBytes,
@@ -420,8 +525,7 @@ function buildRemoteMetaFromText(
   }
   return {
     exists: true,
-    revision:
-      parsed.envelope?.syncMeta.revision || `legacy-${quickHash36(rawText)}`,
+    revision: parsed.revision,
     exportedAt: parsed.envelope?.syncMeta.exportedAt || "",
     deviceName: parsed.envelope?.syncMeta.deviceName || "兼容备份文件",
     sizeBytes,
@@ -441,105 +545,104 @@ function requireTauriSyncGuard(): SyncActionResult | null {
   return null;
 }
 
+type SyncSidecar = {
+  formatVersion: 1;
+  revision: string;
+  updatedAt: string;
+  deviceName: string;
+  contentDigest: string;
+  validator: string;
+  summary: SyncSummaryCounts;
+};
+
+export function parseSyncSidecar(raw: string): SyncSidecar | null {
+  if (new TextEncoder().encode(raw).byteLength > MAX_META_BYTES) return null;
+  const parsed = readJson(raw);
+  if (!isRecord(parsed) || parsed.formatVersion !== 1 || !isRecord(parsed.summary)) return null;
+  const { summary } = parsed;
+  const keys = ["universities", "subjects", "materials", "questionBanks", "mistakes", "tasks"] as const;
+  const bounded = (value: unknown, limit: number) => typeof value === "string" && value.length > 0 && value.length <= limit;
+  if (!bounded(parsed.revision, 100) || !bounded(parsed.deviceName, 96) || !bounded(parsed.validator, 200) ||
+    !bounded(parsed.updatedAt, 32) || typeof parsed.updatedAt !== "string" || !Number.isFinite(Date.parse(parsed.updatedAt)) ||
+    typeof parsed.contentDigest !== "string" || !/^[a-f0-9]{64}$/.test(parsed.contentDigest) ||
+    !keys.every((key) => typeof summary[key] === "number" && Number.isSafeInteger(summary[key]) && summary[key] >= 0 && summary[key] <= 10_000_000)) return null;
+  return parsed as unknown as SyncSidecar;
+}
+
+type SyncFile = { exists: boolean; content: string; size: number; modified?: string; validator?: string };
+function strongETag(etag: string | undefined) {
+  return etag && /^"[!#-~\x80-\xff]*"$/.test(etag) ? etag : undefined;
+}
+
+function fileUrlFor(config: SyncConfig, name: string) {
+  return buildWebDavTargetUrls(config.webdavUrl, config.webdavDir).targetDirUrl + name;
+}
+
+async function readSyncFile(config: SyncConfig, name: string, statOnly = false): Promise<SyncFile> {
+  if (config.mode === "folder") {
+    const res = await invoke<SyncFolderReadResponse>("read_sync_folder", { folderPath: config.folderPath, fileName: name, statOnly });
+    return {
+      exists: res.exists, content: res.content ?? "", size: res.sizeBytes,
+      modified: res.modifiedMs > 0 ? new Date(res.modifiedMs).toISOString() : undefined,
+      validator: res.validator,
+    };
+  }
+  const response = await callWebDav({ method: statOnly ? "HEAD" : "GET", url: fileUrlFor(config, name), config });
+  if (response.status === 404) return { exists: false, content: "", size: 0 };
+  if (!response.ok) throw new Error(describeWebDavHttpError(response.status, "检测云端备份"));
+  return {
+    exists: true, content: response.body ?? "", size: response.contentLength || response.body?.length || 0,
+    modified: Number.isFinite(Date.parse(response.lastModified)) ? response.lastModified : undefined,
+    validator: strongETag(response.etag),
+  };
+}
+
 export async function inspectRemoteSync(
   config: SyncConfig,
+  { full = false }: { full?: boolean } = {},
 ): Promise<{ ok: boolean; remote?: RemoteSyncMeta; rawText?: string; message: string }> {
   const guard = requireTauriSyncGuard();
   if (guard) return guard;
-
-  if (config.mode === "folder") {
-    try {
-      const res = await invoke<SyncFolderReadResponse>("read_sync_folder", {
-        folderPath: config.folderPath,
-        fileName: SYNC_FILE_NAME,
-      });
-      if (!res.exists) {
-        return {
-          ok: true,
-          remote: {
-            exists: false,
-            revision: "",
-            exportedAt: "",
-            deviceName: "",
-            sizeBytes: 0,
-          },
-          message: "同步文件夹已就绪，目录内尚无云端备份文件（可直接推送生成）。",
-        };
-      }
-      const modifiedText =
-        res.modifiedMs > 0
-          ? new Date(res.modifiedMs).toLocaleString("zh-CN")
-          : "";
-      const remote = buildRemoteMetaFromText(
-        res.content,
-        res.sizeBytes,
-        modifiedText,
-      );
+  if (config.mode === "off") return { ok: false, message: "当前尚未启用同步模式" };
+  try {
+    const secrets = [config.webdavPassword];
+    if (!full) {
+      try {
+        const small = await readSyncFile(config, SYNC_META_NAME);
+        const meta = small.exists ? parseSyncSidecar(small.content) : null;
+        if (meta) {
+          const stat = await readSyncFile(config, SYNC_FILE_NAME, true);
+          if (stat.exists && stat.validator === meta.validator) {
+            return {
+              ok: true,
+              remote: {
+                exists: true, revision: meta.revision, exportedAt: meta.updatedAt,
+                deviceName: redactCredentialText(meta.deviceName, secrets), sizeBytes: stat.size,
+                lastModifiedText: stat.modified, counts: meta.summary, validator: stat.validator,
+              },
+              message: "已读取云端备份摘要",
+            };
+          }
+        }
+      } catch { /* Missing sidecars, unsupported HEAD and cloud races fall back to the primary file. */ }
+    }
+    const main = await readSyncFile(config, SYNC_FILE_NAME);
+    if (!main.exists) {
       return {
         ok: true,
-        remote,
-        rawText: res.content,
-        message: "已读取云盘目录中的同步快照",
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        message:
-          err instanceof Error ? err.message : "读取云盘同步文件夹失败",
+        remote: { exists: false, revision: "", exportedAt: "", deviceName: "", sizeBytes: 0, validator: main.validator },
+        message: "云端尚无同步快照，可推送建立首次备份。",
       };
     }
+    return {
+      ok: true,
+      remote: { ...buildRemoteMetaFromText(main.content, main.size, main.modified, secrets), validator: main.validator },
+      rawText: main.content,
+      message: "已读取云端同步快照",
+    };
+  } catch (error) {
+    return { ok: false, message: errorMessage("读取云端同步快照失败", error) };
   }
-
-  if (config.mode === "webdav") {
-    try {
-      const { fileUrl } = buildWebDavTargetUrls(
-        config.webdavUrl,
-        config.webdavDir,
-      );
-      const resp = await callWebDav({
-        method: "GET",
-        url: fileUrl,
-        config,
-      });
-      if (resp.status === 404) {
-        return {
-          ok: true,
-          remote: {
-            exists: false,
-            revision: "",
-            exportedAt: "",
-            deviceName: "",
-            sizeBytes: 0,
-          },
-          message: "云端目录尚未生成同步文件，可直接推送建立首次备份。",
-        };
-      }
-      if (!resp.ok) {
-        return {
-          ok: false,
-          message: describeWebDavHttpError(resp.status, "检测云端备份"),
-        };
-      }
-      const remote = buildRemoteMetaFromText(
-        resp.body,
-        resp.contentLength || resp.body.length,
-        resp.lastModified || undefined,
-      );
-      return {
-        ok: true,
-        remote,
-        rawText: resp.body,
-        message: "已获取云端同步快照",
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        message: err instanceof Error ? err.message : "检测 WebDAV 云端状态失败",
-      };
-    }
-  }
-
-  return { ok: false, message: "当前尚未启用同步模式" };
 }
 
 export async function testSyncConnection(
@@ -598,112 +701,127 @@ export async function testSyncConnection(
   }
 }
 
-export async function pushWorkspaceToSync(
+interface PushOptions {
+  force?: boolean;
+  expectedRevision?: string;
+  isCurrent?: () => boolean;
+}
+
+export function pushWorkspaceToSync(
   config: SyncConfig,
   universities: University[],
   studyState: StudyState,
-  options?: { force?: boolean },
+  options?: PushOptions,
+): Promise<SyncActionResult> {
+  return pushQueue(() => publishWorkspace(config, universities, studyState, options));
+}
+
+async function writeSidecar(config: SyncConfig, payloadText: string, envelope: SyncEnvelope, validator: string) {
+  const payload = JSON.stringify({
+    formatVersion: 1,
+    revision: envelope.syncMeta.revision,
+    updatedAt: envelope.syncMeta.exportedAt,
+    deviceName: Array.from(envelope.syncMeta.deviceName).slice(0, 40).join(""),
+    contentDigest: await sha256(new TextEncoder().encode(payloadText)),
+    validator,
+    summary: envelope.syncMeta.counts,
+  } satisfies SyncSidecar);
+  if (!parseSyncSidecar(payload)) return false;
+  if (config.mode === "folder") {
+    const res = await invoke<SyncFolderWriteResponse>("write_sync_folder", {
+      folderPath: config.folderPath, fileName: SYNC_META_NAME, content: payload,
+    });
+    return res.ok;
+  }
+  return (await callWebDav({
+    method: "PUT", url: fileUrlFor(config, SYNC_META_NAME), config, body: payload,
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+  })).ok;
+}
+
+async function publishWorkspace(
+  config: SyncConfig,
+  universities: University[],
+  studyState: StudyState,
+  options?: PushOptions,
 ): Promise<SyncActionResult> {
   const guard = requireTauriSyncGuard();
   if (guard) return guard;
+  if (config.mode === "off") return { ok: false, message: "请先启用 WebDAV 或本地云盘目录同步" };
 
-  if (config.mode === "off") {
-    return { ok: false, message: "请先在配置中启用 WebDAV 或本地云盘目录同步" };
-  }
+  const cancelled = { ok: false, message: "同步配置或工作区已变更，本次推送已取消" };
+  const current = () => options?.isCurrent?.() !== false;
+  if (!current()) return cancelled;
+  const conflict = (remote?: RemoteSyncMeta): SyncActionResult => ({
+    ok: false, conflict: true, remote,
+    message: "云端有其他版本或刚刚发生变更，已暂停推送。您可以合并双端变更、拉取云端备份或确认覆盖。",
+  });
+  const refreshConflict = async (previous?: RemoteSyncMeta) => {
+    const latest = await inspectRemoteSync(config);
+    return conflict(latest.remote ?? previous);
+  };
 
-  const inspected = await inspectRemoteSync(config);
-  if (!inspected.ok) {
-    return { ok: false, message: inspected.message };
-  }
+  try {
+    const inspected = await inspectRemoteSync(config);
+    if (!current()) return cancelled;
+    if (!inspected.ok) return { ok: false, message: inspected.message };
+    const remote = inspected.remote;
+    if (options?.expectedRevision !== undefined && remote?.revision !== options.expectedRevision) return conflict(remote);
+    if (!options?.force && remote?.exists && remote.revision !== config.lastSyncedRev) return conflict(remote);
+    if (config.mode === "folder" && remote?.exists && !remote.validator) {
+      return { ok: false, message: "同步目标未提供可验证的文件版本，已停止覆盖。可先拉取备份，或选择支持版本校验的同步目标。" };
+    }
+    const unconditionalOverwrite = config.mode === "webdav" && remote?.exists && (options?.force || !remote.validator);
 
-  const remote = inspected.remote;
-  if (
-    !options?.force &&
-    remote?.exists &&
-    (!config.lastSyncedRev || remote.revision !== config.lastSyncedRev)
-  ) {
-    return {
-      ok: false,
-      conflict: true,
-      remote,
-      message: `检测到云端存在其他版本备份（设备：${remote.deviceName}，时间：${
-        remote.exportedAt
-          ? new Date(remote.exportedAt).toLocaleString("zh-CN")
-          : remote.lastModifiedText || "未知"
-      }），为防误覆盖已暂停上传，请选择“先拉取云端”或“强制覆盖云端”。`,
-    };
-  }
-
-  const envelope = buildSyncEnvelope(universities, studyState, config.deviceName);
-  const payloadText = JSON.stringify(envelope, null, 2);
-
-  if (config.mode === "folder") {
-    try {
-      await invoke<SyncFolderWriteResponse>("write_sync_folder", {
+    const draft = buildSyncEnvelope(universities, studyState, config.deviceName);
+    const envelope = { ...draft, workspace: await makeWorkspaceMediaPortable(draft.workspace) };
+    const payloadText = JSON.stringify(envelope);
+    const payloadSize = new TextEncoder().encode(payloadText).byteLength;
+    if (payloadSize > MAX_SYNC_BYTES) return { ok: false, message: "同步备份超过 100 MiB" };
+    if (!current()) return cancelled;
+    let validator: string | undefined;
+    if (config.mode === "folder") {
+      const res = await invoke<SyncFolderWriteResponse>("write_sync_folder", {
         folderPath: config.folderPath,
         fileName: SYNC_FILE_NAME,
         content: payloadText,
+        expectedValidator: remote?.validator ?? "",
       });
-      return {
-        ok: true,
-        revision: envelope.syncMeta.revision,
-        syncedAt: envelope.syncMeta.exportedAt,
-        remote: {
-          exists: true,
-          revision: envelope.syncMeta.revision,
-          exportedAt: envelope.syncMeta.exportedAt,
-          deviceName: envelope.syncMeta.deviceName,
-          sizeBytes: payloadText.length,
-          counts: envelope.syncMeta.counts,
+      if (!res.ok) return refreshConflict(remote);
+      validator = res.validator;
+    } else {
+      const { dirUrls, fileUrl } = buildWebDavTargetUrls(config.webdavUrl, config.webdavDir);
+      await ensureWebDavDirectories(config, dirUrls, current);
+      if (!current()) return cancelled;
+      const put = await callWebDav({
+        method: "PUT", url: fileUrl, config,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          ...(!remote?.exists ? { "If-None-Match": "*" } : unconditionalOverwrite ? {} : { "If-Match": remote.validator! }),
         },
-        message: "已将脱敏学习档案写入云盘同步文件夹",
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        message: err instanceof Error ? err.message : "写入云盘目录失败",
-      };
+        body: payloadText,
+      });
+      if (put.status === 409 || put.status === 412) return refreshConflict(remote);
+      if (!put.ok) return { ok: false, message: describeWebDavHttpError(put.status, "推送至 WebDAV") };
+      validator = strongETag(put.etag);
     }
-  }
-
-  try {
-    const { dirUrls, fileUrl } = buildWebDavTargetUrls(
-      config.webdavUrl,
-      config.webdavDir,
-    );
-    await ensureWebDavDirectories(config, dirUrls);
-    const putResp = await callWebDav({
-      method: "PUT",
-      url: fileUrl,
-      config,
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-      body: payloadText,
-    });
-    if (!putResp.ok) {
-      return {
-        ok: false,
-        message: describeWebDavHttpError(putResp.status, "推送至 WebDAV"),
-      };
-    }
+    // A HEAD with a weak, missing or changed validator falls back to the primary file.
+    // Only a strong validator returned by this PUT can bind a new WebDAV sidecar.
+    const metadataSaved = Boolean(validator && current() &&
+      await writeSidecar(config, payloadText, envelope, validator).catch(() => false));
+    const message = metadataSaved ? "已推送脱敏学习档案和云端摘要" : "已推送脱敏学习档案。摘要暂未更新，下次将验证完整备份。";
     return {
       ok: true,
       revision: envelope.syncMeta.revision,
       syncedAt: envelope.syncMeta.exportedAt,
       remote: {
-        exists: true,
-        revision: envelope.syncMeta.revision,
-        exportedAt: envelope.syncMeta.exportedAt,
-        deviceName: envelope.syncMeta.deviceName,
-        sizeBytes: payloadText.length,
-        counts: envelope.syncMeta.counts,
+        exists: true, revision: envelope.syncMeta.revision, exportedAt: envelope.syncMeta.exportedAt,
+        deviceName: envelope.syncMeta.deviceName, sizeBytes: payloadSize, counts: envelope.syncMeta.counts, validator,
       },
-      message: "已成功推送学习档案至 WebDAV 云端（已自动脱敏密钥）",
+      message: unconditionalOverwrite ? `${message} 本次使用普通 PUT，检查之后的并发写入可能被覆盖。` : message,
     };
-  } catch (err) {
-    return {
-      ok: false,
-      message: err instanceof Error ? err.message : "推送到 WebDAV 失败",
-    };
+  } catch (error) {
+    return { ok: false, message: errorMessage("推送云端备份失败", error) };
   }
 }
 
@@ -717,7 +835,7 @@ export async function pullWorkspaceFromSync(
     return { ok: false, message: "请先在配置中启用 WebDAV 或本地云盘目录同步" };
   }
 
-  const inspected = await inspectRemoteSync(config);
+  const inspected = await inspectRemoteSync(config, { full: true });
   if (!inspected.ok) {
     return { ok: false, message: inspected.message };
   }
@@ -729,7 +847,7 @@ export async function pullWorkspaceFromSync(
     };
   }
 
-  const parsed = parseSyncPayload(inspected.rawText);
+  const parsed = parseSyncPayload(inspected.rawText, [config.webdavPassword]);
   if (!parsed) {
     return {
       ok: false,
@@ -738,11 +856,15 @@ export async function pullWorkspaceFromSync(
     };
   }
 
-  return {
-    ok: true,
-    envelope: parsed.envelope,
-    workspace: parsed.workspace,
-    remote: inspected.remote,
-    message: `已拉取云端快照（设备：${inspected.remote.deviceName}）`,
-  };
+  try {
+    return {
+      ok: true,
+      envelope: parsed.envelope,
+      workspace: await restoreWorkspaceMedia(parsed.workspace),
+      remote: inspected.remote,
+      message: '已拉取云端快照（设备：' + inspected.remote.deviceName + '）',
+    };
+  } catch (error) {
+    return { ok: false, remote: inspected.remote, message: errorMessage("云端备份图片校验失败", error) };
+  }
 }

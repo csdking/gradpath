@@ -1,0 +1,447 @@
+import { runExclusive } from "../../utils/exclusiveAction";
+import { errorMessage } from "../../utils/errorMessage";
+import {
+  AlertTriangle,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  FolderPlus,
+  Loader2,
+  Sparkles,
+  Target,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+import type {
+  ActiveGoalLink,
+  RecommendationTier,
+  SchoolRecommendation,
+} from "../../types/study";
+import type { University } from "../../types/university";
+import {
+  RECOMMENDATION_TIER_META,
+} from "../../utils/profileOptions";
+import { UniversityLogo } from "../UniversityLogo";
+
+
+interface Props {
+  activeGoal: ActiveGoalLink | null;
+  universities: University[];
+  recommendations: SchoolRecommendation[];
+  recommendationsUpdatedAt: string;
+  onBatchImportRecommendations: (recommendations: SchoolRecommendation[]) => Promise<void>;
+  onApplySingleRecommendation: (recommendation: SchoolRecommendation, setAsPrimaryGoal: boolean) => Promise<void>;
+  planBusy: boolean;
+  canUseWorkspace: () => boolean;
+  onNotify: (message: string) => void;
+  generating: React.RefObject<boolean>;
+  applying: React.RefObject<boolean>;
+  mounted: React.RefObject<boolean>;
+  generatingMode: "offline" | "ai" | null;
+  backgroundLoading: boolean;
+  applicationBusy: boolean;
+  setApplyingNow: (busy: boolean) => void;
+  handleRunRecommend: (preferAi: boolean) => Promise<void>;
+  selectedIds: string[];
+  setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
+  warnings: string[];
+};
+
+export function ProfileRecommendationsPanel({ activeGoal, universities, recommendations, recommendationsUpdatedAt,
+  onBatchImportRecommendations, onApplySingleRecommendation, planBusy, canUseWorkspace, onNotify, generating, applying,
+  mounted, generatingMode, backgroundLoading, applicationBusy, setApplyingNow, handleRunRecommend, selectedIds,
+  setSelectedIds, warnings }: Props) {
+  const [tierFilter, setTierFilter] = useState<"all" | RecommendationTier>("all");
+  const [onlyPreferredRegion, setOnlyPreferredRegion] = useState(false);
+  const [importingBatch, setImportingBatch] = useState(false);
+  const [applyingRecKey, setApplyingRecKey] = useState<string | null>(null);
+  const existingUnivNames = useMemo(
+    () => new Set(universities.map((u) => u.name.trim())),
+    [universities],
+  );
+
+  const activeGoalUnivName = useMemo(() => {
+    if (!activeGoal) return null;
+    return universities.find((u) => u.id === activeGoal.universityId)?.name ?? null;
+  }, [activeGoal, universities]);
+  const filteredRecommendations = useMemo(() => {
+    return recommendations.filter((rec) => {
+      if (tierFilter !== "all" && rec.tier !== tierFilter) return false;
+      if (onlyPreferredRegion && !rec.inPreferredRegion) return false;
+      return true;
+    });
+  }, [recommendations, tierFilter, onlyPreferredRegion]);
+
+  const tierCounts = useMemo(() => {
+    return {
+      all: recommendations.length,
+      reach: recommendations.filter((r) => r.tier === "reach").length,
+      target: recommendations.filter((r) => r.tier === "target").length,
+      safety: recommendations.filter((r) => r.tier === "safety").length,
+    };
+  }, [recommendations]);
+
+  const toggleSelectId = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const handleSelectAllFiltered = () => {
+    const ids = filteredRecommendations.map((r) => r.id);
+    const allSelected = ids.length > 0 && ids.every((id) => selectedIds.includes(id));
+    if (allSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...ids])));
+    }
+  };
+
+  const handleBatchImport = async () => {
+    if (applying.current || generating.current || !canUseWorkspace()) return;
+    const chosen = recommendations.filter((r) => selectedIds.includes(r.id));
+    if (chosen.length === 0) {
+      onNotify("请先勾选至少 1 个推荐院校专业组");
+      return;
+    }
+    await runExclusive(applying, async () => {
+      setApplyingNow(true);
+      setImportingBatch(true);
+      try {
+        await onBatchImportRecommendations(chosen);
+      } catch (error) {
+        if (mounted.current && canUseWorkspace()) onNotify(errorMessage("批量导入推荐院校失败", error));
+      } finally {
+        if (mounted.current) { setImportingBatch(false); setApplyingNow(false); }
+      }
+    });
+  };
+
+  const handleApplySingleRecommendation = async (rec: SchoolRecommendation, setAsPrimaryGoal: boolean) => {
+    if (generating.current || !canUseWorkspace()) return;
+    await runExclusive(applying, async () => {
+      setApplyingNow(true);
+      setApplyingRecKey(`${rec.id}:${setAsPrimaryGoal ? "goal" : "library"}`);
+      try {
+        await onApplySingleRecommendation(rec, setAsPrimaryGoal);
+      } catch (error) {
+        if (mounted.current && canUseWorkspace()) onNotify(errorMessage("添加推荐院校失败", error));
+      } finally {
+        if (mounted.current) { setApplyingRecKey(null); setApplyingNow(false); }
+      }
+    });
+  };
+
+  const renderTierGroup = (tier: RecommendationTier) => {
+    const items = filteredRecommendations.filter((r) => r.tier === tier);
+    if (items.length === 0) return null;
+    const meta = RECOMMENDATION_TIER_META[tier];
+
+    return (
+      <div key={tier} className="space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span
+              className={`inline-flex items-center rounded-lg border px-2.5 py-1 text-xs font-bold ${meta.badgeClass}`}
+            >
+              {meta.label}
+            </span>
+            <span className="text-xs text-slate-500">共 {items.length} 组候选方案</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          {items.map((rec) => {
+            const isSelected = selectedIds.includes(rec.id);
+            const alreadyInLib = existingUnivNames.has(rec.universityName.trim());
+            const isCurrentGoal = activeGoalUnivName === rec.universityName.trim();
+
+            return (
+              <div
+                key={rec.id}
+                className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-xs transition ${
+                  isSelected ? "border-indigo-400 ring-2 ring-indigo-500/15" : meta.borderClass
+                }`}
+              >
+                <div>
+                  {/* 顶部校徽、校名、匹配分、勾选 */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <UniversityLogo
+                        name={rec.universityName}
+                        shortName={rec.shortName}
+                        logoUrl={rec.logoUrl}
+                        badgeColor={rec.badgeColor}
+                        size="md"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h4 className="truncate text-base font-bold text-slate-900">
+                            {rec.universityName}
+                          </h4>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                            {rec.province}·{rec.city} · {rec.regionZone}
+                          </span>
+                          {alreadyInLib && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              已入库
+                            </span>
+                          )}
+                          {isCurrentGoal && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
+                              <Target className="h-3 w-3" />
+                              当前主目标
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          {rec.tags.map((t) => (
+                            <span
+                              key={t}
+                              className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                          <span className="text-[11px] text-slate-400">· {rec.difficultyLabel}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <div className="text-right">
+                        <div className="text-[10px] text-slate-400">匹配度</div>
+                        <div className="text-base font-extrabold text-indigo-600">
+                          {rec.matchScore}%
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => toggleSelectId(rec.id)}
+                        className={`flex h-6 w-6 items-center justify-center rounded-lg border transition ${
+                          isSelected
+                            ? "border-indigo-600 bg-indigo-600 text-white"
+                            : "border-slate-300 bg-white text-transparent hover:border-indigo-400"
+                        }`}
+                        title="勾选加入批量导入"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 专业组与初试科目信息 */}
+                  <div className="mt-3 rounded-xl border border-slate-100 bg-slate-50/70 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-slate-900">
+                        {rec.majorCode} {rec.majorName}
+                        <span className="ml-1.5 font-normal text-slate-500">
+                          （{rec.degreeType} · {rec.studyMode}）
+                        </span>
+                      </div>
+                      <span className="rounded-lg bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+                        预估线 {rec.estimatedScoreRange} 分
+                      </span>
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-500">
+                      招生学院：{rec.college}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="rounded bg-white px-2 py-0.5 font-medium text-slate-700 ring-1 ring-slate-200/80">
+                        {rec.examPolitics.split(" ")[0]}
+                      </span>
+                      <span className="rounded bg-white px-2 py-0.5 font-medium text-slate-700 ring-1 ring-slate-200/80">
+                        {rec.examEnglish}
+                      </span>
+                      <span className="rounded bg-white px-2 py-0.5 font-medium text-slate-700 ring-1 ring-slate-200/80">
+                        {rec.examMath}
+                      </span>
+                      <span className="rounded bg-white px-2 py-0.5 font-medium text-indigo-700 ring-1 ring-indigo-200/80">
+                        {rec.examMajor}
+                      </span>
+                    </div>
+                    {rec.referenceBooks && (
+                      <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-white/80 px-2.5 py-1.5 text-[11px] text-slate-600 ring-1 ring-slate-200/70">
+                        <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                        <span className="line-clamp-2">
+                          <span className="font-semibold text-slate-700">核心参考书：</span>
+                          {rec.referenceBooks}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 特色徽章 */}
+                  {rec.specialBadges.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {rec.specialBadges.map((b) => (
+                        <span
+                          key={b}
+                          className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700"
+                        >
+                          {b}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 个性化推荐理由与风险提示 */}
+                  <div className="mt-3 space-y-1.5 text-xs">
+                    {rec.reasons.map((reason, idx) => (
+                      <div key={idx} className="flex items-start gap-1.5 text-slate-700">
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <span>{reason}</span>
+                      </div>
+                    ))}
+                    {rec.risks.map((risk, idx) => (
+                      <div key={idx} className="flex items-start gap-1.5 text-amber-800">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        <span>{risk}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 底部单校行动按钮 */}
+                <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-3">
+                  <button
+                    type="button"
+                    disabled={applicationBusy || generatingMode !== null}
+                    onClick={() => void handleApplySingleRecommendation(rec, false)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap transition hover:bg-slate-50"
+                  >
+                    <FolderPlus className="h-3.5 w-3.5 text-slate-500" />
+                    {applyingRecKey === `${rec.id}:library` ? "正在加入院校库…" : alreadyInLib ? "合并更新至院校库" : "加入院校库"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={applicationBusy || generatingMode !== null || planBusy}
+                    onClick={() => void handleApplySingleRecommendation(rec, true)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap transition hover:bg-indigo-700"
+                  >
+                    <Target className="h-3.5 w-3.5" />
+                    {applyingRecKey === `${rec.id}:goal` ? "正在更新规划…" : "设为目标一志愿并更新规划"}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+
+  return <>
+      {/* 警告提示（如 AI 降级通知） */}
+      {warnings.map((w, i) => (
+        <div
+          key={i}
+          className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-800"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+          <span>{w}</span>
+        </div>
+      ))}
+
+      {/* 多梯队院校+专业组推荐列表 */}
+      {recommendations.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
+          <Sparkles className="h-8 w-8 text-indigo-500" />
+          <h3 className="mt-3 text-base font-bold text-slate-900">
+            填好个人信息后，生成冲 / 稳 / 保三梯队推荐
+          </h3>
+          <p className="mt-1 max-w-lg text-xs text-slate-500">
+            系统会综合你的本科资历、GPA、英语四六级、意向区域、是否接受调剂与联培等条件，一次性输出 9~12 个候选院校专业组供你对比勾选。
+          </p>
+          <button
+            type="button"
+            disabled={generatingMode !== null || backgroundLoading || applicationBusy}
+            onClick={() => void handleRunRecommend(false)}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-indigo-700"
+          >
+            {generatingMode !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            {generatingMode !== null ? "正在生成择校推荐…" : "立即按当前信息生成择校推荐"}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {/* 推荐控制栏 */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "all", label: `全部候选 (${tierCounts.all})` },
+                  { id: "reach", label: `冲刺 (${tierCounts.reach})` },
+                  { id: "target", label: `稳妥目标 (${tierCounts.target})` },
+                  { id: "safety", label: `保底 (${tierCounts.safety})` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setTierFilter(tab.id)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
+                    tierFilter === tab.id
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+
+              <label className="ml-2 flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={onlyPreferredRegion}
+                  onChange={(e) => setOnlyPreferredRegion(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-indigo-600"
+                />
+                仅看意向区域内
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {recommendationsUpdatedAt && (
+                <span className="text-[11px] text-slate-400">
+                  生成于 {recommendationsUpdatedAt}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleSelectAllFiltered}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50"
+              >
+                全选 / 取消当前
+              </button>
+              <button
+                type="button"
+                disabled={applicationBusy || generatingMode !== null || selectedIds.length === 0}
+                onClick={() => void handleBatchImport()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                {importingBatch
+                  ? "正在导入..."
+                  : `批量加入院校库（已选 ${selectedIds.length}）`}
+              </button>
+            </div>
+          </div>
+
+          {/* 分梯队渲染 */}
+          {filteredRecommendations.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
+              当前筛选条件下暂无候选院校，可取消「仅看意向区域内」查看跨区拓展建议。
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {(["reach", "target", "safety"] as RecommendationTier[]).map((tier) =>
+                renderTierGroup(tier),
+              )}
+            </div>
+          )}
+        </div>
+      )}
+  </>;
+}

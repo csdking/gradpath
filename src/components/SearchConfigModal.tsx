@@ -1,3 +1,5 @@
+import { useLayoutEffect } from "react";
+import { errorMessage } from "../utils/errorMessage";
 import {
   CheckCircle2,
   ExternalLink,
@@ -11,20 +13,20 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { openExternalUrl } from "../db/storage";
 import { useModalEscape } from "../hooks/useModalEscape";
 import type { SearchConfig, SearchProviderId } from "../types/study";
 import {
-  getSearchPreset,
-  SEARCH_PROVIDER_PRESETS,
   testSearchConnection,
-  type SearchRegionBadge,
 } from "../utils/resourceSearch";
+import { getSearchPreset, SEARCH_PROVIDER_PRESETS, type SearchRegionBadge } from "../utils/searchConfig";
 
 interface SearchConfigModalProps {
+  embedded?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   initial: SearchConfig;
-  onSave: (next: SearchConfig) => void;
+  onSave: (next: SearchConfig) => Promise<void>;
   onClose: () => void;
 }
 
@@ -43,11 +45,21 @@ export function SearchConfigModal({
   initial,
   onSave,
   onClose,
+  embedded,
+  onBusyChange,
 }: SearchConfigModalProps) {
-  useModalEscape(onClose);
-
   const [form, setForm] = useState<SearchConfig>({ ...initial });
   const [showKey, setShowKey] = useState(false);
+  const busyRef = useRef(false);
+  const formRef = useRef(form);
+  formRef.current = form;
+  const [saving, setSaving] = useState(false);
+  useLayoutEffect(() => {
+    onBusyChange?.(saving);
+    return () => onBusyChange?.(false);
+  }, [saving, onBusyChange]);
+  const closeIfIdle = () => { if (!saving) onClose(); };
+  const layer = useModalEscape<HTMLDivElement>(closeIfIdle, !embedded);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
@@ -68,32 +80,52 @@ export function SearchConfigModal({
   };
 
   const handleTest = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setTesting(true);
     setTestResult(null);
-    const res = await testSearchConnection(form);
-    setTestResult({ ok: res.ok, message: res.message });
-    setTesting(false);
+    try {
+      const result = await testSearchConnection(form);
+      if (formRef.current === form) setTestResult(result);
+    } catch (error) {
+      if (formRef.current === form) setTestResult({ ok: false, message: errorMessage("接口测试失败", error) });
+    } finally {
+      busyRef.current = false;
+      setTesting(false);
+    }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    onSave({
-      ...form,
-      providerLabel: form.providerLabel.trim() || activePreset.providerLabel,
-      endpoint: form.endpoint.trim(),
-      apiKey: form.apiKey.trim(),
-      extraParam: form.extraParam.trim(),
-      maxResults: Math.min(20, Math.max(3, Number(form.maxResults) || 12)),
-    });
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setSaving(true);
+    setTestResult(null);
+    try {
+      await onSave({
+        ...form,
+        providerLabel: form.providerLabel.trim() || activePreset.providerLabel,
+        endpoint: form.endpoint.trim(),
+        apiKey: form.apiKey.trim(),
+        extraParam: form.extraParam.trim(),
+        maxResults: Math.min(20, Math.max(3, Number(form.maxResults) || 12)),
+      });
+    } catch (error) {
+      setTestResult({ ok: false, message: errorMessage("保存配置失败", error) });
+    } finally {
+      busyRef.current = false;
+      setSaving(false);
+    }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
-      onClick={onClose}
+      className={embedded ? "contents" : "fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"}
+      onClick={closeIfIdle}
     >
-      <div
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+      <div ref={embedded ? undefined : layer} role={embedded ? undefined : "dialog"}
+        aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : "搜索服务设置"}
+        className={embedded ? "flex min-h-0 w-full flex-1 flex-col overflow-hidden" : "flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"}
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
@@ -111,13 +143,14 @@ export function SearchConfigModal({
               </p>
             </div>
           </div>
-          <button
+          {!embedded && <button
             type="button"
-            onClick={onClose}
+            onClick={closeIfIdle}
+            aria-label="关闭搜索设置"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
           >
             <X className="h-5 w-5" />
-          </button>
+          </button>}
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
@@ -343,7 +376,7 @@ export function SearchConfigModal({
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
             <button
               type="button"
-              disabled={testing}
+              disabled={testing || saving}
               onClick={() => void handleTest()}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             >
@@ -358,13 +391,14 @@ export function SearchConfigModal({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={closeIfIdle}
                 className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
               >
                 取消
               </button>
               <button
                 type="submit"
+                disabled={saving || testing}
                 className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
               >
                 保存配置

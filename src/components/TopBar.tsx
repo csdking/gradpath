@@ -1,21 +1,19 @@
+import { calcDaysUntilExam, cycleExamTarget, editExamTargetDate, editExamTargetLabel, parseLocalExamDate, recentExamTargets } from "../utils/examMilestones";
 import {
-  ArrowUpCircle,
   Bot,
   CalendarClock,
-  Cloud,
   Edit3,
   HelpCircle,
-  Monitor,
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
+  PenLine,
   Search,
   Settings2,
-  Sun,
   Target,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import type { ExamTarget, SyncMode, ThemeMode } from "../types/study";
+import { useTransientEscape } from "../hooks/useModalEscape";
+import type { ExamTarget } from "../types/study";
 import type { ActiveGoalSummary, NavTab } from "./Sidebar";
 import { UniversityLogo } from "./UniversityLogo";
 
@@ -26,53 +24,33 @@ interface TopBarProps {
   examTarget: ExamTarget;
   onChangeExamTarget: (next: ExamTarget) => void;
   activeGoalSummary?: ActiveGoalSummary | null;
-  themeMode: ThemeMode;
-  onChangeThemeMode: (mode: ThemeMode) => void;
   aiEnabled: boolean;
-  searchProviderLabel?: string;
-  syncMode?: SyncMode;
-  syncLastAt?: string;
-  hasRemoteSyncUpdate?: boolean;
-  availableUpdateVersion?: string | null;
+  guideIncomplete: boolean;
+  settingsNotice?: string;
+  onOpenSettings: () => void;
   copilotOpen: boolean;
   onToggleCopilot: () => void;
   onOpenCommandPalette: () => void;
+  onOpenQuickCapture: () => void;
   onOpenBeginnerGuide: () => void;
   onOpenTargetAcquire: () => void;
   onOpenGoalUniversity: (universityId: string) => void;
   onNavigateProfile: () => void;
-  onOpenAiConfig: () => void;
-  onOpenSearchConfig: () => void;
-  onOpenBackupModal: () => void;
-  onOpenUpdateModal?: () => void;
 }
-
-const PRESET_EXAM_TARGETS: ExamTarget[] = [
-  { label: "2027 考研", date: "2026-12-19" },
-  { label: "2028 考研", date: "2027-12-18" },
-];
 
 const NAV_TAB_TITLES: Record<NavTab, string> = {
   dashboard: "备考总览",
   profile: "我的信息",
-  overview: "院校总览",
-  directory: "院校基础资料",
+  overview: "院校与择校",
+  directory: "院校与择校",
   subjects: "考试科目",
   materials: "学习资料",
   search: "资料搜索",
   bank: "刷题题库",
-  mistakes: "错题与真题",
+  mistakes: "错题与翻卡",
   schedule: "复习日程",
   retest: "复试与调剂",
 };
-
-function calcDaysLeft(targetDateStr: string): number {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const target = new Date(`${targetDateStr}T00:00:00`).getTime();
-  if (Number.isNaN(target)) return 0;
-  return Math.max(0, Math.ceil((target - today) / (1000 * 60 * 60 * 24)));
-}
 
 export function TopBar({
   activeTab,
@@ -81,37 +59,37 @@ export function TopBar({
   examTarget,
   onChangeExamTarget,
   activeGoalSummary,
-  themeMode,
-  onChangeThemeMode,
   aiEnabled,
-  searchProviderLabel,
-  syncMode = "off",
-  syncLastAt,
-  hasRemoteSyncUpdate = false,
-  availableUpdateVersion,
+  guideIncomplete,
+  settingsNotice,
+  onOpenSettings,
   copilotOpen,
   onToggleCopilot,
   onOpenCommandPalette,
+  onOpenQuickCapture,
   onOpenBeginnerGuide,
   onOpenTargetAcquire,
   onOpenGoalUniversity,
   onNavigateProfile,
-  onOpenAiConfig,
-  onOpenSearchConfig,
-  onOpenBackupModal,
-  onOpenUpdateModal,
 }: TopBarProps) {
   const [countdownPopoverOpen, setCountdownPopoverOpen] = useState(false);
-  const [draftLabel, setDraftLabel] = useState(examTarget.label);
-  const [draftDate, setDraftDate] = useState(examTarget.date);
+  const [draft, setDraft] = useState(examTarget);
+  const { label: draftLabel, date: draftDate } = draft;
+  const choices = recentExamTargets();
+  useEffect(() => {
+    setDraft({ label: examTarget.label, date: examTarget.date });
+  }, [examTarget.label, examTarget.date]);
   const popoverRef = useRef<HTMLDivElement | null>(null);
 
-  const daysLeft = calcDaysLeft(examTarget.date);
+  const daysLeft = calcDaysUntilExam(examTarget.date);
+  const countdown = daysLeft === null ? "日期无效" : `${Math.max(0, daysLeft)} 天`;
   const isMac =
     typeof navigator !== "undefined" &&
     /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
 
-  // 点击外部或按 Esc 关闭倒计时配置气泡
+  useTransientEscape(() => setCountdownPopoverOpen(false), countdownPopoverOpen);
+
+  // 点击外部关闭倒计时配置气泡
   useEffect(() => {
     if (!countdownPopoverOpen) return;
     const handlePointerDown = (e: MouseEvent) => {
@@ -119,56 +97,23 @@ export function TopBar({
         setCountdownPopoverOpen(false);
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setCountdownPopoverOpen(false);
-      }
-    };
     document.addEventListener("mousedown", handlePointerDown);
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", handlePointerDown);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
+    return () => document.removeEventListener("mousedown", handlePointerDown);
   }, [countdownPopoverOpen]);
 
   const handleTogglePreset = () => {
-    const currIdx = PRESET_EXAM_TARGETS.findIndex(
-      (p) => p.label === examTarget.label && p.date === examTarget.date,
-    );
-    const next =
-      currIdx >= 0
-        ? PRESET_EXAM_TARGETS[(currIdx + 1) % PRESET_EXAM_TARGETS.length]
-        : PRESET_EXAM_TARGETS[0];
-    onChangeExamTarget(next);
-    setDraftLabel(next.label);
-    setDraftDate(next.date);
+    setDraft((current) => cycleExamTarget(current, choices));
   };
 
   const handleSaveCustomTarget = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!draftDate) return;
+    if (!parseLocalExamDate(draftDate)) return;
     onChangeExamTarget({
-      label: draftLabel.trim() || "考研初试",
+      label: draftLabel.trim() || editExamTargetDate({ label: "", date: "" }, draftDate).label,
       date: draftDate,
     });
     setCountdownPopoverOpen(false);
   };
-
-  const handleCycleTheme = () => {
-    const order: ThemeMode[] = ["light", "dark", "system"];
-    const idx = order.indexOf(themeMode);
-    const next = order[(idx + 1) % order.length];
-    onChangeThemeMode(next);
-  };
-
-  const themeMeta =
-    themeMode === "dark"
-      ? { icon: Moon, label: "深色模式（点击切换为跟随系统）" }
-      : themeMode === "system"
-        ? { icon: Monitor, label: "跟随系统（点击切换为浅色模式）" }
-        : { icon: Sun, label: "浅色模式（点击切换为深色模式）" };
-  const ThemeIcon = themeMeta.icon;
 
   return (
     <header className="@container sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-3 backdrop-blur-sm lg:px-5">
@@ -190,7 +135,7 @@ export function TopBar({
 
         <span
           className={`shrink-0 whitespace-nowrap text-xs font-semibold text-slate-500 ${
-            sidebarCollapsed ? "hidden @[640px]:inline" : "hidden @[1140px]:inline"
+            sidebarCollapsed ? "hidden @[480px]:inline" : "hidden @[640px]:inline"
           }`}
         >
           {NAV_TAB_TITLES[activeTab]}
@@ -201,17 +146,16 @@ export function TopBar({
           <button
             type="button"
             onClick={() => {
-              setDraftLabel(examTarget.label);
-              setDraftDate(examTarget.date);
+              setDraft(examTarget);
               setCountdownPopoverOpen((v) => !v);
             }}
-            aria-label={`修改初试倒计时：距 ${examTarget.label} ${daysLeft} 天`}
+            aria-label={`修改初试倒计时：距 ${examTarget.label} ${countdown}`}
             title={`距 ${examTarget.label} 初试（${examTarget.date}），点击切换年份或自定义`}
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:brightness-105"
           >
             <CalendarClock className="h-3.5 w-3.5 shrink-0 text-indigo-100" />
             <span className="hidden @[760px]:inline">{examTarget.label}</span>
-            <span className="font-bold">{daysLeft} 天</span>
+            <span className="font-bold">{countdown}</span>
             <Edit3 className="h-3 w-3 shrink-0 text-indigo-200" />
           </button>
 
@@ -230,26 +174,39 @@ export function TopBar({
                   切换年份
                 </button>
               </div>
+              <div className="mt-2 flex flex-wrap gap-1">
+                {choices.map((choice) => (
+                  <button key={choice.date} type="button" aria-pressed={draftLabel === choice.label}
+                    onClick={() => setDraft(choice)}
+                    className="rounded-full border border-indigo-200 px-2 py-1 text-[11px] text-indigo-700 aria-pressed:bg-indigo-100">
+                    {choice.label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-2 text-[11px] text-slate-500">届次日期为规划默认，可按官方公告调整。</p>
               <form onSubmit={handleSaveCustomTarget} className="mt-3 space-y-2">
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  <label htmlFor="exam-target-label" className="mb-1 block text-[11px] font-medium text-slate-600">
                     年份 / 标签
                   </label>
                   <input
+                    id="exam-target-label"
                     value={draftLabel}
-                    onChange={(e) => setDraftLabel(e.target.value)}
+                    onChange={(e) => setDraft(editExamTargetLabel(draft, e.target.value))}
                     placeholder="如 2028 考研"
                     className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-600">
+                  <label htmlFor="exam-target-date" className="mb-1 block text-[11px] font-medium text-slate-600">
                     初试第一天日期
                   </label>
                   <input
+                    id="exam-target-date"
                     type="date"
+                    required
                     value={draftDate}
-                    onChange={(e) => setDraftDate(e.target.value)}
+                    onChange={(e) => setDraft(editExamTargetDate(draft, e.target.value))}
                     className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
@@ -319,8 +276,13 @@ export function TopBar({
         )}
       </div>
 
-      {/* 右侧：全局搜索 + 主题切换 + 新手村 + AI设置 + 搜索API + 云同步 + AI副驾 */}
+      {/* 全局操作 */}
       <div className="flex shrink-0 items-center gap-1.5">
+        <button type="button" onClick={onOpenQuickCapture} aria-label="快速记录错题或背诵卡"
+          aria-keyshortcuts="Control+Shift+M Meta+Shift+M" title="快速记录（Ctrl / ⌘ + Shift + M）"
+          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2 text-xs text-slate-600 hover:bg-white">
+          <PenLine size={15} /><span className="hidden @[1120px]:inline">快记</span>
+        </button>
         <button
           type="button"
           onClick={onOpenCommandPalette}
@@ -335,16 +297,7 @@ export function TopBar({
           </kbd>
         </button>
 
-        <button
-          type="button"
-          onClick={handleCycleTheme}
-          aria-label={themeMeta.label}
-          title={themeMeta.label}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200/90 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-indigo-600"
-        >
-          <ThemeIcon className="h-4 w-4" />
-        </button>
-
+        {guideIncomplete && (
         <button
           type="button"
           onClick={onOpenBeginnerGuide}
@@ -355,76 +308,19 @@ export function TopBar({
           <HelpCircle className="h-3.5 w-3.5 shrink-0" />
           <span className="hidden @[700px]:inline">新手村</span>
         </button>
-
-        <button
-          type="button"
-          onClick={onOpenAiConfig}
-          aria-label="打开 AI 服务设置"
-          title={aiEnabled ? "AI 服务：已接入外部模型" : "AI 服务：内置离线智能引擎"}
-          className="relative inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 @[1180px]:px-2.5"
-        >
-          <Bot className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-          <span className="hidden @[1180px]:inline">AI 设置</span>
-          <span
-            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-              aiEnabled ? "bg-emerald-500" : "bg-slate-300"
-            }`}
-          />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenSearchConfig}
-          aria-label="打开搜索引擎 API 设置"
-          title={`搜索引擎 API：${searchProviderLabel || "免 Key 开源"}`}
-          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 @[1180px]:px-2.5"
-        >
-          <Settings2 className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-          <span className="hidden @[1180px]:inline">搜索 API</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenBackupModal}
-          aria-label="打开云同步与数据备份中心"
-          title={
-            hasRemoteSyncUpdate
-              ? "检测到云端有较新备份，点击查看同步"
-              : syncMode === "webdav"
-                ? `已开启 WebDAV 同步${syncLastAt ? ` · 上次 ${new Date(syncLastAt).toLocaleString("zh-CN")}` : ""}`
-                : syncMode === "folder"
-                  ? `已开启云盘目录同步${syncLastAt ? ` · 上次 ${new Date(syncLastAt).toLocaleString("zh-CN")}` : ""}`
-                  : "配置 WebDAV / 云盘目录同步或导入导出 JSON 备份"
-          }
-          className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-slate-200/90 bg-white px-2 text-xs font-medium text-slate-700 transition hover:bg-slate-50 @[1180px]:px-2.5"
-        >
-          <Cloud className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-          <span className="hidden @[1180px]:inline">云同步</span>
-          {hasRemoteSyncUpdate ? (
-            <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-bold text-amber-700">
-              更新
-            </span>
-          ) : (
-            <span
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                syncMode !== "off" ? "bg-emerald-500" : "bg-slate-300"
-              }`}
-            />
-          )}
-        </button>
-
-        {availableUpdateVersion && onOpenUpdateModal && (
-          <button
-            type="button"
-            onClick={onOpenUpdateModal}
-            aria-label={`发现新版本 v${availableUpdateVersion}，点击更新`}
-            title={`发现新版本 v${availableUpdateVersion}，点击查看更新日志并一键重启安装`}
-            className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 px-2.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100"
-          >
-            <ArrowUpCircle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-            <span>更新 v{availableUpdateVersion}</span>
-          </button>
         )}
+        <button
+          type="button"
+          data-settings-trigger
+          onClick={onOpenSettings}
+          aria-label={settingsNotice ? `设置，${settingsNotice}` : "设置"}
+          title={settingsNotice || "设置"}
+          className="relative inline-flex h-8 items-center gap-1 rounded-xl border border-slate-200 bg-white px-2 text-xs text-slate-700 hover:bg-slate-50"
+        >
+          <Settings2 className="h-4 w-4" />
+          <span className="hidden @[700px]:inline">设置</span>
+          {settingsNotice && <span aria-hidden="true" className="absolute right-0.5 top-0.5 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white" />}
+        </button>
 
         <button
           type="button"

@@ -34,45 +34,6 @@ export interface DisciplineCategory {
   shortDesc: string;
 }
 
-export interface NationalPortalLink {
-  id: string;
-  title: string;
-  subtitle: string;
-  url: string;
-  badge: string;
-}
-
-export const NATIONAL_EXAM_PORTALS: NationalPortalLink[] = [
-  {
-    id: "chsi-home",
-    title: "中国研究生招生信息网（研招网）",
-    subtitle: "报名入口、国家线、招考政策与权威资讯发布平台",
-    url: "https://yz.chsi.com.cn/",
-    badge: "官方总站",
-  },
-  {
-    id: "chsi-zsml",
-    title: "研招网 · 硕士专业目录查询",
-    subtitle: "按省市、院校、学科门类核验当年最新招生专业及初试科目",
-    url: "https://yz.chsi.com.cn/zsml/",
-    badge: "科目核验",
-  },
-  {
-    id: "chsi-zyk",
-    title: "研招网 · 全国硕士专业库",
-    subtitle: "官方学科专业代码、培养院校列表与专业介绍总览",
-    url: "https://yz.chsi.com.cn/zyk/",
-    badge: "专业代码库",
-  },
-  {
-    id: "neea-home",
-    title: "中国教育考试院（考研统考大纲）",
-    subtitle: "全国统考公共课与 408/311/312/306 等统一命题考试公告",
-    url: "https://www.neea.edu.cn/",
-    badge: "考试院",
-  },
-];
-
 export const DISCIPLINE_CATEGORIES: DisciplineCategory[] = [
   { code: "01", name: "哲学", shortDesc: "马哲、中哲、外哲、伦理与逻辑等基础理论" },
   { code: "02", name: "经济学", shortDesc: "理论/应用经济及 431 金融、432 统计等热门专硕" },

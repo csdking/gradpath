@@ -1,3 +1,5 @@
+import { calcDaysUntilExam, parseLocalExamDate } from "./examMilestones";
+import { errorMessage, redactCredentialText, redactStreamingCredentialText } from "./errorMessage";
 import { getTodayStr } from "../db/studySeed";
 import type { QuestionBankPack } from "../types/questionBank";
 import {
@@ -7,18 +9,17 @@ import {
   type StudyState,
   type SubjectCategory,
 } from "../types/study";
-import { callAiJson, isAiReady } from "./aiClient";
+import { streamChatCompletion } from "./aiClient";
+import { isAiReady } from "./aiConfig";
 import {
   generateBankFromMaterial,
   parseImportedBankJson,
 } from "./questionBankGenerator";
-import {
-  executeResourceSearch,
-  fetchResourcePageText,
-  getSearchPreset,
-  type SearchResourceResult,
-} from "./resourceSearch";
+import type { SearchResourceResult } from "./resourceSearch";
+import { fetchResourcePageText } from "./resourcePageText";
+import { getSearchPreset } from "./searchConfig";
 import type { NavTab } from "../components/Sidebar";
+
 
 export type CopilotActionType =
   | { kind: "tab"; tab: NavTab; label: string }
@@ -44,6 +45,7 @@ export type CopilotActionType =
 export interface CopilotTurnResult {
   reply: string;
   actions: CopilotActionType[];
+  interrupted?: boolean;
   searchResults?: SearchResourceResult[];
   searchQueryUsed?: string;
   draftBank?: QuestionBankPack;
@@ -52,16 +54,16 @@ export interface CopilotTurnResult {
 
 const APP_CAPABILITY_GUIDE = `你是「研路 GradPath」桌面端考研助手的内置 AI 副驾。请用简洁、友好、专业的简体中文回答。
 软件现有功能模块与入口：
-1. 考研新手村（弹窗）：5分钟扫盲（学硕/专硕、A/B区、500分结构）、全年9大官方时间节点一键导入日程、5步实操路线。
+1. 顶栏「设置 → 新手指南」：5分钟扫盲（学硕/专硕、A/B区、500分结构）、全年9大官方时间节点一键导入日程、5步实操路线。
 2. 我的信息（profile）：填写本科背景、英语/数学基础、区域与预算偏好，生成冲/稳/保三梯队择校方案。
-3. 院校总览（overview）& 院校基础资料（directory）：管理目标院校/专业/分数线对比，查询全国178+高校官网、5位院校代码与14大学科专业代码。
-4. 考试科目（subjects）& 学习资料（materials）：同步目标考纲，导入PDF/讲义并智能切片。
+3. 院校与择校：在「我的志愿池」（overview）管理目标及分数线，在「全国院校与专业库」（directory）查高校官网、院校代码和专业代码。
+4. 考试科目（subjects）：同步目标考纲，在「套卷与模考台账」管理成绩。学习资料（materials）：导入书单、管理 PDF 和讲义。
 5. 资料搜索（search）：支持 GitHub 免Key开源库、博查、Tavily、Serper、Brave、SearXNG 全网搜真题大纲。
-6. 刷题题库（bank）：支持专项刷题、限时模考（倒计时/答题卡/批量导错题）、以及「智能组卷（跨年真题拼卷 / AI仿写 / 直接导出A4笔试PDF）」。
-7. 错题与真题（mistakes）：艾宾浩斯到期复习、沉浸翻卡背诵（Space翻面/123评级）、真题模考分数台账。
+6. 刷题题库（bank）：支持专项刷题、限时模考（倒计时/答题卡/批量导错题）、以及「制题与组卷中心」（资料生题、跨年真题拼卷、AI 仿写组卷和 A4 PDF 导出）。
+7. 错题本（侧栏「错题与翻卡」，mistakes）：艾宾浩斯到期复习和沉浸翻卡（Space 翻面、123 评级）。
 8. 复习日程（schedule）：倒推备考阶段周规划、每日时间块、番茄钟与离线白噪音自习室（雨声/图书馆/棕噪/微风）。
 9. 复试与调剂（retest）：初试查分诊断、A/B区参考国家线对比、复试材料清单、联系导师邮件/英文自我介绍模板、B区调剂选校。
-10. 云同步与备份（backup）：支持坚果云/AList/NAS 等 WebDAV 同步及本地同步盘文件夹（OneDrive/iCloud）防冲突自动同步。`;
+10. 顶栏「设置 → 备份与同步」（backup）：支持坚果云/AList/NAS 等 WebDAV 同步及本地同步盘文件夹（OneDrive/iCloud）防冲突自动同步。`;
 
 interface LocalRule {
   keywords: string[];
@@ -73,40 +75,40 @@ const LOCAL_FEATURE_RULES: LocalRule[] = [
   {
     keywords: ["新手", "零基础", "怎么用", "从哪开始", "不会", "入门", "流程", "路线"],
     reply:
-      "如果你刚开始准备考研，建议先打开「考研新手村 · 路线图」花 5 分钟看懂学硕/专硕、A/B 区与全年 9 大报名时间节点；接着去「我的信息」填写个人背景生成冲/稳/保院校梯队，确定目标后系统会自动同步科目和每日计划。",
+      "如果你刚开始准备考研，建议先打开「设置 → 新手指南」花 5 分钟看懂学硕/专硕、A/B 区与全年 9 大报名时间节点；接着去「我的信息」填写个人背景生成冲/稳/保院校梯队，确定目标后系统会自动同步科目和每日计划。",
     actions: [
-      { kind: "modal", modal: "guide", label: "打开考研新手村" },
+      { kind: "modal", modal: "guide", label: "打开设置 · 新手指南" },
       { kind: "tab", tab: "profile", label: "去填写我的信息" },
     ],
   },
   {
     keywords: ["组卷", "拼卷", "导出pdf", "pdf", "模拟卷", "试卷", "仿写"],
     reply:
-      "在「刷题题库」切换到第 2 个页签「智能组卷（拼卷 / AI 仿写）」，你可以批量上传 1–5 份历年真题 PDF 或勾选本地题库，选择跨年均衡拼卷或 AI 分析规律仿写整卷，组好后点击「导出 A4 笔试 PDF」即可直接下载排版好的 .pdf 文件。",
-    actions: [{ kind: "tab", tab: "bank", label: "前往刷题与智能组卷" }],
+      "打开「刷题题库 → 制题与组卷中心 → 跨年真题拼卷 / AI 仿写组卷」，你可以批量上传 1–5 份历年真题 PDF 或勾选本地题库，选择跨年均衡拼卷或 AI 分析规律仿写整卷，组好后点击「导出 A4 笔试 PDF」即可直接下载排版好的 .pdf 文件。",
+    actions: [{ kind: "bank_compose", label: "进入制题与组卷中心" }],
   },
   {
     keywords: ["模考", "倒计时", "限时", "考试"],
     reply:
-      "进入「刷题题库」后，在任意题包卡片上点击「限时模考」，即可设置时长并开启倒计时、标星待查答题卡、自动交卷诊断，还能把错题一键批量导入错题本、成绩同步计入模考台账。",
+      "进入「刷题题库」后，在任意题包卡片上点击「限时模考」，即可设置时长并开启倒计时、标星待查答题卡、自动交卷诊断，还能把错题一键批量导入错题本、成绩同步计入「考试科目 → 套卷与模考台账」。",
     actions: [{ kind: "tab", tab: "bank", label: "去题库开启限时模考" }],
   },
   {
     keywords: ["同步", "webdav", "坚果云", "alist", "nas", "云盘", "备份", "多设备"],
     reply:
-      "在左下角点击「云同步与备份」，支持 2 种免费方案：1) WebDAV（内置坚果云 3 步应用密码引导、AList、私有 NAS、Koofr）；2) 本地同步盘文件夹（OneDrive / iCloud / 坚果云同步盘）。已自动脱敏 API Key，并支持冲突检测与本地回滚快照。",
-    actions: [{ kind: "modal", modal: "backup", label: "打开云同步与备份" }],
+      "打开顶栏「设置 → 备份与同步」，支持 2 种免费方案：1) WebDAV（内置坚果云 3 步应用密码引导、AList、私有 NAS、Koofr）；2) 本地同步盘文件夹（OneDrive / iCloud / 坚果云同步盘）。同步数据排除 API Key 和 WebDAV 密码，并支持冲突检测与本地回滚快照。",
+    actions: [{ kind: "modal", modal: "backup", label: "打开设置 · 备份与同步" }],
   },
   {
     keywords: ["错题", "翻卡", "背诵", "艾宾浩斯", "记忆"],
     reply:
-      "进入「错题与真题」页签即可开启「沉浸翻卡背诵」，支持键盘 Space 翻面、按 1（没记住）/ 2（模糊）/ 3（已掌握）自动计算艾宾浩斯下次复习时间。",
-    actions: [{ kind: "tab", tab: "mistakes", label: "前往错题翻卡本" }],
+      "在侧栏「错题与翻卡」打开错题本，即可开启「沉浸翻卡背诵」，支持键盘 Space 翻面、按 1（没记住）/ 2（模糊）/ 3（已掌握）自动计算艾宾浩斯下次复习时间。",
+    actions: [{ kind: "tab", tab: "mistakes", label: "前往错题本" }],
   },
   {
     keywords: ["白噪音", "番茄", "日程", "周规划", "计划", "倒推"],
     reply:
-      "在「复习日程」页面可以一键按距初试天数自动生成当前阶段（基础/强化/真题/冲刺）的本周任务；右侧与左下角联动番茄钟，并内置纯本地合成的雨声/图书馆/棕噪/微风白噪音自习室。",
+      "在「复习日程」页面可以一键按距初试天数自动生成当前阶段（基础/强化/真题/冲刺）的本周任务；页面右侧与侧栏联动番茄钟，并内置纯本地合成的雨声/图书馆/棕噪/微风白噪音自习室。",
     actions: [{ kind: "tab", tab: "schedule", label: "前往复习日程" }],
   },
   {
@@ -118,7 +120,7 @@ const LOCAL_FEATURE_RULES: LocalRule[] = [
   {
     keywords: ["择校", "院校", "专业代码", "官网", "校徽", "分数线"],
     reply:
-      "你可以在「我的信息」通过个人资历智能匹配冲/稳/保院校；也可以在「院校基础资料」直接查全国高校官网、5 位院校代码和 14 大学科门类考研专业代码。",
+      "你可以在「我的信息」通过个人资历智能匹配冲/稳/保院校；也可以在「院校与择校 → 全国院校与专业库」查询全国高校官网、5 位院校代码和 14 大学科门类考研专业代码。",
     actions: [
       { kind: "tab", tab: "profile", label: "我的信息智能择校" },
       { kind: "tab", tab: "directory", label: "查院校与专业代码" },
@@ -127,10 +129,10 @@ const LOCAL_FEATURE_RULES: LocalRule[] = [
   {
     keywords: ["ai", "deepseek", "ollama", "api", "模型", "密钥", "搜索设置"],
     reply:
-      "点击左下角「AI 设置」可配置 DeepSeek、通义千问、Kimi 或本地 Ollama 模型；点击「搜索 API」可切换免 Key 的 GitHub 开源库，或配置博查、Tavily、Serper 等全网搜索引擎。",
+      "在顶栏「设置 → AI 服务」可配置 DeepSeek、通义千问、Kimi 或本地 Ollama 模型；在「设置 → 搜索」可切换免 Key 的 GitHub 开源库，或配置博查、Tavily、Serper 等全网搜索引擎。",
     actions: [
-      { kind: "modal", modal: "ai_config", label: "打开 AI 设置" },
-      { kind: "modal", modal: "search_config", label: "打开搜索 API 设置" },
+      { kind: "modal", modal: "ai_config", label: "打开设置 · AI 服务" },
+      { kind: "modal", modal: "search_config", label: "打开设置 · 搜索" },
     ],
   },
 ];
@@ -200,15 +202,43 @@ function buildEffectiveSearchConfig(config: SearchConfig): {
   };
 }
 
-function buildStudyDiagnosticContext(studyState: StudyState) {
-  const today = getTodayStr();
+export const MAX_COPILOT_STUDY_CONTEXT = 1_000;
+const clip = (text: string, max: number) => {
+  const compact = text.replace(/\s+/g, " ").trim();
+  return compact.length > max ? `${compact.slice(0, max - 1)}…` : compact;
+};
+
+function buildCopilotWeaknessSummary(studyState: StudyState): string {
+  const recentMistakes = studyState.mistakes.filter((mistake) => mistake.mastery !== "mastered")
+    .sort((a, b) => (b.updatedAt || b.createdAt || "").localeCompare(a.updatedAt || a.createdAt || ""));
+  const weakness = studyState.subjects.map((subject) => ({
+    name: subject.name,
+    remaining: subject.topics.filter((topic) => topic.status !== "mastered").length,
+    total: subject.topics.length,
+    mistakes: recentMistakes.filter((mistake) => mistake.subjectCategory === subject.category).length,
+  })).filter((subject) => subject.remaining || subject.mistakes)
+    .sort((a, b) => b.mistakes - a.mistakes || b.remaining / (b.total || 1) - a.remaining / (a.total || 1))
+    .slice(0, 4);
+  const lines = weakness.length
+    ? [`薄弱科目：${weakness.map((subject) =>
+      `${clip(subject.name, 30)}（未掌握知识点 ${subject.remaining}/${subject.total}，未攻克错题 ${subject.mistakes}）`,
+    ).join("；")}`]
+    : [];
+  for (const mistake of recentMistakes.slice(0, 5)) {
+    const reason = mistake.reasonTags.join("、") || mistake.chapter || "未标注";
+    lines.push(`- ${mistake.subjectCategory} · ${clip(mistake.chapter || "未分类知识点", 32)} · ${clip(reason, 38)}：${clip(mistake.question, 110)}`);
+  }
+  return redactCredentialText(lines.join("\n")).slice(0, MAX_COPILOT_STUDY_CONTEXT);
+}
+
+export function buildStudyDiagnosticContext(studyState: StudyState, today = getTodayStr()) {
   const dueMistakes = studyState.mistakes.filter(
     (m) => m.mastery !== "mastered" && m.nextReviewDate <= today,
   );
   const pendingTodayTasks = studyState.tasks.filter(
     (t) => !t.completed && t.date <= today,
   );
-  const pendingBlocks = studyState.dailyBlocks.filter((b) => !b.completed);
+  const pendingBlocks = studyState.dailyBlocks.filter((b) => b.date === today && !b.completed);
   const retestDone = studyState.retestPrep.checklist.filter((c) => c.done).length;
   const retestTotal = studyState.retestPrep.checklist.length;
 
@@ -218,17 +248,15 @@ function buildStudyDiagnosticContext(studyState: StudyState) {
   })).sort((a, b) => b.count - a.count);
   const topReason = reasonCounts[0]?.count > 0 ? reasonCounts[0] : null;
 
-  const targetDateMs = new Date(`${studyState.examTarget.date}T00:00:00`).getTime();
-  const todayMs = new Date(`${today}T00:00:00`).getTime();
-  const daysLeft = Number.isNaN(targetDateMs)
-    ? 0
-    : Math.max(0, Math.ceil((targetDateMs - todayMs) / (1000 * 60 * 60 * 24)));
+  const localToday = parseLocalExamDate(today);
+  const daysLeft = localToday && calcDaysUntilExam(studyState.examTarget.date, localToday);
+  const countdown = daysLeft === null ? "待设有效日期" : `${Math.max(0, daysLeft)} 天`;
 
   const lines: string[] = [];
   if (!studyState.activeGoal) {
     lines.push("1) 尚未设定主目标院校：建议先完成「我的信息」智能择校或直接设定意向院校，系统才会同步你的专属考纲。");
   } else {
-    lines.push(`1) 距「${studyState.examTarget.label}」初试还有 ${daysLeft} 天，主目标已锁定。`);
+    lines.push(`1) 距「${studyState.examTarget.label}」初试倒计时：${countdown}，主目标已锁定。`);
   }
 
   if (dueMistakes.length > 0) {
@@ -265,10 +293,10 @@ function buildStudyDiagnosticContext(studyState: StudyState) {
       estimatedMinutes: Math.min(60, Math.max(20, dueMistakes.length * 5)),
       label: `一键加入今日待办：复盘 ${dueMistakes.length} 道到期错题`,
     });
-    actions.push({ kind: "tab", tab: "mistakes", label: "前往错题翻卡本" });
+    actions.push({ kind: "tab", tab: "mistakes", label: "前往错题本" });
   } else if (!studyState.activeGoal) {
     actions.push({ kind: "tab", tab: "profile", label: "去填写我的信息" });
-    actions.push({ kind: "modal", modal: "guide", label: "打开考研新手村" });
+    actions.push({ kind: "modal", modal: "guide", label: "打开设置 · 新手指南" });
   } else {
     actions.push({
       kind: "add_task",
@@ -280,9 +308,11 @@ function buildStudyDiagnosticContext(studyState: StudyState) {
     actions.push({ kind: "tab", tab: "schedule", label: "前往复习日程" });
   }
 
+  const weaknessSummary = buildCopilotWeaknessSummary(studyState);
   return {
-    summaryText: `主目标=${studyState.activeGoal ? "已设定" : "未设定"}，距初试=${daysLeft}天，到期错题=${dueMistakes.length}道${topReason ? `（最高频错因:${topReason.tag}）` : ""}，今日剩余待办=${pendingTodayTasks.length}项，剩余时间块=${pendingBlocks.length}个，复试清单=${retestDone}/${retestTotal}`,
-    diagnosticReply: `结合你的实时备考数据，今日建议按以下优先级推进：\n${lines.join("\n")}`,
+    weaknessSummary,
+    summaryText: `主目标=${studyState.activeGoal ? "已设定" : "未设定"}，距初试=${countdown}，到期错题=${dueMistakes.length}道${topReason ? `（最高频错因:${topReason.tag}）` : ""}，今日剩余待办=${pendingTodayTasks.length}项，剩余时间块=${pendingBlocks.length}个，复试清单=${retestDone}/${retestTotal}`,
+    diagnosticReply: `结合你的实时备考数据，今日建议按以下优先级推进：\n${lines.join("\n")}${weaknessSummary ? `\n\n${weaknessSummary}` : ""}`,
     recommendedActions: actions,
   };
 }
@@ -310,19 +340,102 @@ function shouldRunPersonalDiagnostic(prompt: string): boolean {
   );
 }
 
+const TAB_LABELS: Record<NavTab, string> = {
+  dashboard: "备考总览", profile: "我的信息择校", overview: "我的志愿池", directory: "全国院校与专业库",
+  subjects: "考试科目", materials: "学习资料", search: "资料搜索", bank: "刷题题库",
+  mistakes: "错题本", schedule: "复习日程", retest: "复试与调剂",
+};
+const MODAL_LABELS = {
+  guide: "打开设置 · 新手指南", target: "设定意向院校", ai_config: "打开设置 · AI 服务",
+  search_config: "打开设置 · 搜索", backup: "打开设置 · 备份与同步",
+};
+const ACTION_FENCE = "```gradpath-actions";
+const CLOSED_ACTION_BLOCK = /^```gradpath-actions[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*(?:\r?\n|$)/;
+
+function actionFenceStart(text: string) {
+  // A dedicated fence is metadata only when it starts its own line.
+  if (text.startsWith(ACTION_FENCE)) return 0;
+  const match = text.lastIndexOf("\n" + ACTION_FENCE);
+  return match === -1 ? -1 : match + 1;
+}
+
+function pendingActionFenceStart(text: string, start: number) {
+  const lineStart = text.lastIndexOf("\n") + 1;
+  if (start >= 0) {
+    const closed = CLOSED_ACTION_BLOCK.exec(text.slice(start));
+    if (!closed) return start;
+    if (lineStart < start + closed[0].length) return -1;
+  }
+  const tail = text.slice(lineStart).replace(/\r$/, "");
+  return tail && ACTION_FENCE.startsWith(tail) ? lineStart : -1;
+}
+
+export function previewCopilotReply(text: string, secrets: string[]): string {
+  const start = actionFenceStart(text);
+  const fence = start >= 0 ? start : pendingActionFenceStart(text, start);
+  return redactStreamingCredentialText(fence >= 0 ? text.slice(0, fence) : text, secrets);
+}
+
+export function parseCopilotReply(text: string, secrets: string[], truncated = false): Pick<CopilotTurnResult, "reply" | "actions" | "searchQueryUsed"> {
+  const redact = (value: string) => truncated
+    ? redactStreamingCredentialText(value, secrets, 4) : redactCredentialText(value, secrets);
+  const start = actionFenceStart(text);
+  const pending = truncated ? pendingActionFenceStart(text, start) : -1;
+  const unchanged = { reply: redact(pending >= 0 ? text.slice(0, pending).trimEnd() : text), actions: [] };
+  if (pending >= 0) return unchanged;
+  if (start < 0) return unchanged;
+  const fence = CLOSED_ACTION_BLOCK.exec(text.slice(start));
+  if (!fence || text.slice(start + fence[0].length).trim()) return unchanged;
+  let metadata: unknown;
+  try {
+    metadata = JSON.parse(fence[1]);
+  } catch {
+    return unchanged;
+  }
+  if (!metadata || typeof metadata !== "object" || Array.isArray(metadata)) return unchanged;
+  const info = metadata as Record<string, unknown>;
+  const actions: CopilotActionType[] = [];
+  const tabs = info.recommendedTabs;
+  if (Array.isArray(tabs)) {
+    for (const tab of [...new Set(tabs)].filter((value): value is NavTab =>
+      typeof value === "string" && Object.prototype.hasOwnProperty.call(TAB_LABELS, value)).slice(0, 2)) {
+      actions.push({ kind: "tab", tab, label: TAB_LABELS[tab] });
+    }
+  }
+  const modals = info.recommendedModals;
+  if (Array.isArray(modals)) {
+    const modal = modals.find((value): value is keyof typeof MODAL_LABELS =>
+      typeof value === "string" && Object.prototype.hasOwnProperty.call(MODAL_LABELS, value));
+    if (modal) actions.push({ kind: "modal", modal, label: MODAL_LABELS[modal] });
+  }
+  const suggested = info.suggestSearchQuery;
+  const safeQuery = typeof suggested === "string" ? redactCredentialText(suggested.trim(), secrets) : "";
+  return {
+    reply: redact(text.slice(0, start).trimEnd()),
+    actions,
+    searchQueryUsed: safeQuery && safeQuery.length <= 160 && !safeQuery.includes("[已隐藏]") ? safeQuery : undefined,
+  };
+}
+
 export async function runCopilotTurn(params: {
   userInput: string;
   history: Array<{ role: "user" | "assistant"; content: string }>;
   studyState: StudyState;
   aiConfig: AiConfig;
   searchConfig: SearchConfig;
+  includeStudyDetails?: boolean;
+  signal?: AbortSignal;
+  onDelta?: (safeText: string, finalize: () => string) => void;
 }): Promise<CopilotTurnResult> {
   const { userInput, history, studyState, aiConfig, searchConfig } = params;
-  const trimmed = userInput.trim();
+  const rawInput = userInput.trim();
+  const secrets = [aiConfig.apiKey, searchConfig.apiKey];
+  const trimmed = redactCredentialText(rawInput, secrets);
+  params.signal?.throwIfAborted();
 
   // 1. 直接粘贴了标准题库 JSON 或大段题目文本 → 直接解析成预览题包
-  if (looksLikePastedQuestions(trimmed)) {
-    const jsonAttempt = parseImportedBankJson(trimmed);
+  if (looksLikePastedQuestions(rawInput)) {
+    const jsonAttempt = parseImportedBankJson(rawInput);
     if (jsonAttempt.packs.length > 0) {
       const firstPack = jsonAttempt.packs[0];
       return {
@@ -347,7 +460,7 @@ export async function runCopilotTurn(params: {
       aiConfig,
       preferAi: isAiReady(aiConfig),
       extractMode: "parse_existing_questions",
-    });
+    }, params.signal);
     return {
       reply: `已从你粘贴的文本中提取/整理出 ${gen.pack.questions.length} 道「${cat}」题目（${gen.statsSummary}），点击下方按钮即可一键加入题库！`,
       actions: [{ kind: "tab", tab: "bank", label: "前往刷题题库" }],
@@ -361,13 +474,14 @@ export async function runCopilotTurn(params: {
     const subjectQuery = extractSearchKeywords(trimmed);
     const { cfg, fallbackToGithub } = buildEffectiveSearchConfig(searchConfig);
     try {
+      const { executeResourceSearch } = await import("./resourceSearch");
       let res = await executeResourceSearch(cfg, {
         subject: subjectQuery,
         category: "open_bank",
         yearRange: "5y",
         preferPdf: false,
         onlyTrusted: false,
-      });
+      }, params.signal);
 
       // 多词检索为 0 条时，自动用第一个核心词放宽重搜（如 "408 数据结构" -> "408"）
       if (res.results.length === 0 && subjectQuery.includes(" ")) {
@@ -379,7 +493,7 @@ export async function runCopilotTurn(params: {
             yearRange: "5y",
             preferPdf: false,
             onlyTrusted: false,
-          });
+          }, params.signal);
         }
       }
 
@@ -407,8 +521,9 @@ export async function runCopilotTurn(params: {
         sourceBadge: "web_search",
       };
     } catch (err) {
+      params.signal?.throwIfAborted();
       return {
-        reply: `外部搜索暂时受限：${err instanceof Error ? err.message : String(err)}。你也可以直接在对话框粘贴外部题目文本或标准题库 JSON，我同样可以帮你一键建库！`,
+        reply: `${errorMessage("外部搜索暂时受限", err)}。你也可以直接在对话框粘贴外部题目文本或标准题库 JSON，我同样可以帮你一键建库！`,
         actions: [
           { kind: "modal", modal: "search_config", label: "检查搜索 API 配置" },
           { kind: "tab", tab: "bank", label: "手动导入题库" },
@@ -442,72 +557,41 @@ export async function runCopilotTurn(params: {
 
   // 3. 若配置了外部大模型，走 AI 智能对话路由
   if (isAiReady(aiConfig)) {
-    const recentHistory = history
+    const recentHistory = redactCredentialText(history
       .slice(-6)
-      .map((m) => `${m.role === "user" ? "用户" : "助手"}: ${m.content}`)
-      .join("\n");
+      .map((m) => `${m.role === "user" ? "用户" : "助手"}: ${clip(m.content, 500)}`)
+      .join("\n"), secrets);
 
     const userStatusSummary = `当前用户实时数据：${diag.summaryText}，科目=${studyState.subjects.length}门，资料=${studyState.materials.length}份，题库=${studyState.questionBanks.length}套。`;
 
+    let raw = "";
+    let failed = false;
+    let streamFinished = false;
+    const finalize = () => parseCopilotReply(raw, secrets, !streamFinished).reply;
     try {
-      const aiReply = await callAiJson<{
-        reply: string;
-        recommendedTabs?: NavTab[];
-        recommendedModals?: Array<
-          "guide" | "target" | "ai_config" | "search_config" | "backup"
-        >;
-        suggestSearchQuery?: string;
-      }>(
+      await streamChatCompletion(
         aiConfig,
         `${APP_CAPABILITY_GUIDE}
 
-请结合用户问题与当前状态回复。
-如果你认为用户想找外部资料/题库，可以在 suggestSearchQuery 填上推荐的搜索词。
-严格返回 JSON：
-{
-  "reply": "简洁实用的中文回答（不超过220字）",
-  "recommendedTabs": ["可选，从 dashboard/profile/overview/directory/subjects/materials/search/bank/mistakes/schedule/retest 中选最多2个"],
-  "recommendedModals": ["可选，从 guide/target/ai_config/search_config/backup 中选最多1个"],
-  "suggestSearchQuery": "可选，若用户要搜外部题库或真题则填搜索词，否则留空"
-}`,
-        `${userStatusSummary}\n历史对话：\n${recentHistory}\n当前提问：${trimmed}`,
+用 Markdown 回答，可用 KaTeX 数学公式，行内用 $...$，独立公式用 $$...$$。需要推荐应用入口或搜索词时，可在末尾单独追加 fenced gradpath-actions 代码块。
+块内容是 JSON 对象，可含 recommendedTabs（最多两个上述模块 ID）、recommendedModals（guide、target、ai_config、search_config、backup 之一）和 suggestSearchQuery（仅当用户找外部题库或真题时）。正文直接输出。`,
+        redactCredentialText(`${userStatusSummary}${params.includeStudyDetails && diag.weaknessSummary ? `\n${diag.weaknessSummary}` : ""}\n历史对话：\n${recentHistory}\n当前提问：${trimmed}`, secrets),
+        {
+          signal: params.signal,
+          onContent: (part) => {
+            params.signal?.throwIfAborted();
+            raw += part;
+            params.onDelta?.(previewCopilotReply(raw, secrets), finalize);
+          },
+        },
       );
-
-      const actions: CopilotActionType[] = [];
-      const tabLabelMap: Record<NavTab, string> = {
-        dashboard: "备考总览",
-        profile: "我的信息择校",
-        overview: "院校总览",
-        directory: "院校基础资料",
-        subjects: "考试科目",
-        materials: "学习资料",
-        search: "资料搜索",
-        bank: "刷题题库",
-        mistakes: "错题翻卡本",
-        schedule: "复习日程",
-        retest: "复试与调剂",
-      };
-      const modalLabelMap: Record<
-        "guide" | "target" | "ai_config" | "search_config" | "backup",
-        string
-      > = {
-        guide: "打开考研新手村",
-        target: "设定意向院校",
-        ai_config: "打开 AI 设置",
-        search_config: "打开搜索 API 设置",
-        backup: "打开云同步与备份",
-      };
-
-      for (const t of (aiReply.recommendedTabs ?? []).slice(0, 2)) {
-        if (tabLabelMap[t]) {
-          actions.push({ kind: "tab", tab: t, label: `前往：${tabLabelMap[t]}` });
-        }
-      }
-      for (const m of (aiReply.recommendedModals ?? []).slice(0, 1)) {
-        if (modalLabelMap[m]) {
-          actions.push({ kind: "modal", modal: m, label: modalLabelMap[m] });
-        }
-      }
+      streamFinished = true;
+    } catch {
+      params.signal?.throwIfAborted();
+      if (raw) failed = true;
+    }
+    if (raw) {
+      const { reply, actions, searchQueryUsed: suggestedQuery } = parseCopilotReply(raw, secrets, failed);
       if (shouldRunPersonalDiagnostic(trimmed)) {
         const taskSuggestion = diag.recommendedActions.find(
           (a) => a.kind === "add_task",
@@ -516,31 +600,32 @@ export async function runCopilotTurn(params: {
       }
 
       let searchResults: SearchResourceResult[] | undefined;
-      if (aiReply.suggestSearchQuery && aiReply.suggestSearchQuery.trim()) {
+      if (suggestedQuery && !failed) {
         try {
           const { cfg } = buildEffectiveSearchConfig(searchConfig);
+          const { executeResourceSearch } = await import("./resourceSearch");
           const sRes = await executeResourceSearch(cfg, {
-            subject: aiReply.suggestSearchQuery.trim(),
+            subject: suggestedQuery,
             category: "open_bank",
             yearRange: "5y",
             preferPdf: false,
             onlyTrusted: false,
-          });
+          }, params.signal);
           searchResults = sRes.results.slice(0, 4);
         } catch {
           // 搜索失败不影响 AI 主回复
         }
       }
 
+      params.signal?.throwIfAborted();
       return {
-        reply: aiReply.reply || "我已收到你的问题，你可以点击下方按钮直达对应功能区。",
+        reply: reply || "模型暂未返回可显示的正文。",
+        interrupted: failed && Boolean(reply.trim()),
         actions,
         searchResults,
-        searchQueryUsed: aiReply.suggestSearchQuery?.trim() || undefined,
+        searchQueryUsed: suggestedQuery,
         sourceBadge: "ai",
       };
-    } catch {
-      // AI 调用失败时优雅降级到本地规则引擎
     }
   }
 
@@ -560,8 +645,8 @@ export async function runCopilotTurn(params: {
     reply:
       "你可以这样问我：\n1) 软件用法：如「新手怎么从零开始？」「怎么把真题拼卷导出 PDF？」「坚果云 WebDAV 怎么配？」\n2) 外部搜题：如「帮我搜 408 数据结构开源题库」或「找考研政治马原题库」\n3) 直接建库：把外部复制的多道题目或 JSON 直接粘贴发给我，即可一键导入题库。",
     actions: [
-      { kind: "modal", modal: "guide", label: "打开考研新手村" },
-      { kind: "tab", tab: "bank", label: "前往刷题与组卷" },
+      { kind: "modal", modal: "guide", label: "打开设置 · 新手指南" },
+      { kind: "bank_compose", label: "进入制题与组卷中心" },
     ],
     sourceBadge: "local_guide",
   };
@@ -571,9 +656,10 @@ export async function runCopilotTurn(params: {
 export async function importExternalResourceAsBank(params: {
   result: SearchResourceResult;
   aiConfig: AiConfig;
+  signal?: AbortSignal;
 }): Promise<{ pack: QuestionBankPack; detail: string }> {
   const { result, aiConfig } = params;
-  const fetched = await fetchResourcePageText(result.url);
+  const fetched = await fetchResourcePageText(result.url, params.signal);
   const rawText = (fetched.text || result.snippet || "").trim();
 
   if (rawText.length < 30) {
@@ -613,7 +699,7 @@ export async function importExternalResourceAsBank(params: {
     aiConfig,
     preferAi: isAiReady(aiConfig),
     extractMode: "auto",
-  });
+  }, params.signal);
 
   return {
     pack: {

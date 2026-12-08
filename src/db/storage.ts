@@ -1,34 +1,44 @@
+import type { QuestionBankPack } from "../types/questionBank";
+import { syncExamMilestones } from "../utils/examMilestones";
+import { clearMissingTaskLinks } from "../utils/scheduleTimeline";
 import { invoke } from "@tauri-apps/api/core";
 import { homeDir } from "@tauri-apps/api/path";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import Database from "@tauri-apps/plugin-sql";
 import { openPath, openUrl } from "@tauri-apps/plugin-opener";
-import type { StudyState, WorkspaceData } from "../types/study";
+import { SUBJECT_CATEGORIES, type StudyState, type WorkspaceData } from "../types/study";
+import { isSchedulePreferences } from "../utils/studyPreferences";
 import type { AdmissionStat, Major, University } from "../types/university";
-import { DEFAULT_UNIVERSITY_LOGOS, SEED_UNIVERSITIES } from "./seed";
 import {
   createDefaultUserProfile,
   createEmptyStudyState,
-  createSeedStudyState,
   getTodayStr,
+  resolveRemoteBankSources,
 } from "./studySeed";
-import { getUniversityNetworkLogoUrl } from "./universityLogos";
+import { createDebouncedSave, createSerialQueue, getChangedSerializedEntries } from "./writeQueue";
+import { isTauriRuntime } from "../utils/runtimeEnvironment";
+import {
+  CREDENTIAL_STORAGE_ERROR,
+  CredentialStorageError,
+  getCredentials,
+  hasLegacyCredentialFields,
+  migrateStudyCredentials,
+  preserveLegacyCredentials,
+  restoreLocalCredentials,
+  saveStudyCredentials,
+  stripCredentials,
+  useCredentialsForRedaction,
+} from "../utils/credentialStore";
+import { normalizeUniversityLogoUrl } from "./universityLogos";
+import { mergeMentorTracking, normalizeAdjustmentSlots } from "../utils/retestTracking";
 
-const LOCAL_STORAGE_KEY = "gradpath_v1_data";
+export const LOCAL_STORAGE_KEY = "gradpath_v1_data";
 const STUDY_STORAGE_KEY = "gradpath_v1_study_state";
 const INIT_FLAG_KEY = "universities_initialized";
 
-let sqliteWriteQueue: Promise<void> = Promise.resolve();
+const enqueueSqliteWrite = createSerialQueue();
 
-function enqueueSqliteWrite(task: () => Promise<void>): Promise<void> {
-  const next = sqliteWriteQueue.then(task, task);
-  sqliteWriteQueue = next.catch(() => {});
-  return next;
-}
-
-export function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-}
+export { isTauriRuntime };
 
 export function generateId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -157,7 +167,6 @@ async function getSqliteDb(): Promise<Database> {
   if (!dbPromise) {
     dbPromise = (async () => {
       const db = await Database.load("sqlite:gradpath.db");
-      await db.execute("PRAGMA busy_timeout = 5000;");
       await db.execute(`
         CREATE TABLE IF NOT EXISTS universities (
           id TEXT PRIMARY KEY,
@@ -228,7 +237,10 @@ async function getSqliteDb(): Promise<Database> {
         );
       `);
       return db;
-    })();
+    })().catch((error) => {
+      dbPromise = null;
+      throw error;
+    });
   }
   return dbPromise;
 }
@@ -285,112 +297,48 @@ interface SqlStatRow {
   notes: string;
 }
 
-async function replaceAllSqliteData(universities: University[]): Promise<void> {
+async function replaceAllSqliteData(
+  universities: University[],
+  seedIfUninitialized = false,
+): Promise<void> {
   return enqueueSqliteWrite(async () => {
-    const db = await getSqliteDb();
-    const now = new Date().toISOString();
-    await db.execute("DELETE FROM admission_stats");
-    await db.execute("DELETE FROM majors");
-    await db.execute("DELETE FROM universities");
-
-    for (const u of universities) {
-        await db.execute(
-          `INSERT INTO universities (
-            id, name, short_name, province, city, region_zone, tags_json,
-            target_level, badge_color, logo_url, official_url, admission_guide_url, policy_json, updated_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-          [
-            u.id,
-            u.name,
-            u.shortName,
-            u.province,
-            u.city,
-            u.regionZone,
-            JSON.stringify(u.tags),
-            u.targetLevel,
-            u.badgeColor,
-            u.logoUrl ?? "",
-            u.officialUrl,
-            u.admissionGuideUrl,
-            JSON.stringify(u.policy),
-            u.updatedAt,
-          ],
-        );
-
-        for (const m of u.majors) {
-          await db.execute(
-            `INSERT INTO majors (
-              id, university_id, college, code, name, degree_type, study_mode,
-              duration, tuition, exam_politics, exam_english, exam_math, exam_major,
-              retest_subjects, reference_books, notes
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
-            [
-              m.id,
-              u.id,
-              m.college,
-              m.code,
-              m.name,
-              m.degreeType,
-              m.studyMode,
-              m.duration,
-              m.tuition,
-              m.examPolitics,
-              m.examEnglish,
-              m.examMath,
-              m.examMajor,
-              m.retestSubjects,
-              m.referenceBooks,
-              m.notes,
-            ],
-          );
-
-          for (const s of m.stats) {
-            await db.execute(
-              `INSERT INTO admission_stats (
-                id, major_id, year, applicants, admitted, exempt_admitted, apply_admit_ratio,
-                retest_enter_count, retest_score, min_admit_score, avg_admit_score,
-                single_subject_line, notes
-              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-              [
-                s.id,
-                m.id,
-                s.year,
-                s.applicants,
-                s.admitted,
-                s.exemptAdmitted,
-                s.applyAdmitRatio,
-                s.retestEnterCount,
-                s.retestScore,
-                s.minAdmitScore,
-                s.avgAdmitScore,
-                s.singleSubjectLine,
-                s.notes,
-              ],
-            );
-          }
-        }
-      }
-
-      await db.execute(
-        `INSERT INTO app_state (key, value_json, updated_at)
-         VALUES ($1, $2, $3)
-         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
-        [INIT_FLAG_KEY, "true", now],
-      );
+    await getSqliteDb();
+    // The SQL plugin uses a pool. One native call owns the transaction connection.
+    await invoke("replace_university_data", {
+      universities: universities.map((u) => [
+        u.id, u.name, u.shortName, u.province, u.city, u.regionZone,
+        JSON.stringify(u.tags), u.targetLevel, u.badgeColor, u.logoUrl ?? "",
+        u.officialUrl, u.admissionGuideUrl, JSON.stringify(u.policy), u.updatedAt,
+      ]),
+      majors: universities.flatMap((u) => u.majors.map((m) => [
+        m.id, u.id, m.college, m.code, m.name, m.degreeType, m.studyMode,
+        m.duration, m.tuition, m.examPolitics, m.examEnglish, m.examMath,
+        m.examMajor, m.retestSubjects, m.referenceBooks, m.notes,
+      ])),
+      stats: universities.flatMap((u) => u.majors.flatMap((m) => m.stats.map((s) => [
+        s.id, m.id, s.year, s.applicants, s.admitted, s.exemptAdmitted,
+        s.applyAdmitRatio, s.retestEnterCount, s.retestScore, s.minAdmitScore,
+        s.avgAdmitScore, s.singleSubjectLine, s.notes,
+      ]))),
+      updatedAt: new Date().toISOString(),
+      seedIfUninitialized,
+    });
   });
 }
 
-async function loadFromSqlite(): Promise<University[]> {
+async function loadFromSqlite(includeSamples: boolean): Promise<University[]> {
   const db = await getSqliteDb();
   const univRows = await db.select<SqlUniversityRow[]>("SELECT * FROM universities");
   if (univRows.length === 0) {
+    if (!includeSamples) return [];
     const flagRows = await db.select<AppStateRow[]>(
       "SELECT key, value_json FROM app_state WHERE key = $1",
       [INIT_FLAG_KEY],
     );
     if (flagRows.length === 0) {
-      await replaceAllSqliteData(SEED_UNIVERSITIES);
-      return structuredClone(SEED_UNIVERSITIES);
+      const { SEED_UNIVERSITIES } = await import("./seed");
+      await replaceAllSqliteData(SEED_UNIVERSITIES, true);
+      return loadFromSqlite(includeSamples);
     }
     return [];
   }
@@ -446,60 +394,49 @@ async function loadFromSqlite(): Promise<University[]> {
     majorsByUniv.set(r.university_id, list);
   }
 
-  return univRows.map((u) => {
-    const rawLogo = (u.logo_url ?? "").trim();
-    const isLegacyLocal = rawLogo.startsWith("/logos/");
-    const networkLogo =
-      getUniversityNetworkLogoUrl(u.name) ??
-      DEFAULT_UNIVERSITY_LOGOS[u.id] ??
-      DEFAULT_UNIVERSITY_LOGOS[u.name];
-    return {
-      id: u.id,
-      name: u.name,
-      shortName: u.short_name,
-      province: u.province,
-      city: u.city,
-      regionZone: u.region_zone as University["regionZone"],
-      tags: JSON.parse(u.tags_json),
-      targetLevel: u.target_level as University["targetLevel"],
-      badgeColor: u.badge_color,
-      logoUrl: rawLogo === "" || isLegacyLocal ? networkLogo : rawLogo,
-      officialUrl: u.official_url,
-      admissionGuideUrl: u.admission_guide_url,
-      policy: JSON.parse(u.policy_json),
-      majors: majorsByUniv.get(u.id) ?? [],
-      updatedAt: u.updated_at,
-    };
-  });
+  return univRows.map((u) => ({
+    id: u.id,
+    name: u.name,
+    shortName: u.short_name,
+    province: u.province,
+    city: u.city,
+    regionZone: u.region_zone as University["regionZone"],
+    tags: JSON.parse(u.tags_json),
+    targetLevel: u.target_level as University["targetLevel"],
+    badgeColor: u.badge_color,
+    logoUrl: normalizeUniversityLogoUrl(u.name, u.logo_url, u.id),
+    officialUrl: u.official_url,
+    admissionGuideUrl: u.admission_guide_url,
+    policy: JSON.parse(u.policy_json),
+    majors: majorsByUniv.get(u.id) ?? [],
+    updatedAt: u.updated_at,
+  }));
 }
 
-function hydrateUniversityLogos(list: University[]): University[] {
+export function hydrateUniversityLogos(list: University[]): University[] {
   return list.map((u) => {
-    const rawLogo = (u.logoUrl ?? "").trim();
-    if (rawLogo !== "" && !rawLogo.startsWith("/logos/")) return u;
-    const networkLogo =
-      getUniversityNetworkLogoUrl(u.name) ??
-      DEFAULT_UNIVERSITY_LOGOS[u.id] ??
-      DEFAULT_UNIVERSITY_LOGOS[u.name];
-    return networkLogo ? { ...u, logoUrl: networkLogo } : u;
+    const logoUrl = normalizeUniversityLogoUrl(u.name, u.logoUrl, u.id);
+    return logoUrl === u.logoUrl ? u : { ...u, logoUrl };
   });
 }
 
-function loadFromLocalStorage(): University[] {
+async function loadFromLocalStorage(includeSamples: boolean): Promise<University[]> {
   try {
     const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (raw === null) {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(SEED_UNIVERSITIES));
-      return structuredClone(SEED_UNIVERSITIES);
-    }
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = raw === null ? null : JSON.parse(raw);
     if (Array.isArray(parsed)) {
       return hydrateUniversityLogos(parsed);
     }
   } catch {
     // 损坏数据回退为种子数据
   }
-  localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(SEED_UNIVERSITIES));
+  if (!includeSamples) return [];
+  const { SEED_UNIVERSITIES } = await import("./seed");
+  try {
+    saveToLocalStorage(SEED_UNIVERSITIES);
+  } catch {
+    // An empty browser workspace can use the reference catalog in memory.
+  }
   return structuredClone(SEED_UNIVERSITIES);
 }
 
@@ -507,38 +444,29 @@ function saveToLocalStorage(universities: University[]): void {
   localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(universities));
 }
 
-export async function loadUniversities(): Promise<University[]> {
+export async function loadUniversities({ includeSamples = true } = {}): Promise<University[]> {
   if (isTauriRuntime()) {
     try {
-      return await loadFromSqlite();
+      return await loadFromSqlite(includeSamples);
     } catch (err) {
       console.error("SQLite load failed, falling back to localStorage:", err);
-      return loadFromLocalStorage();
+      return loadFromLocalStorage(includeSamples);
     }
   }
-  return loadFromLocalStorage();
+  return loadFromLocalStorage(includeSamples);
 }
 
 export async function saveUniversities(universities: University[]): Promise<void> {
   if (isTauriRuntime()) {
-    try {
-      await replaceAllSqliteData(universities);
-      return;
-    } catch (err) {
-      console.error("SQLite save failed, falling back to localStorage:", err);
-    }
+    await replaceAllSqliteData(universities);
+    return;
   }
   saveToLocalStorage(universities);
 }
 
-export async function resetSeedUniversities(): Promise<University[]> {
-  const fresh = structuredClone(SEED_UNIVERSITIES);
-  await saveUniversities(fresh);
-  return fresh;
-}
-
-export function normalizeStudyState(raw: Partial<StudyState>): StudyState {
-  const fallback = createEmptyStudyState();
+export function normalizeStudyState(raw: Partial<StudyState>, seedBanks: QuestionBankPack[] = []): StudyState {
+  const fallback = createEmptyStudyState(raw.questionBanks === undefined
+    ? seedBanks : Array.isArray(raw.questionBanks) ? raw.questionBanks : []);
   const today = getTodayStr();
   const focus = raw.focusStats ?? fallback.focusStats;
   const normalizedFocus =
@@ -561,8 +489,8 @@ export function normalizeStudyState(raw: Partial<StudyState>): StudyState {
     raw.focusHistory && typeof raw.focusHistory === "object" && !Array.isArray(raw.focusHistory)
       ? { ...raw.focusHistory }
       : { ...fallback.focusHistory };
-  if (normalizedFocus.todayMinutes > 0) {
-    rawHistory[today] = Math.max(rawHistory[today] ?? 0, normalizedFocus.todayMinutes);
+  if (focus.todayDate && focus.todayMinutes > 0) {
+    rawHistory[focus.todayDate] = Math.max(rawHistory[focus.todayDate] ?? 0, focus.todayMinutes);
   }
 
   const aiConfig =
@@ -585,9 +513,18 @@ export function normalizeStudyState(raw: Partial<StudyState>): StudyState {
       ? {
           ...fallback.retestPrep,
           ...raw.retestPrep,
+          ...mergeMentorTracking(raw.retestPrep),
+          adjustmentSlots: normalizeAdjustmentSlots(raw.retestPrep.adjustmentSlots),
           checklist:
-            Array.isArray(raw.retestPrep.checklist) && raw.retestPrep.checklist.length > 0
-              ? raw.retestPrep.checklist
+            Array.isArray(raw.retestPrep.checklist)
+              ? raw.retestPrep.checklist.filter((item) => item && typeof item.id === "string" &&
+                typeof item.title === "string").map((item) => ({
+                ...item,
+                dueDate: typeof item.dueDate === "string" ? item.dueDate : undefined,
+                note: typeof item.note === "string" ? item.note : undefined,
+                linkedMilestoneId: typeof item.linkedMilestoneId === "string" ? item.linkedMilestoneId : undefined,
+                updatedAt: typeof item.updatedAt === "string" ? item.updatedAt : undefined,
+              }))
               : fallback.retestPrep.checklist,
         }
       : fallback.retestPrep;
@@ -621,15 +558,28 @@ export function normalizeStudyState(raw: Partial<StudyState>): StudyState {
       }
     : defaultProfile;
 
+  const tasks = Array.isArray(raw.tasks) ? raw.tasks : fallback.tasks;
   return {
     subjects: Array.isArray(raw.subjects) ? raw.subjects : fallback.subjects,
+    archivedExamSubjects: Array.isArray(raw.archivedExamSubjects) ? raw.archivedExamSubjects : [],
     materials: Array.isArray(raw.materials) ? raw.materials : fallback.materials,
-    tasks: Array.isArray(raw.tasks) ? raw.tasks : fallback.tasks,
-    milestones: Array.isArray(raw.milestones) ? raw.milestones : fallback.milestones,
+    tasks,
+    milestones: raw.examMilestoneDate === examTarget.date && Array.isArray(raw.milestones)
+      ? raw.milestones
+      : syncExamMilestones(examTarget, Array.isArray(raw.milestones) ? raw.milestones : fallback.milestones),
+    examMilestoneDate: examTarget.date,
     focusStats: normalizedFocus,
     examTarget,
-    dailyBlocks: Array.isArray(raw.dailyBlocks) ? raw.dailyBlocks : fallback.dailyBlocks,
+    dailyBlocks: clearMissingTaskLinks(Array.isArray(raw.dailyBlocks) ? raw.dailyBlocks : fallback.dailyBlocks, tasks),
     focusHistory: rawHistory,
+    focusMinutesBySubject: Object.fromEntries(
+      SUBJECT_CATEGORIES.flatMap((subject) => {
+        const minutes = raw.focusMinutesBySubject?.[subject];
+        return typeof minutes === "number" && Number.isFinite(minutes) && minutes > 0
+          ? [[subject, minutes]]
+          : [];
+      }),
+    ),
     aiConfig,
     activeGoal,
     mistakes: Array.isArray(raw.mistakes) ? raw.mistakes : fallback.mistakes,
@@ -646,26 +596,28 @@ export function normalizeStudyState(raw: Partial<StudyState>): StudyState {
       typeof raw.recommendationsUpdatedAt === "string"
         ? raw.recommendationsUpdatedAt
         : fallback.recommendationsUpdatedAt,
-    questionBanks:
-      Array.isArray(raw.questionBanks) && raw.questionBanks.length > 0
-        ? raw.questionBanks
-        : fallback.questionBanks,
+    questionBanks: fallback.questionBanks,
     questionAttempts:
       raw.questionAttempts &&
       typeof raw.questionAttempts === "object" &&
       !Array.isArray(raw.questionAttempts)
         ? raw.questionAttempts
         : fallback.questionAttempts,
-    remoteBankSources: Array.isArray(raw.remoteBankSources)
-      ? raw.remoteBankSources
-      : fallback.remoteBankSources,
+    remoteBankSources: resolveRemoteBankSources(raw.remoteBankSources),
     searchConfig,
     searchHistory: Array.isArray(raw.searchHistory)
       ? raw.searchHistory
       : fallback.searchHistory,
     syncConfig,
+    schedulePreferences: isSchedulePreferences(raw.schedulePreferences) ? raw.schedulePreferences : undefined,
     retestPrep,
   };
+}
+
+export function hasInlineStudyMedia(study: Pick<StudyState, "mistakes" | "questionBanks">): boolean {
+  const isInline = (source?: string) => Boolean(source && /^data:image\//i.test(source));
+  return study.mistakes.some((item) => isInline(item.imageDataUrl) || isInline(item.sourceQuestionSnapshot?.imageDataUrl)) ||
+    study.questionBanks.some((bank) => bank.questions.some((question) => isInline(question.imageDataUrl)));
 }
 
 interface AppStateRow {
@@ -673,151 +625,206 @@ interface AppStateRow {
   value_json: string;
 }
 
-async function saveStudyStateToSqlite(state: StudyState): Promise<void> {
+let savedStudyEntries = new Map<string, string>();
+
+async function writeStudyEntries(db: Database, state: StudyState, migrated = true): Promise<void> {
+  const previous: Partial<StudyState> = {};
+  if (!migrated) {
+    for (const key of ["aiConfig", "searchConfig", "syncConfig"] as const) {
+      const raw = savedStudyEntries.get(key);
+      if (!raw) continue;
+      try {
+        Object.assign(previous, { [key]: JSON.parse(raw) });
+      } catch {
+        // A malformed config record cannot supply a usable legacy credential.
+      }
+    }
+  }
+  const updated = hasInlineStudyMedia(state) ? await import("../utils/workspaceMedia").then((media) => media.externalizeStudyMedia(state)) : state;
+  const clean = migrated ? stripCredentials(updated) : preserveLegacyCredentials(updated, previous);
+  // SQLite stores each field separately. Write a null only to clear an existing preference.
+  const persisted = clean.schedulePreferences === undefined && savedStudyEntries.has("schedulePreferences")
+    ? { ...clean, schedulePreferences: null }
+    : clean;
+  const entries = getChangedSerializedEntries(persisted, savedStudyEntries);
+  if (entries.length === 0) return;
+  const now = new Date().toISOString();
+  const placeholders = entries.map((_, index) => {
+    const base = index * 3;
+    return `($${base + 1}, $${base + 2}, $${base + 3})`;
+  });
+  await db.execute(
+    `INSERT OR REPLACE INTO app_state (key, value_json, updated_at)
+     VALUES ${placeholders.join(", ")}`,
+    entries.flatMap(([key, value]) => [key, value, now]),
+  );
+  for (const [key, value] of entries) savedStudyEntries.set(key, value);
+}
+
+interface StudySave {
+  state: StudyState;
+  preserveCredentials: boolean;
+  credentialsPrepared?: boolean;
+}
+
+const retryStudySave = (error: unknown) => !(error instanceof CredentialStorageError);
+
+function saveStudyStateToSqlite({ state, preserveCredentials, credentialsPrepared }: StudySave): Promise<void> {
+  return enqueueSqliteWrite(async () => {
+    const migrated = credentialsPrepared || await saveStudyCredentials(state, preserveCredentials);
+    await writeStudyEntries(await getSqliteDb(), state, migrated);
+    if (migrated) scrubLegacyLocalCredentials();
+  });
+}
+
+const pendingStudySave = createDebouncedSave(saveStudyStateToSqlite, 500, retryStudySave);
+
+export function flushPendingStudyStateSave(): Promise<void> {
+  return isTauriRuntime() ? pendingStudySave.flush() : pendingLocalStudySave.flush();
+}
+
+function loadStudyStateFromSqlite(includeSamples: boolean): Promise<StudyState> {
   return enqueueSqliteWrite(async () => {
     const db = await getSqliteDb();
-    const now = new Date().toISOString();
-    const entries: Array<[keyof StudyState, unknown]> = [
-      ["subjects", state.subjects],
-      ["materials", state.materials],
-      ["tasks", state.tasks],
-      ["milestones", state.milestones],
-      ["focusStats", state.focusStats],
-      ["examTarget", state.examTarget],
-      ["dailyBlocks", state.dailyBlocks],
-      ["focusHistory", state.focusHistory],
-      ["aiConfig", state.aiConfig],
-      ["activeGoal", state.activeGoal],
-      ["mistakes", state.mistakes],
-      ["pastPapers", state.pastPapers],
-      ["themeMode", state.themeMode],
-      ["userProfile", state.userProfile],
-      ["recommendations", state.recommendations],
-      ["recommendationsUpdatedAt", state.recommendationsUpdatedAt],
-      ["questionBanks", state.questionBanks],
-      ["questionAttempts", state.questionAttempts],
-      ["remoteBankSources", state.remoteBankSources],
-      ["searchConfig", state.searchConfig],
-      ["searchHistory", state.searchHistory],
-      ["syncConfig", state.syncConfig],
-      ["retestPrep", state.retestPrep],
-    ];
-    const placeholders: string[] = [];
-    const params: unknown[] = [];
-    entries.forEach(([key, value], idx) => {
-      const base = idx * 3;
-      placeholders.push(`($${base + 1}, $${base + 2}, $${base + 3})`);
-      params.push(key, JSON.stringify(value), now);
-    });
-    await db.execute(
-      `INSERT INTO app_state (key, value_json, updated_at)
-       VALUES ${placeholders.join(", ")}
-       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
-      params,
+    const rows = await db.select<AppStateRow[]>(
+      "SELECT key, value_json FROM app_state WHERE key != $1",
+      [INIT_FLAG_KEY],
     );
-  });
-}
-
-async function loadStudyStateFromSqlite(): Promise<StudyState> {
-  const db = await getSqliteDb();
-  const rows = await db.select<AppStateRow[]>(
-    "SELECT key, value_json FROM app_state WHERE key != $1",
-    [INIT_FLAG_KEY],
-  );
-  if (rows.length === 0) {
-    const initial = createEmptyStudyState();
-    await saveStudyStateToSqlite(initial);
-    return initial;
-  }
-  const map = new Map<string, unknown>();
-  for (const r of rows) {
-    try {
-      map.set(r.key, JSON.parse(r.value_json));
-    } catch {
-      // 忽略单条损坏 JSON
+    const values: Array<[string, unknown]> = [];
+    const loadedEntries = new Map<string, string>();
+    for (const row of rows) {
+      try {
+        values.push([row.key, JSON.parse(row.value_json)]);
+        loadedEntries.set(row.key, row.value_json);
+      } catch {
+        // 忽略单条损坏 JSON，稍后可重新保存其默认值。
+      }
     }
-  }
-  return normalizeStudyState({
-    subjects: map.get("subjects") as StudyState["subjects"] | undefined,
-    materials: map.get("materials") as StudyState["materials"] | undefined,
-    tasks: map.get("tasks") as StudyState["tasks"] | undefined,
-    milestones: map.get("milestones") as StudyState["milestones"] | undefined,
-    focusStats: map.get("focusStats") as StudyState["focusStats"] | undefined,
-    examTarget: map.get("examTarget") as StudyState["examTarget"] | undefined,
-    dailyBlocks: map.get("dailyBlocks") as StudyState["dailyBlocks"] | undefined,
-    focusHistory: map.get("focusHistory") as StudyState["focusHistory"] | undefined,
-    aiConfig: map.get("aiConfig") as StudyState["aiConfig"] | undefined,
-    activeGoal: map.has("activeGoal")
-      ? (map.get("activeGoal") as StudyState["activeGoal"])
-      : undefined,
-    mistakes: map.get("mistakes") as StudyState["mistakes"] | undefined,
-    pastPapers: map.get("pastPapers") as StudyState["pastPapers"] | undefined,
-    themeMode: map.get("themeMode") as StudyState["themeMode"] | undefined,
-    userProfile: map.get("userProfile") as StudyState["userProfile"] | undefined,
-    recommendations: map.get("recommendations") as StudyState["recommendations"] | undefined,
-    recommendationsUpdatedAt: map.get("recommendationsUpdatedAt") as
-      | StudyState["recommendationsUpdatedAt"]
-      | undefined,
-    questionBanks: map.get("questionBanks") as StudyState["questionBanks"] | undefined,
-    questionAttempts: map.get("questionAttempts") as
-      | StudyState["questionAttempts"]
-      | undefined,
-    remoteBankSources: map.get("remoteBankSources") as
-      | StudyState["remoteBankSources"]
-      | undefined,
-    searchConfig: map.get("searchConfig") as StudyState["searchConfig"] | undefined,
-    searchHistory: map.get("searchHistory") as StudyState["searchHistory"] | undefined,
-    syncConfig: map.get("syncConfig") as StudyState["syncConfig"] | undefined,
-    retestPrep: map.get("retestPrep") as StudyState["retestPrep"] | undefined,
+    savedStudyEntries = loadedEntries;
+    const raw = Object.fromEntries(values) as Partial<StudyState>;
+    const fallback = getCredentials(readLocalStudy() ?? {});
+    const primary = getCredentials(raw);
+    const state = await recoverStudyCredentials(raw, {
+      ai: primary.ai || fallback.ai,
+      search: primary.search || fallback.search,
+      webdav: primary.webdav || fallback.webdav,
+    }, includeSamples);
+    if (!credentialLoadWarning) {
+      try {
+        if (rows.length === 0 || hasLegacyCredentialFields(raw) || raw.remoteBankSources === undefined) {
+          await writeStudyEntries(db, state);
+        }
+        scrubLegacyLocalCredentials();
+      } catch {
+        credentialLoadWarning = "旧学习记录清理失败，请检查本机存储权限后重试。";
+      }
+    }
+    return state;
   });
 }
 
-function loadStudyStateFromLocalStorage(): StudyState {
+function readLocalStudy(): Partial<StudyState> | null {
   try {
     const raw = localStorage.getItem(STUDY_STORAGE_KEY);
-    if (!raw) {
-      const initial = createEmptyStudyState();
-      localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(initial));
-      return initial;
-    }
-    const parsed = JSON.parse(raw) as Partial<StudyState>;
-    return normalizeStudyState(parsed);
+    const parsed: unknown = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
   } catch {
-    const initial = createEmptyStudyState();
-    localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(initial));
-    return initial;
+    return null;
   }
 }
 
-export async function loadStudyState(): Promise<StudyState> {
-  if (isTauriRuntime()) {
+function scrubLegacyLocalCredentials(): void {
+  const raw = readLocalStudy();
+  if (raw && hasLegacyCredentialFields(raw)) {
+    localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(stripCredentials(raw)));
+  }
+}
+
+let credentialLoadWarning: string | undefined;
+
+export function getCredentialLoadWarning(): string | undefined {
+  return credentialLoadWarning;
+}
+
+async function recoverStudyCredentials(
+  raw: Partial<StudyState>,
+  legacy: ReturnType<typeof getCredentials>,
+  includeSamples: boolean,
+): Promise<StudyState> {
+  const seedBanks = includeSamples && raw.questionBanks === undefined ? (await import("./questionBankSeed")).createSeedQuestionBanks() : [];
+  const state = normalizeStudyState(raw, seedBanks);
+  try {
+    const withCredentials = await migrateStudyCredentials(state, legacy);
+    credentialLoadWarning = undefined;
+    return withCredentials;
+  } catch (error) {
+    credentialLoadWarning = error instanceof CredentialStorageError ? error.message : CREDENTIAL_STORAGE_ERROR;
+    useCredentialsForRedaction(legacy);
+    return {
+      ...state,
+      aiConfig: { ...state.aiConfig, apiKey: legacy.ai },
+      searchConfig: { ...state.searchConfig, apiKey: legacy.search },
+      syncConfig: { ...state.syncConfig, webdavPassword: legacy.webdav },
+    };
+  }
+}
+
+async function loadStudyStateFromLocalStorage(includeSamples: boolean): Promise<StudyState> {
+  const raw = readLocalStudy();
+  const state = await recoverStudyCredentials(raw ?? {}, getCredentials(raw ?? {}), includeSamples);
+  if (!credentialLoadWarning) {
     try {
-      return await loadStudyStateFromSqlite();
-    } catch (err) {
-      console.error("SQLite study load failed, falling back to localStorage:", err);
-      return loadStudyStateFromLocalStorage();
+      if (!raw || hasLegacyCredentialFields(raw) || raw.remoteBankSources === undefined) {
+        const persisted = { ...(raw ?? state), remoteBankSources: state.remoteBankSources };
+        localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(stripCredentials(persisted)));
+      }
+    } catch {
+      credentialLoadWarning = "无法清理本机旧存储，请检查浏览器存储权限后重试。";
     }
   }
-  return loadStudyStateFromLocalStorage();
+  return state;
 }
 
-export async function saveStudyState(state: StudyState): Promise<void> {
+const enqueueLocalStudyWrite = createSerialQueue();
+function saveStudyStateToLocalStorage({ state, preserveCredentials, credentialsPrepared }: StudySave): Promise<void> {
+  return enqueueLocalStudyWrite(async () => {
+    const migrated = credentialsPrepared || await saveStudyCredentials(state, preserveCredentials);
+    const updated = hasInlineStudyMedia(state) ? await import("../utils/workspaceMedia").then((media) => media.externalizeStudyMedia(state)) : state;
+    const clean = migrated ? stripCredentials(updated) : preserveLegacyCredentials(updated, readLocalStudy() ?? {});
+    localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(clean));
+  });
+}
+
+const pendingLocalStudySave = createDebouncedSave(saveStudyStateToLocalStorage, 0, retryStudySave);
+
+export async function loadStudyState({ includeSamples = true } = {}): Promise<StudyState> {
   if (isTauriRuntime()) {
     try {
-      await saveStudyStateToSqlite(state);
-      return;
-    } catch (err) {
-      console.error("SQLite study save failed, falling back to localStorage:", err);
+      return await loadStudyStateFromSqlite(includeSamples);
+    } catch {
+      console.error("读取 SQLite 学习记录失败，尝试使用本地备用记录。");
     }
   }
-  localStorage.setItem(STUDY_STORAGE_KEY, JSON.stringify(state));
+  return enqueueLocalStudyWrite(() => loadStudyStateFromLocalStorage(includeSamples));
 }
 
-/** 重置为全新空白个人态（保留全层次参考院校库与示范题包，不预设个人档案/计划） */
-export async function resetAllWorkspaceData(): Promise<WorkspaceData> {
-  const universities = await resetSeedUniversities();
-  const study = createEmptyStudyState();
-  await saveStudyState(study);
+export async function saveStudyState(state: StudyState, preserveCredentials = false): Promise<void> {
+  if (isTauriRuntime()) {
+    return pendingStudySave.schedule({ state, preserveCredentials });
+  }
+  return pendingLocalStudySave.schedule({ state, preserveCredentials });
+}
+
+export function saveWorkspaceStudyImmediately(state: StudyState, credentialsPrepared: boolean): Promise<void> {
+  const save = isTauriRuntime() ? saveStudyStateToSqlite : saveStudyStateToLocalStorage;
+  return save({ state, preserveCredentials: true, credentialsPrepared });
+}
+
+export async function createResetWorkspaceData(local: StudyState): Promise<WorkspaceData> {
+  const [{ SEED_UNIVERSITIES }, { createSeedQuestionBanks }] = await Promise.all([import("./seed"), import("./questionBankSeed")]);
+  const universities = structuredClone(SEED_UNIVERSITIES);
+  const empty = createEmptyStudyState(createSeedQuestionBanks());
+  const study = restoreLocalCredentials(empty, local);
   return {
     version: 1,
     universities,
@@ -826,7 +833,8 @@ export async function resetAllWorkspaceData(): Promise<WorkspaceData> {
 }
 
 /** 手动加载完整 408 示范体验数据（供想先预览满功能状态的用户使用） */
-export async function loadDemoWorkspaceData(): Promise<WorkspaceData> {
+export async function createDemoWorkspaceData(local: StudyState): Promise<WorkspaceData> {
+  const [{ SEED_UNIVERSITIES }, { createSeedStudyState }] = await Promise.all([import("./seed"), import("./studyDemo")]);
   const demoLevels = new Map<string, University["targetLevel"]>([
     ["univ-zju", "target"],
     ["univ-hust", "target"],
@@ -840,9 +848,8 @@ export async function loadDemoWorkspaceData(): Promise<WorkspaceData> {
     ...u,
     targetLevel: demoLevels.get(u.id) ?? u.targetLevel,
   }));
-  await saveUniversities(universities);
-  const study = createSeedStudyState();
-  await saveStudyState(study);
+  const demo = createSeedStudyState(universities);
+  const study = restoreLocalCredentials(demo, local);
   return {
     version: 1,
     universities,

@@ -27,10 +27,12 @@ import { UniversityLogo } from "./UniversityLogo";
 interface UniversityOverviewProps {
   universities: University[];
   activeGoalUniversityId?: string | null;
-  missingSeedCount?: number;
+  planBusy: boolean;
   onSelectUniversity: (id: string) => void;
   onAddUniversity: () => void;
   onOpenTargetAcquire: () => void;
+  onOpenDirectory: () => void;
+  onLoadDemo: () => void;
   onMergeSeedUniversities?: () => void;
 }
 
@@ -55,10 +57,12 @@ function getLatestHighlight(university: University): {
 export function UniversityOverview({
   universities,
   activeGoalUniversityId,
-  missingSeedCount = 0,
+  planBusy,
   onSelectUniversity,
   onAddUniversity,
   onOpenTargetAcquire,
+  onOpenDirectory,
+  onLoadDemo,
   onMergeSeedUniversities,
 }: UniversityOverviewProps) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -139,7 +143,7 @@ export function UniversityOverview({
       {/* 顶部标题与主操作 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">院校总览</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">我的志愿池</h1>
           <p className="mt-1 text-sm text-slate-500">
             集中管理目标院校的层次定位、考研政策全景、考试科目及历年报录比
           </p>
@@ -151,7 +155,7 @@ export function UniversityOverview({
             className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-indigo-200 transition hover:opacity-95 active:scale-[0.99]"
           >
             <Sparkles className="h-4 w-4" />
-            自动获取意向院校
+            AI 获取意向院校简章
           </button>
           <button
             type="button"
@@ -161,24 +165,39 @@ export function UniversityOverview({
             <Plus className="h-4 w-4" />
             手动新增院校
           </button>
+          <button type="button" onClick={onOpenDirectory}
+            className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-50">
+            去全国库选校
+          </button>
         </div>
       </div>
 
+      {!universities.length ? (
+        <div className="mt-6 rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+          <h2 className="text-base font-bold">志愿池还没有院校</h2>
+          <p className="my-3 text-sm text-slate-600">从全国院校与专业库挑选，或加载示范体验完整备考流程。</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" onClick={onOpenDirectory} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">挑选院校</button>
+            <button type="button" onClick={onLoadDemo} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold">加载示范数据</button>
+          </div>
+        </div>
+      ) : <>
       {/* 示范数据提示条 */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200/80 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-800">
         <div className="flex items-center gap-2.5">
           <Info className="h-4 w-4 shrink-0 text-amber-600" />
           <span>
-            当前收录 {universities.length} 所各层次参考高校为<strong>参考样例数据</strong>（覆盖 985/211/双非强势/省属一本/公办本科及 A/B 区），实际报考请以各校研招网最新官方公告为准，支持随时编辑、自动获取或导入导出分享。
+            已收录 {universities.length} 所院校。内置参考信息可用于初筛，报考要求以各院校当年发布的招生公告为准。
           </span>
         </div>
-        {missingSeedCount > 0 && onMergeSeedUniversities && (
+        {onMergeSeedUniversities && (
           <button
             type="button"
+            disabled={planBusy}
             onClick={onMergeSeedUniversities}
             className="shrink-0 rounded-lg bg-amber-600 px-3 py-1 text-xs font-semibold text-white transition hover:bg-amber-700"
           >
-            + 导入新增内置高校 ({missingSeedCount} 所)
+            补充内置参考院校
           </button>
         )}
       </div>
@@ -501,6 +520,7 @@ export function UniversityOverview({
         </div>
       )}
 
+      </>}
       {compareModalOpen && selectedCompareUniversities.length >= 2 && (
         <UniversityCompareModal
           universities={selectedCompareUniversities}

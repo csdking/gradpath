@@ -1,3 +1,5 @@
+import { DEFAULT_SCHEDULE_PREFERENCES, isSchedulePreferences } from "../utils/studyPreferences";
+import { recommendScheduleIntensity } from "../utils/schedulePlanning";
 import {
   AlertTriangle,
   Bot,
@@ -9,32 +11,31 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useModalEscape } from "../hooks/useModalEscape";
 import type {
   AiConfig,
   DailyTimeBlock,
-  ScheduleTask,
-  SubjectItem,
+  SchedulePreferences,
 } from "../types/study";
-import {
-  generateDailySchedule,
-  isAiReady,
-  type ScheduleIntensity,
-} from "../utils/aiClient";
+import { generateDailySchedule, type ScheduleIntensity, type DailyScheduleRequest } from "../utils/aiClient";
+import { isAiReady } from "../utils/aiConfig";
+
+import { DAILY_TEMPLATES, type DailyTemplate, type PlanningData, type ScheduleApplyMode } from "../utils/schedulePlanning";
+import { errorMessage } from "../utils/errorMessage";
 
 interface AiScheduleModalProps {
   targetDate: string;
   aiConfig: AiConfig;
-  subjects: SubjectItem[];
-  tasks: ScheduleTask[];
-  existingBlocksOnDate: DailyTimeBlock[];
+  planningData: PlanningData;
   activeGoalInfo?: string;
   onOpenAiConfig: () => void;
+  onSavePreferences: (preferences: SchedulePreferences) => void;
   onApplyBlocks: (
     blocks: DailyTimeBlock[],
-    mode: "replace_uncompleted" | "append",
+    request: DailyScheduleRequest,
   ) => void;
+  onApplyTemplate: (template: DailyTemplate) => void;
   onClose: () => void;
 }
 
@@ -50,23 +51,29 @@ const inputCls =
 export function AiScheduleModal({
   targetDate,
   aiConfig,
-  subjects,
-  tasks,
-  existingBlocksOnDate,
+  planningData,
   activeGoalInfo,
   onOpenAiConfig,
+  onSavePreferences,
   onApplyBlocks,
+  onApplyTemplate,
   onClose,
 }: AiScheduleModalProps) {
-  useModalEscape(onClose);
+  const layer = useModalEscape<HTMLDivElement>(onClose);
 
+  const [tab, setTab] = useState<"templates" | "smart">("templates");
   const [date, setDate] = useState(targetDate);
-  const [wakeTime, setWakeTime] = useState("07:30");
-  const [sleepTime, setSleepTime] = useState("22:30");
-  const [lunchStart, setLunchStart] = useState("12:15");
-  const [lunchEnd, setLunchEnd] = useState("13:45");
-  const [intensity, setIntensity] = useState<ScheduleIntensity>("balanced");
+  const [preferences, setPreferences] = useState(() => planningData.schedulePreferences ?? DEFAULT_SCHEDULE_PREFERENCES);
+  const { wakeTime, sleepTime, lunchStart, lunchEnd } = preferences;
+  const intensity = preferences.intensity ?? recommendScheduleIntensity(planningData.userProfile?.dailyHours);
   const [userNote, setUserNote] = useState("");
+  const [applyMode, setApplyMode] = useState<ScheduleApplyMode>("replace_uncompleted");
+  const [previewRequest, setPreviewRequest] = useState<DailyScheduleRequest>();
+  const activeRequest = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+  }, []);
 
   const [generating, setGenerating] = useState(false);
   const [previewBlocks, setPreviewBlocks] = useState<DailyTimeBlock[] | null>(null);
@@ -76,36 +83,52 @@ export function AiScheduleModal({
 
   const aiReady = useMemo(() => isAiReady(aiConfig), [aiConfig]);
 
+  const changePreferences = (change: Partial<SchedulePreferences>) => {
+    const next = { ...preferences, ...change };
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+    setGenerating(false);
+    setPreviewBlocks(null);
+    setPreferences(next);
+    if (isSchedulePreferences(next)) {
+      onSavePreferences(next);
+      setWarningMsg(undefined);
+    }
+  };
+
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (activeRequest.current) return;
+    if (!isSchedulePreferences(preferences)) {
+      setWarningMsg("请检查作息先后顺序，并在起床和休息之间预留至少一小时。");
+      return;
+    }
+    onSavePreferences({ ...preferences, intensity });
+    const token = new AbortController();
+    activeRequest.current = token;
+    const request: DailyScheduleRequest = {
+      ...planningData,
+      date, wakeTime, sleepTime, lunchBreakStart: lunchStart, lunchBreakEnd: lunchEnd,
+      intensity, userNote, activeGoalInfo, applyMode,
+    };
     setGenerating(true);
+    setPreviewBlocks(null);
     setWarningMsg(undefined);
     try {
-      const completed = existingBlocksOnDate.filter(
-        (b) => b.date === date && b.completed,
-      );
-      const result = await generateDailySchedule(
-        {
-          date,
-          wakeTime,
-          sleepTime,
-          lunchBreakStart: lunchStart,
-          lunchBreakEnd: lunchEnd,
-          intensity,
-          userNote,
-          subjects,
-          tasks,
-          existingCompletedBlocks: completed,
-          activeGoalInfo,
-        },
-        aiConfig,
-      );
+      const result = await generateDailySchedule(request, aiConfig, token.signal);
+      if (activeRequest.current !== token) return;
+      setPreviewRequest(request);
       setPreviewBlocks(result.blocks);
       setRationale(result.rationale);
       setEngineUsed(result.engine);
       setWarningMsg(result.warning);
+    } catch (error) {
+      if (activeRequest.current === token) setWarningMsg(errorMessage("排程生成失败", error));
     } finally {
-      setGenerating(false);
+      if (activeRequest.current === token) {
+        activeRequest.current = null;
+        setGenerating(false);
+      }
     }
   };
 
@@ -114,7 +137,7 @@ export function AiScheduleModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
-      <div
+      <div ref={layer} role="dialog" aria-modal="true" aria-label="智能排程"
         className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
@@ -124,7 +147,7 @@ export function AiScheduleModal({
               <Sparkles className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-900">AI 智能排今日安排表</h3>
+              <h3 className="text-base font-bold text-slate-900">智能排程</h3>
               <p className="text-xs text-slate-500">
                 {activeGoalInfo
                   ? `结合主目标「${activeGoalInfo}」权重与你的作息动态规划`
@@ -141,7 +164,31 @@ export function AiScheduleModal({
           </button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
+        <nav aria-label="智能排程方式" className="flex flex-wrap gap-2 border-b border-slate-100 px-6 py-2">
+          <button type="button" aria-pressed={tab === "templates"} onClick={() => setTab("templates")}
+            className="rounded-lg px-3 py-2 text-xs font-semibold aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700">
+            经典作息模板
+          </button>
+          <button type="button" aria-pressed={tab === "smart"} onClick={() => setTab("smart")}
+            className="rounded-lg px-3 py-2 text-xs font-semibold aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700">
+            AI / 本地智能排程
+          </button>
+        </nav>
+        {tab === "templates" && (
+          <div className="space-y-2 overflow-y-auto p-6">
+            <p className="text-xs text-slate-600">{targetDate} · 套用后会重新安排未完成时段，已完成时间块会保留。</p>
+            {DAILY_TEMPLATES.map(({ id, label, desc }) => (
+              <button key={id} type="button" disabled={!planningData.subjects.length}
+                onClick={() => { onApplyTemplate(id); onClose(); }}
+                className="block w-full rounded-xl border border-slate-200 px-4 py-3 text-left hover:bg-indigo-50 disabled:opacity-50">
+                <strong className="block text-sm">{label}</strong>
+                <span className="text-xs text-slate-500">{desc}</span>
+              </button>
+            ))}
+            {!planningData.subjects.length && <p className="text-xs text-slate-500">请先设置考试科目。</p>}
+          </div>
+        )}
+        <div hidden={tab !== "smart"} className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
           {/* 引擎条 */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs">
             <div className="flex items-center gap-2 text-slate-700">
@@ -167,55 +214,73 @@ export function AiScheduleModal({
             </button>
           </div>
 
-          <form onSubmit={handleGenerate} className="space-y-3">
+          <form onSubmit={handleGenerate} onChange={() => setPreviewBlocks(null)}>
+            <fieldset disabled={generating} className="space-y-3">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
               <div className="col-span-2 sm:col-span-1">
                 <label className="text-[11px] font-semibold text-slate-600">排程日期</label>
                 <input
                   type="date"
+                  required
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
                   className={inputCls}
                 />
               </div>
               <div>
-                <label className="text-[11px] font-semibold text-slate-600">起床学习</label>
+                <label htmlFor="schedule-wake" className="text-[11px] font-semibold text-slate-600">起床学习</label>
                 <input
+                  id="schedule-wake"
                   type="time"
+                  required
                   value={wakeTime}
-                  onChange={(e) => setWakeTime(e.target.value)}
+                  onChange={(e) => changePreferences({ wakeTime: e.target.value })}
                   className={inputCls}
                 />
               </div>
               <div>
-                <label className="text-[11px] font-semibold text-slate-600">晚上结束</label>
+                <label htmlFor="schedule-sleep" className="text-[11px] font-semibold text-slate-600">晚上结束</label>
                 <input
+                  id="schedule-sleep"
                   type="time"
+                  required
                   value={sleepTime}
-                  onChange={(e) => setSleepTime(e.target.value)}
+                  onChange={(e) => changePreferences({ sleepTime: e.target.value })}
                   className={inputCls}
                 />
               </div>
               <div>
-                <label className="text-[11px] font-semibold text-slate-600">午休开始</label>
+                <label htmlFor="schedule-lunch-start" className="text-[11px] font-semibold text-slate-600">午休开始</label>
                 <input
+                  id="schedule-lunch-start"
                   type="time"
+                  required
                   value={lunchStart}
-                  onChange={(e) => setLunchStart(e.target.value)}
+                  onChange={(e) => changePreferences({ lunchStart: e.target.value })}
                   className={inputCls}
                 />
               </div>
               <div>
-                <label className="text-[11px] font-semibold text-slate-600">午休结束</label>
+                <label htmlFor="schedule-lunch-end" className="text-[11px] font-semibold text-slate-600">午休结束</label>
                 <input
+                  id="schedule-lunch-end"
                   type="time"
+                  required
                   value={lunchEnd}
-                  onChange={(e) => setLunchEnd(e.target.value)}
+                  onChange={(e) => changePreferences({ lunchEnd: e.target.value })}
                   className={inputCls}
                 />
               </div>
             </div>
 
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700">
+              应用方式
+              <select className={inputCls + " !mt-0 !w-auto"} value={applyMode}
+                onChange={(event) => setApplyMode(event.target.value as ScheduleApplyMode)}>
+                <option value="replace_uncompleted">替换未完成时段</option>
+                <option value="append">追加到现有安排</option>
+              </select>
+            </label>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-700">学习节奏：</span>
               {[
@@ -226,7 +291,7 @@ export function AiScheduleModal({
                 <button
                   key={opt.key}
                   type="button"
-                  onClick={() => setIntensity(opt.key as ScheduleIntensity)}
+                  onClick={() => changePreferences({ intensity: opt.key as ScheduleIntensity })}
                   className={`rounded-xl px-3 py-1.5 text-xs font-medium transition ${
                     intensity === opt.key
                       ? "bg-indigo-600 text-white"
@@ -254,7 +319,10 @@ export function AiScheduleModal({
                   <button
                     key={sample}
                     type="button"
-                    onClick={() => setUserNote(sample)}
+                    onClick={() => {
+                      setUserNote(sample);
+                      setPreviewBlocks(null);
+                    }}
                     className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] text-slate-600 hover:bg-indigo-50 hover:text-indigo-700"
                   >
                     + {sample}
@@ -281,10 +349,12 @@ export function AiScheduleModal({
                     : "生成今日排程方案"}
               </button>
             </div>
+            </fieldset>
           </form>
 
           {/* 预览结果区 */}
-          {previewBlocks && (
+          {warningMsg && !previewBlocks && <p role="alert" className="text-xs text-amber-800">{warningMsg}</p>}
+          {previewBlocks && previewRequest && (
             <div className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/40 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-950">
@@ -338,28 +408,17 @@ export function AiScheduleModal({
                 ))}
               </div>
 
-              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+              <div className="flex justify-end pt-2">
                 <button
                   type="button"
-                  disabled={previewBlocks.length === 0}
+                  disabled={previewBlocks.length === 0 || generating}
                   onClick={() => {
-                    onApplyBlocks(previewBlocks, "append");
-                    onClose();
-                  }}
-                  className="rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
-                >
-                  追加到当天现有安排
-                </button>
-                <button
-                  type="button"
-                  disabled={previewBlocks.length === 0}
-                  onClick={() => {
-                    onApplyBlocks(previewBlocks, "replace_uncompleted");
+                    onApplyBlocks(previewBlocks, previewRequest);
                     onClose();
                   }}
                   className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-50"
                 >
-                  替换未完成安排（保留已完成）
+                  {previewRequest.applyMode === "append" ? "追加到当天现有安排" : "替换未完成安排（保留已完成）"}
                 </button>
               </div>
             </div>

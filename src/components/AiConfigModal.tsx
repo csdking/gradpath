@@ -1,3 +1,5 @@
+import { useLayoutEffect } from "react";
+import { errorMessage } from "../utils/errorMessage";
 import {
   Bot,
   CheckCircle2,
@@ -9,29 +11,36 @@ import {
   Wifi,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useModalEscape } from "../hooks/useModalEscape";
 import type { AiConfig } from "../types/study";
-import {
-  AI_PROVIDER_PRESETS,
-  isLocalEndpoint,
-  testAiConnection,
-} from "../utils/aiClient";
+import { testAiConnection } from "../utils/aiClient";
+import { AI_PROVIDER_PRESETS, isLocalEndpoint } from "../utils/aiConfig";
 
 interface AiConfigModalProps {
+  embedded?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   initial: AiConfig;
-  onSave: (next: AiConfig) => void;
+  onSave: (next: AiConfig) => Promise<void>;
   onClose: () => void;
 }
 
 const inputCls =
   "mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none";
 
-export function AiConfigModal({ initial, onSave, onClose }: AiConfigModalProps) {
-  useModalEscape(onClose);
-
+export function AiConfigModal({ initial, onSave, onClose, embedded, onBusyChange }: AiConfigModalProps) {
   const [form, setForm] = useState<AiConfig>({ ...initial });
   const [showKey, setShowKey] = useState(false);
+  const busyRef = useRef(false);
+  const formRef = useRef(form);
+  formRef.current = form;
+  const [saving, setSaving] = useState(false);
+  useLayoutEffect(() => {
+    onBusyChange?.(saving);
+    return () => onBusyChange?.(false);
+  }, [saving, onBusyChange]);
+  const closeIfIdle = () => { if (!saving) onClose(); };
+  const layer = useModalEscape<HTMLDivElement>(closeIfIdle, !embedded);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
@@ -52,31 +61,51 @@ export function AiConfigModal({ initial, onSave, onClose }: AiConfigModalProps) 
   };
 
   const handleTest = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setTesting(true);
     setTestResult(null);
-    const res = await testAiConnection(form);
-    setTestResult({ ok: res.ok, message: res.message });
-    setTesting(false);
+    try {
+      const result = await testAiConnection(form);
+      if (formRef.current === form) setTestResult(result);
+    } catch (error) {
+      if (formRef.current === form) setTestResult({ ok: false, message: errorMessage("接口测试失败", error) });
+    } finally {
+      busyRef.current = false;
+      setTesting(false);
+    }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    onSave({
-      ...form,
-      providerLabel: form.providerLabel.trim() || "自定义大模型",
-      baseUrl: form.baseUrl.trim(),
-      model: form.model.trim(),
-      apiKey: form.apiKey.trim(),
-    });
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setSaving(true);
+    setTestResult(null);
+    try {
+      await onSave({
+        ...form,
+        providerLabel: form.providerLabel.trim() || "自定义大模型",
+        baseUrl: form.baseUrl.trim(),
+        model: form.model.trim(),
+        apiKey: form.apiKey.trim(),
+      });
+    } catch (error) {
+      setTestResult({ ok: false, message: errorMessage("保存配置失败", error) });
+    } finally {
+      busyRef.current = false;
+      setSaving(false);
+    }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
-      onClick={onClose}
+      className={embedded ? "contents" : "fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"}
+      onClick={closeIfIdle}
     >
-      <div
-        className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+      <div ref={embedded ? undefined : layer} role={embedded ? undefined : "dialog"}
+        aria-modal={embedded ? undefined : true} aria-label={embedded ? undefined : "AI 服务与接口设置"}
+        className={embedded ? "flex min-h-0 w-full flex-1 flex-col overflow-hidden" : "flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4">
@@ -91,13 +120,14 @@ export function AiConfigModal({ initial, onSave, onClose }: AiConfigModalProps) 
               </p>
             </div>
           </div>
-          <button
+          {!embedded && <button
             type="button"
-            onClick={onClose}
+            onClick={closeIfIdle}
+            aria-label="关闭 AI 设置"
             className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
           >
             <X className="h-5 w-5" />
-          </button>
+          </button>}
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 space-y-4 overflow-y-auto px-6 py-5">
@@ -245,7 +275,7 @@ export function AiConfigModal({ initial, onSave, onClose }: AiConfigModalProps) 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
             <button
               type="button"
-              disabled={testing}
+              disabled={testing || saving}
               onClick={() => void handleTest()}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
             >
@@ -260,13 +290,14 @@ export function AiConfigModal({ initial, onSave, onClose }: AiConfigModalProps) 
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={closeIfIdle}
                 className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
               >
                 取消
               </button>
               <button
                 type="submit"
+                disabled={saving || testing}
                 className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
               >
                 保存设置

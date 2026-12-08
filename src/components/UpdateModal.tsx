@@ -1,33 +1,38 @@
+import { useLayoutEffect,useState } from "react";
+import { useUpdatePreferences } from "../hooks/useAppUpdaterLifecycle";
 import {
-  AlertTriangle,
-  ArrowUpCircle,
-  CheckCircle2,
-  Download,
-  ExternalLink,
-  Loader2,
-  RefreshCw,
-  ShieldCheck,
-  Sparkles,
-  X,
+AlertTriangle,
+ArrowUpCircle,
+CheckCircle2,
+Download,
+ExternalLink,
+Loader2,
+RefreshCw,
+ShieldCheck,
+Sparkles,
+X,
 } from "lucide-react";
-import { useState } from "react";
 import { openExternalUrl } from "../db/storage";
 import { useModalEscape } from "../hooks/useModalEscape";
 import {
-  downloadAndInstallAppUpdate,
-  formatBytes,
-  getAutoCheckUpdate,
-  GITHUB_RELEASES_URL,
-  setAutoCheckUpdate,
-  setIgnoredUpdateVersion,
-  type AppUpdateCheckResult,
-  type AppUpdateDownloadProgress,
+formatBytes,
+getUpdateMirrorPrefix,
+GITHUB_RELEASES_URL,
+setUpdateMirrorPrefix,
+type AppUpdateCheckResult,
+type AppUpdateDownloadProgress,
 } from "../utils/appUpdater";
 
 interface UpdateModalProps {
+  embedded?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   currentVersion: string;
   checkResult: AppUpdateCheckResult | null;
   checking: boolean;
+  installing: boolean;
+  progress: AppUpdateDownloadProgress | null;
+  installError: string | null;
+  onInstall: () => void;
   onRecheck: (proxyUrl?: string) => Promise<void>;
   onIgnoreVersion: (version: string) => void;
   onNotify: (msg: string) => void;
@@ -37,7 +42,7 @@ interface UpdateModalProps {
 function formatReleaseDate(dateStr?: string): string {
   if (!dateStr) return "";
   const parsed = new Date(dateStr);
-  if (Number.isNaN(parsed.getTime())) return dateStr;
+  if (Number.isNaN(parsed.getTime())) return "日期无法识别";
   return parsed.toLocaleString("zh-CN", {
     year: "numeric",
     month: "2-digit",
@@ -51,55 +56,43 @@ export function UpdateModal({
   currentVersion,
   checkResult,
   checking,
+  installing,
+  progress,
+  installError,
+  onInstall,
   onRecheck,
   onIgnoreVersion,
   onNotify,
   onClose,
+  embedded,
+  onBusyChange,
 }: UpdateModalProps) {
-  const [autoCheck, setAutoCheck] = useState(() => getAutoCheckUpdate());
-  const [installing, setInstalling] = useState(false);
-  const [progress, setProgress] = useState<AppUpdateDownloadProgress | null>(null);
-  const [installError, setInstallError] = useState<string | null>(null);
   const [proxyUrl, setProxyUrl] = useState("");
+  const { autoCheck, mirror, editMirror, mirrorFeedback, toggleAutoCheck, saveMirror } =
+    useUpdatePreferences(getUpdateMirrorPrefix, setUpdateMirrorPrefix, onNotify);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
-  useModalEscape(() => {
+  const layer = useModalEscape<HTMLDivElement>(() => {
     if (!installing) onClose();
-  });
+  }, !embedded);
 
-  const handleToggleAutoCheck = (checked: boolean) => {
-    setAutoCheck(checked);
-    setAutoCheckUpdate(checked);
-    onNotify(checked ? "已开启启动时自动检查更新" : "已关闭启动时自动检查更新");
-  };
-
-  const handleStartInstall = async () => {
-    if (!checkResult?.rawUpdate || installing) return;
-    setInstallError(null);
-    setInstalling(true);
-    try {
-      await downloadAndInstallAppUpdate(checkResult.rawUpdate, (p) => {
-        setProgress(p);
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setInstallError(`自动更新失败：${msg}`);
-      setInstalling(false);
-    }
-  };
-
+  useLayoutEffect(() => {
+    onBusyChange?.(installing);
+    return () => onBusyChange?.(false);
+  }, [installing, onBusyChange]);
   const status = checkResult?.status;
   const hasUpdate = status === "available" && Boolean(checkResult?.latestVersion);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+      className={embedded ? "contents" : "fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"}
       onClick={() => {
         if (!installing) onClose();
       }}
     >
-      <div
-        className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+      <div ref={layer} role={embedded ? undefined : "dialog"} aria-modal={embedded ? undefined : true}
+        aria-label={embedded ? undefined : "软件更新与版本推送"}
+        className={embedded ? "flex min-h-0 w-full flex-1 flex-col overflow-hidden" : "flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"}
         onClick={(e) => e.stopPropagation()}
       >
         {/* 头部 */}
@@ -121,7 +114,7 @@ export function UpdateModal({
             </div>
           </div>
 
-          <button
+          {!embedded && <button
             type="button"
             disabled={installing}
             onClick={onClose}
@@ -129,7 +122,7 @@ export function UpdateModal({
             className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 disabled:opacity-40"
           >
             <X className="h-4 w-4" />
-          </button>
+          </button>}
         </div>
 
         {/* 主内容区 */}
@@ -227,8 +220,8 @@ export function UpdateModal({
                 {checkResult.isTauri && checkResult.rawUpdate ? (
                   <button
                     type="button"
-                    disabled={installing}
-                    onClick={() => void handleStartInstall()}
+                    disabled={checking || installing}
+                    onClick={onInstall}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-60"
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -252,7 +245,6 @@ export function UpdateModal({
                     type="button"
                     onClick={() => {
                       const ver = checkResult.latestVersion || "";
-                      setIgnoredUpdateVersion(ver);
                       onIgnoreVersion(ver);
                       onClose();
                     }}
@@ -355,7 +347,7 @@ export function UpdateModal({
               <input
                 type="checkbox"
                 checked={autoCheck}
-                onChange={(e) => handleToggleAutoCheck(e.target.checked)}
+                onChange={(e) => toggleAutoCheck(e.target.checked)}
                 className="h-4 w-4 rounded accent-indigo-600"
               />
             </label>
@@ -389,6 +381,22 @@ export function UpdateModal({
                 )}
               </div>
             )}
+          </div>
+
+          <div className="space-y-2 rounded-xl border border-slate-200 p-3">
+            <label htmlFor="update-mirror" className="block text-xs font-semibold text-slate-700">更新镜像前缀</label>
+            <input
+              id="update-mirror"
+              value={mirror}
+              onChange={(event) => editMirror(event.target.value)}
+              placeholder="留空使用官方源"
+              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+            />
+            <div className="flex items-center gap-3 text-xs">
+              <button type="button" disabled={checking || installing} onClick={() => saveMirror(mirror)} className="rounded-lg bg-indigo-600 px-3 py-1.5 font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">保存镜像</button>
+              <button type="button" disabled={checking || installing} onClick={() => saveMirror("")} className="rounded-lg border border-slate-200 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">清空并恢复默认</button>
+              <span role="status">{mirrorFeedback}</span>
+            </div>
           </div>
 
           <div className="flex items-center gap-2 text-[11px] text-slate-500">

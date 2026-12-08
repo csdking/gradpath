@@ -73,6 +73,8 @@
   .dark .border-slate-200\/90,
   .dark .border-slate-200\/80,
   .dark .border-slate-200\/70,
+  .dark .border-slate-200\/60,
+  .dark .border-slate-200\/85,
   .dark .border-slate-300 {
     border-color: #263348 !important;
   }
@@ -99,7 +101,7 @@
   }
 
   .dark .text-slate-400 {
-    color: #64748b !important;
+    color: #94a3b8 !important;
   }
 
   /* 浅色背景徽章与提示条深色适配 */
@@ -108,19 +110,32 @@
   .dark .bg-indigo-50\/70,
   .dark .bg-indigo-50\/60,
   .dark .bg-indigo-50\/50,
-  .dark .bg-indigo-50\/40 {
+  .dark .bg-indigo-50\/40,
+  .dark .aria-pressed\:bg-indigo-50[aria-pressed="true"],
+  .dark .hover\:bg-indigo-50:hover,
+  .dark .hover\:bg-indigo-50\/50:hover,
+  .dark .hover\:bg-indigo-50\/70:hover {
     background-color: rgba(79, 70, 229, 0.16) !important;
   }
 
   .dark .border-indigo-200,
-  .dark .border-indigo-100 {
+  .dark .border-indigo-100,
+  .dark .border-indigo-200\/70,
+  .dark .border-indigo-200\/80,
+  .dark .border-indigo-300,
+  .dark .hover\:border-indigo-200:hover,
+  .dark .hover\:border-indigo-300:hover {
     border-color: rgba(99, 102, 241, 0.35) !important;
   }
 
   .dark .text-indigo-950,
   .dark .text-indigo-900,
   .dark .text-indigo-800,
-  .dark .text-indigo-700 {
+  .dark .text-indigo-700,
+  .dark .text-indigo-600,
+  .dark .aria-pressed\:text-indigo-700[aria-pressed="true"],
+  .dark .hover\:text-indigo-600:hover,
+  .dark .hover\:text-indigo-700:hover {
     color: #a5b4fc !important;
   }
 
@@ -129,7 +144,8 @@
   .dark .bg-amber-50\/70,
   .dark .bg-amber-50\/60,
   .dark .bg-amber-50\/40,
-  .dark .bg-amber-50\/30 {
+  .dark .bg-amber-50\/30,
+  .dark .bg-amber-50\/90 {
     background-color: rgba(217, 119, 6, 0.14) !important;
   }
 
@@ -141,15 +157,21 @@
 
   .dark .text-amber-900,
   .dark .text-amber-800,
-  .dark .text-amber-700 {
+  .dark .text-amber-700,
+  .dark .text-amber-600 {
     color: #fcd34d !important;
   }
 
   .dark .bg-emerald-50,
   .dark .bg-emerald-50\/70,
   .dark .bg-emerald-50\/60,
-  .dark .bg-emerald-50\/30 {
+  .dark .bg-emerald-50\/30,
+  .dark .hover\:bg-emerald-100:hover {
     background-color: rgba(5, 150, 105, 0.16) !important;
+  }
+
+  .dark .bg-emerald-100 {
+    background-color: #13372f !important;
   }
 
   .dark .border-emerald-200,
@@ -159,13 +181,17 @@
 
   .dark .text-emerald-900,
   .dark .text-emerald-800,
-  .dark .text-emerald-700 {
+  .dark .text-emerald-700,
+  .dark .text-emerald-600,
+  .dark .hover\:text-emerald-900:hover {
     color: #6ee7b7 !important;
   }
 
   .dark .bg-rose-50,
   .dark .bg-rose-50\/60,
-  .dark .bg-rose-50\/15 {
+  .dark .bg-rose-50\/15,
+  .dark .bg-rose-50\/90,
+  .dark .hover\:bg-rose-50:hover {
     background-color: rgba(225, 29, 72, 0.16) !important;
   }
 
@@ -175,7 +201,9 @@
 
   .dark .text-rose-900,
   .dark .text-rose-800,
-  .dark .text-rose-700 {
+  .dark .text-rose-700,
+  .dark .text-rose-600,
+  .dark .hover\:text-rose-600:hover {
     color: #fda4af !important;
   }
 
@@ -183,18 +211,127 @@
     background-color: rgba(2, 132, 199, 0.16) !important;
   }
 
-  .dark .text-sky-700 {
+  .dark .border-sky-200 {
+    border-color: rgba(56, 189, 248, 0.35) !important;
+  }
+
+  .dark .text-sky-800,
+  .dark .text-sky-700,
+  .dark .text-sky-600 {
     color: #7dd3fc !important;
   }
 
   .dark .hover\:bg-slate-50:hover,
   .dark .hover\:bg-slate-50\/70:hover,
+  .dark .hover\:bg-slate-50\/60:hover,
+  .dark .focus\:bg-white:focus,
   .dark .hover\:bg-white:hover {
     background-color: #1e293b !important;
   }
 
-  .dark .hover\:bg-slate-100:hover {
+  .dark .hover\:bg-slate-100:hover,
+  .dark .hover\:bg-slate-100\/70:hover {
     background-color: #273549 !important;
+  }
+
+  .dark .bg-slate-200,
+  .dark .bg-slate-200\/70,
+  .dark .bg-slate-200\/80,
+  .dark .hover\:bg-slate-200:hover,
+  .dark .hover\:bg-slate-200\/70:hover {
+    background-color: #29384e !important;
+  }
+
+  .dark .divide-slate-100 > :not(:last-child) {
+    border-color: #263348 !important;
+  }
+
+  .dark .bg-indigo-100,
+  .dark .hover\:bg-indigo-100:hover {
+    background-color: #293258 !important;
+  }
+
+  .dark .bg-amber-100,
+  .dark .hover\:bg-amber-100:hover,
+  .dark .hover\:bg-amber-200:hover {
+    background-color: #3c2e1d !important;
+  }
+
+  .dark .bg-rose-100,
+  .dark .hover\:bg-rose-100:hover {
+    background-color: #40243a !important;
+  }
+
+  .dark .hover\:bg-sky-100:hover {
+    background-color: #193750 !important;
+  }
+
+  .dark .bg-violet-50 {
+    background-color: #25203e !important;
+  }
+
+  .dark .bg-violet-100 {
+    background-color: #342951 !important;
+  }
+
+  .dark .text-violet-600,
+  .dark .text-violet-700 {
+    color: #c4b5fd !important;
+  }
+
+  .dark .border-violet-200 {
+    border-color: #59437e !important;
+  }
+
+  .dark .bg-teal-50 {
+    background-color: #142f34 !important;
+  }
+
+  .dark .bg-teal-100 {
+    background-color: #1c3d43 !important;
+  }
+
+  .dark .text-teal-600,
+  .dark .text-teal-700 {
+    color: #5eead4 !important;
+  }
+
+  .dark .border-teal-200 {
+    border-color: #29615e !important;
+  }
+
+  .dark .bg-orange-50 {
+    background-color: #34271f !important;
+  }
+
+  .dark .bg-orange-100 {
+    background-color: #433024 !important;
+  }
+
+  .dark .text-orange-600,
+  .dark .text-orange-700 {
+    color: #fdba74 !important;
+  }
+
+  .dark .border-orange-200 {
+    border-color: #73503b !important;
+  }
+
+  .dark .from-indigo-50\/80,
+  .dark .from-indigo-50\/90 {
+    --tw-gradient-from: #202741 !important;
+  }
+
+  .dark .via-white {
+    --tw-gradient-via: #111827 !important;
+  }
+
+  .dark .to-white {
+    --tw-gradient-to: #111827 !important;
+  }
+
+  .dark .to-violet-50\/70 {
+    --tw-gradient-to: #25203e !important;
   }
 
   /* 表单控件与 SVG 图表深色适配 */

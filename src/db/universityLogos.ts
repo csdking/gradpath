@@ -211,13 +211,53 @@ export function getUniversityNetworkLogoUrl(name: string): string | undefined {
   return sid ? `${UNIVERSITY_LOGO_BASE_URL}/${sid}.jpg` : undefined;
 }
 
-/** 生成去重的校徽加载候选地址（自定义外链优先 -> 网络高清校徽 -> 旧本地资源兜底） */
+const BUILTIN_SCHOOL_NAMES_BY_ID: Record<string, string> = {
+  "univ-zju": "浙江大学",
+  "univ-fudan": "复旦大学",
+  "univ-hust": "华中科技大学",
+  "univ-nuaa": "南京航空航天大学",
+  "univ-szu": "深圳大学",
+  "univ-ynu": "云南大学",
+  "univ-tsinghua": "清华大学",
+  "univ-pku": "北京大学",
+  "univ-sjtu": "上海交通大学",
+  "univ-nju": "南京大学",
+  "univ-whu": "武汉大学",
+  "univ-sysu": "中山大学",
+  "univ-hit": "哈尔滨工业大学",
+  "univ-xjtu": "西安交通大学",
+  "univ-bupt": "北京邮电大学",
+  "univ-uestc": "电子科技大学",
+  "univ-scu": "四川大学",
+  "univ-lzu": "兰州大学",
+  "univ-suda": "苏州大学",
+  "univ-zuel": "中南财经政法大学",
+  "univ-ccnu": "华中师范大学",
+  "univ-hdu": "杭州电子科技大学",
+  "univ-njupt": "南京邮电大学",
+  "univ-gdut": "广东工业大学",
+  "univ-qdu": "青岛大学",
+  "univ-cqupt": "重庆邮电大学",
+  "univ-qfnu": "曲阜师范大学",
+  "univ-gxu": "广西大学",
+  "univ-guet": "桂林电子科技大学",
+};
+
+/** 旧备份和数据库可能仍保存已下线的本地校徽。 */
+export function normalizeUniversityLogoUrl(name: string, logoUrl?: string | null, universityId?: string): string | undefined {
+  const url = typeof logoUrl === "string" ? logoUrl.trim() : "";
+  if (url && !/^\/?logos\//i.test(url)) return url;
+  const originalName = universityId ? BUILTIN_SCHOOL_NAMES_BY_ID[universityId] : undefined;
+  return getUniversityNetworkLogoUrl(name) ?? (originalName ? getUniversityNetworkLogoUrl(originalName) : undefined);
+}
+
+/** 自定义外链优先，其次使用已知的网络校徽。 */
 export function resolveUniversityLogoCandidates(
   name: string,
   customLogoUrl?: string,
 ): string[] {
   const candidates: string[] = [];
-  const trimmed = customLogoUrl?.trim() ?? "";
+  const trimmed = normalizeUniversityLogoUrl(name, customLogoUrl) ?? "";
   const isCustomNetwork =
     /^https?:\/\//i.test(trimmed) || trimmed.startsWith("data:image/");
 

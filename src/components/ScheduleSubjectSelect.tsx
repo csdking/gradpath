@@ -1,3 +1,4 @@
+import { examSubjectLabel } from "../utils/examScheme";
 import type { SubjectItem } from "../types/study";
 
 export function ScheduleSubjectSelect<T extends string>({
@@ -30,7 +31,7 @@ export function ScheduleSubjectSelect<T extends string>({
       {actual.length > 0 && (
         <optgroup label="当前考试科目">
           {actual.map(({ subject }) => <option key={subject.id} value={"subject:" + subject.id}>
-            {subject.code} {subject.name}
+            {examSubjectLabel(subject)}
           </option>)}
         </optgroup>
       )}

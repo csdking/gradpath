@@ -1,11 +1,14 @@
 import { CHAT_STORAGE_KEY } from "../utils/workspaceReplacement";
 import { useTransientEscape } from "../hooks/useModalEscape";
+import { ConfirmModal } from "./ConfirmModal";
 import { CopilotMarkdown } from "./CopilotMarkdown";
 import { errorMessage, redactCredentialText } from "../utils/errorMessage";
 import {
   ArrowRight,
   Bot,
   CheckCircle2,
+  Copy,
+  PencilLine,
   Download,
   ExternalLink,
   Loader2,
@@ -136,6 +139,8 @@ export function AiCopilotDrawer({
   const turnRef = useRef<PendingTurn | null>(null);
   const importRef = useRef<AbortController | null>(null);
   const importedDrafts = useRef(new Set<string>());
+  const [confirmClear, setConfirmClear] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const [input, setInput] = useState("");
   const [thinking, setThinking] = useState(false);
   const [importingUrl, setImportingUrl] = useState<string | null>(null);
@@ -148,7 +153,20 @@ export function AiCopilotDrawer({
   const aiReady = isAiReady(aiConfig);
   const safeText = (value: string) => redactCredentialText(value, [aiConfig.apiKey, searchConfig.apiKey]);
 
+  const copyReply = async (content: string) => {
+    try {
+      await navigator.clipboard.writeText(safeText(content));
+      onNotify("已复制回复");
+    } catch {
+      onNotify("无法复制，请检查剪贴板权限");
+    }
+  };
+
   useEffect(onLoaded, [onLoaded]);
+  useEffect(() => {
+    if (open) inputRef.current?.focus({ preventScroll: true });
+    else setConfirmClear(false);
+  }, [open]);
 
   useEffect(() => {
     if (open) {
@@ -345,9 +363,13 @@ export function AiCopilotDrawer({
   }
 
   return (
-    <div className="fixed top-16 right-5 z-40 flex h-[calc(100vh-5.5rem)] max-h-[680px] w-[420px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+    <>
+    {confirmClear && <ConfirmModal title="清空副驾对话" description="将删除这台设备上的副驾聊天记录和未发送的输入，无法撤销。已导入的题库会保留。"
+      confirmText="清空对话" onCancel={() => setConfirmClear(false)}
+      onConfirm={() => { setConfirmClear(false); clearChat(); }} />}
+    <aside aria-label="研路 AI 副驾" className="copilot-panel fixed top-16 right-4 z-40 flex h-[calc(100dvh-5rem)] max-h-[720px] w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-3xl">
       {/* 头部 */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-indigo-600 px-4 py-3 text-white">
+      <div className="flex items-center justify-between gap-2 bg-linear-to-br from-indigo-600 to-violet-500 px-4 py-3 text-white">
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/15">
             <Bot className="h-4 w-4 text-white" />
@@ -356,7 +378,7 @@ export function AiCopilotDrawer({
             <div className="flex items-center gap-1.5 text-sm font-bold">
               研路 AI 副驾
               <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-medium">
-                {aiReady ? "AI 已连接" : "本地向导 + 免Key搜题"}
+                {aiReady ? "AI 已配置" : "本地向导"}
               </span>
             </div>
             <div className="text-[11px] text-indigo-100">
@@ -368,7 +390,8 @@ export function AiCopilotDrawer({
           <button
             type="button"
             title="清空对话"
-            onClick={clearChat}
+            disabled={messages.length === 1 && messages[0].id === "welcome" && !input}
+            onClick={() => setConfirmClear(true)}
             className="rounded-lg p-1.5 text-indigo-100 transition hover:bg-white/15 hover:text-white"
           >
             <Trash2 className="h-4 w-4" />
@@ -385,7 +408,7 @@ export function AiCopilotDrawer({
       </div>
 
       {/* 快捷提问胶囊 */}
-      <div className="flex flex-wrap gap-1.5 border-b border-slate-200 bg-slate-50 px-3.5 py-2.5">
+      <div className="flex flex-wrap gap-1.5 border-b border-slate-200 px-3.5 py-2.5">
         {(TAB_PROMPTS[activeTab] ?? DEFAULT_PROMPTS).map((q) => (
           <button
             key={q}
@@ -401,7 +424,7 @@ export function AiCopilotDrawer({
       </div>
 
       {/* 消息列表 */}
-      <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3.5">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3.5">
         {messages.map((msg) => {
           const isUser = msg.role === "user";
           return (
@@ -410,16 +433,36 @@ export function AiCopilotDrawer({
               className={`flex flex-col ${isUser ? "items-end" : "items-start"}`}
             >
               <div
-                className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-line ${
+                className={`max-w-[94%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed whitespace-pre-line wrap-anywhere ${
                   isUser
                     ? "bg-indigo-600 text-white"
-                    : "border border-slate-200 bg-slate-50 text-slate-800"
+                    : "border border-slate-200 bg-white text-slate-800"
                 }`}
               >
                 {isUser ? safeText(msg.content) : <CopilotMarkdown text={safeText(msg.content)} />}
                 {!isUser && msg.interrupted &&
                   <p role="status" className="mt-2 text-[11px] text-slate-500">生成已中断，已保留以上内容</p>}
               </div>
+
+              {msg.id !== "welcome" && (
+                <div className="mt-1 flex items-center gap-3 text-[11px] text-slate-500">
+                  {isUser ? (
+                    <button type="button" className="inline-flex items-center gap-1 py-1 hover:text-indigo-600"
+                      onClick={() => {
+                        setInput((draft) => draft ? draft + "\n" + safeText(msg.content) : safeText(msg.content));
+                        inputRef.current?.focus();
+                      }}>
+                      <PencilLine size={12} />{input ? "追加到输入框" : "重新编辑"}
+                    </button>
+                  ) : (
+                    <>
+                      {msg.sourceBadge && <span>{{ ai: "AI 回复", local_guide: "本地向导", web_search: "联网检索", bank_parser: "题库解析" }[msg.sourceBadge]}</span>}
+                      <button type="button" className="inline-flex items-center gap-1 py-1 hover:text-indigo-600"
+                        onClick={() => void copyReply(msg.content)}><Copy size={12} />复制回复</button>
+                    </>
+                  )}
+                </div>
+              )}
 
               {/* 动作按钮组 */}
               {!isUser && msg.actions && msg.actions.length > 0 && (
@@ -428,7 +471,10 @@ export function AiCopilotDrawer({
                     <button
                       key={`${msg.id}-act-${idx}`}
                       type="button"
-                      onClick={() => onExecuteAction(act)}
+                      onClick={() => {
+                        onExecuteAction(act);
+                        if (act.kind === "tab" || act.kind === "bank_compose") closeDrawer();
+                      }}
                       className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100"
                     >
                       {act.label}
@@ -573,6 +619,8 @@ export function AiCopilotDrawer({
         )}
         <div className="flex items-end gap-2">
           <textarea
+            aria-label="向副驾提问"
+            ref={inputRef}
             rows={2}
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -583,7 +631,7 @@ export function AiCopilotDrawer({
               }
             }}
             placeholder="问软件功能、搜外部题库（如：搜 408 题库），或直接粘贴题目文本..."
-            className="flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:border-indigo-500 focus:bg-white focus:outline-none"
+            className="min-w-0 flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-800 focus:border-indigo-500 focus:bg-white focus:outline-none"
           />
           {thinking ? <button type="button" onClick={() => stopTurn(true)}
             className="h-10 shrink-0 rounded-xl border border-indigo-200 px-3 text-xs font-semibold text-indigo-700">
@@ -598,7 +646,9 @@ export function AiCopilotDrawer({
             <Send className="h-4 w-4" />
           </button>}
         </div>
+        <p className="mt-1.5 text-[11px] text-slate-500">Enter 发送 · Shift + Enter 换行 · Esc 收起</p>
       </div>
-    </div>
+    </aside>
+    </>
   );
 }

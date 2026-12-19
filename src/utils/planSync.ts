@@ -1,6 +1,6 @@
 import { DEFAULT_SCHEDULE_PREFERENCES } from "./studyPreferences";
 import { applySubjectChanges } from "./subjectLifecycle";
-import { matchMajorRule } from "../db/chinaUniversityCatalog";
+import { findExactCatalogUniversity, matchMajorRule } from "../db/chinaUniversityCatalog";
 import {
   buildRecommendedMaterialsForMajor,
   type ResourceItemType,
@@ -19,10 +19,18 @@ import type {
 } from "../types/study";
 import type { Major, University } from "../types/university";
 import { applyDailySchedulePreview, buildLocalDailySchedule, type DailyScheduleRequest } from "./aiClient";
-import { getNewSubjectStage, recommendScheduleIntensity, updateScheduleBlocks } from "./schedulePlanning";
-import { buildMajorExamScheme, sameExamSubject } from "./examScheme";
+import { earliestStudyMinute, getNewSubjectStage, recommendScheduleIntensity, updateScheduleBlocks } from "./schedulePlanning";
+import { buildMajorExamScheme, examGoalScore, sameExamSubject } from "./examScheme";
 import { officialMilestoneKey, syncExamMilestones } from "./examMilestones";
 import { recommendedMaterialSource } from "./materialLocation";
+
+function materialTitleKey(title: string) {
+  const key = title.trim().toLowerCase().replace("指定参考书：", "参考书目：");
+  const split = key.indexOf(" · ");
+  if (split < 0 || !key.includes("参考书目：")) return key;
+  const school = findExactCatalogUniversity(key.slice(0, split));
+  return school ? school.name + key.slice(split) : key;
+}
 
 function mapResourceItemTypeToMaterialType(type: ResourceItemType): MaterialType {
   switch (type) {
@@ -92,12 +100,17 @@ export function syncSubjectsForMajor(
   const used = new Set<string>();
   const latestStat = getLatestValidRetestScore(major.stats);
   const baseScore = latestStat?.retestScore ?? rule.baseRetestScore;
-  const targetTotal = Math.min(totalFull - 10, baseScore + Math.max(0, safetyMargin));
+  const targetTotal = examGoalScore(totalFull, baseScore, safetyMargin);
+  let cumulativeFull = 0;
+  let allocated = 0;
   const nextSubjects = specs.map((spec): SubjectItem => {
     const existing = prior.find((item) => !used.has(item.id) && sameExamSubject(spec, item));
     if (existing) used.add(existing.id);
-    const target = Math.round(targetTotal * spec.fullScore / totalFull);
-    const targetScore = Math.max(Math.round(spec.fullScore * 0.58), Math.min(Math.round(spec.fullScore * 0.92), target));
+    // 按累计占比取整，避免各科单独舍入导致合计偏离总目标。
+    cumulativeFull += spec.fullScore;
+    const through = Math.round(targetTotal * cumulativeFull / totalFull);
+    const targetScore = through - allocated;
+    allocated = through;
     return {
       ...spec,
       id: existing?.id ?? generateId("sub"),
@@ -169,7 +182,7 @@ export function buildSyncedPlanForGoal({
   const recommendedItems = buildRecommendedMaterialsForMajor({
     majorQuery: `${major.code} ${major.name}`,
     degreeType: major.degreeType,
-    schoolName: university.shortName,
+    schoolName: university.name,
     examPolitics: major.examPolitics,
     examEnglish: major.examEnglish,
     examMath: major.examMath,
@@ -177,12 +190,14 @@ export function buildSyncedPlanForGoal({
     customReferenceBooks: schoolRecordBooks || major.referenceBooks,
   });
   const existingMaterialTitles = new Set(
-    currentStudyState.materials.map((m) => m.title.trim().toLowerCase()),
+    currentStudyState.materials.map((m) => materialTitleKey(m.title)),
   );
   const autoMaterials: StudyMaterial[] = [];
-  for (const item of recommendedItems) {
+  const firstByCategory = recommendedItems.filter((item, index) =>
+    recommendedItems.findIndex(other => other.category === item.category) === index);
+  for (const item of [...firstByCategory, ...recommendedItems]) {
     if (autoMaterials.length >= 6) break;
-    const key = item.title.trim().toLowerCase();
+    const key = materialTitleKey(item.title);
     if (existingMaterialTitles.has(key)) continue;
     existingMaterialTitles.add(key);
     const source = recommendedMaterialSource(item.sourceHint);
@@ -209,6 +224,7 @@ export function buildSyncedPlanForGoal({
     const request: DailyScheduleRequest = {
       ...currentStudyState,
       date: today,
+      notBefore: earliestStudyMinute(today),
       wakeTime: preferences.wakeTime,
       sleepTime: preferences.sleepTime,
       lunchBreakStart: preferences.lunchStart,
@@ -216,6 +232,7 @@ export function buildSyncedPlanForGoal({
       intensity: preferences.intensity ?? recommendScheduleIntensity(currentStudyState.userProfile.dailyHours),
       userNote: `目标 ${university.name} ${major.name}`,
       subjects: nextSubjects,
+      archivedExamSubjects,
       materials: nextMaterials,
       milestones: nextMilestones,
       applyMode: "replace_uncompleted",
@@ -272,12 +289,12 @@ export function buildStudyMaterialsFromMajor(params: {
   const today = getTodayStr();
   const items = buildRecommendedMaterialsForMajor(params);
   const existingTitles = new Set(
-    params.existingMaterials.map((m) => m.title.trim().toLowerCase()),
+    params.existingMaterials.map((m) => materialTitleKey(m.title)),
   );
   const created: StudyMaterial[] = [];
 
   for (const item of items) {
-    const key = item.title.trim().toLowerCase();
+    const key = materialTitleKey(item.title);
     if (existingTitles.has(key)) continue;
     existingTitles.add(key);
     const source = recommendedMaterialSource(item.sourceHint);

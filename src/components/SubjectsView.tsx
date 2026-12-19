@@ -1,5 +1,7 @@
+import { displayExamCode, examSubjectLabel } from "../utils/examScheme";
+import { useCommandTarget, type CommandTarget } from "../hooks/useCommandTarget";
 import { ExamLedgerPanel } from "./ExamLedgerPanel";
-import type { LedgerDraft } from "../utils/examLedgerEditing";
+import type { LedgerDraft, LedgerRequest } from "../utils/examLedgerEditing";
 import { getLatestValidRetestScore } from "../db/studySeed";
 import { renameSubjectTopic } from "../utils/subjectTopics";
 import { type ExamScoreRecord } from "../utils/examScoreLedger";
@@ -35,12 +37,14 @@ import type { Major, University } from "../types/university";
 import { buildTopicPractice } from "../utils/multiRoundPractice";
 
 interface SubjectsViewProps {
+  commandTarget?: CommandTarget;
   subjects: SubjectItem[];
   practiceData: Pick<StudyState, "questionBanks" | "questionAttempts" | "mistakes">;
   onStartTopicPractice: (subjectId: string, topicId: string) => void;
   archivedSubjects?: SubjectItem[];
   examScores: ExamScoreRecord[];
-  openLedger?: boolean;
+  ledgerRequest?: LedgerRequest;
+  onOpenLedger: (request: LedgerRequest) => void;
   onLedgerOpened?: () => void;
   universities: University[];
   activeGoal?: ActiveGoalLink | null;
@@ -94,12 +98,14 @@ function calcMasteryPct(subject: SubjectItem): number {
 
 
 export function SubjectsView({
+  commandTarget,
   subjects,
   practiceData,
   onStartTopicPractice,
   archivedSubjects,
   examScores,
-  openLedger,
+  ledgerRequest,
+  onOpenLedger,
   onLedgerOpened,
   universities,
   activeGoal,
@@ -115,6 +121,9 @@ export function SubjectsView({
   const practiceByTopic = useMemo(() => new Map(buildTopicPractice({ subjects, questionAttempts, questionBanks, mistakes })
     .map((row) => [row.key, row])), [subjects, questionAttempts, questionBanks, mistakes]);
   const [selectedId, setSelectedId] = useState<string>(subjects[0]?.id ?? "");
+  const targetRow = useCommandTarget<HTMLButtonElement>(commandTarget, (id) => {
+    if (id) setSelectedId(id);
+  });
   const [topicRename, setTopicRename] = useState<{ subjectId: string; topicId: string; title: string } | null>(null);
   const [newTopicTitle, setNewTopicTitle] = useState("");
   const [newTopicNote, setNewTopicNote] = useState("");
@@ -151,7 +160,7 @@ export function SubjectsView({
         const latestStat = getLatestValidRetestScore(major.stats);
         list.push({
           key: `${univ.id}::${major.id}`,
-          label: `${univ.shortName} · ${major.code} ${major.name}`,
+          label: [`${univ.shortName} · ${major.code} ${major.name}`, major.college, major.studyMode].filter(Boolean).join(" · "),
           univ,
           major,
           latestStat,
@@ -295,13 +304,21 @@ export function SubjectsView({
       {/* 顶部标题与联动操作 */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">考试科目与刷题台账</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900">考试科目与成绩台账</h1>
           <p className="mt-1 text-sm text-slate-500">
             拆解各科核心章节进度、目标分数分配，并持续追踪历年真题与模考得分走势
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button type="button" onClick={() => onOpenLedger({})}
+            className="glass-action inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold">
+            <FileCheck2 size={15} />真题与模考台账
+          </button>
+          <button type="button" disabled={planBusy || !activeSubject} onClick={() => onOpenLedger({ create: "mock" })}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 disabled:opacity-50">
+            <Plus size={15} />登记成绩
+          </button>
           {primaryTargetInfo?.major && (
             <button
               type="button"
@@ -434,12 +451,13 @@ export function SubjectsView({
               return (
                 <button
                   key={sub.id}
+                  ref={commandTarget?.id === sub.id ? targetRow : undefined}
                   type="button"
                   onClick={() => {
                     if (!active) setTopicRename(null);
                     setSelectedId(sub.id);
                   }}
-                  className={`w-full rounded-2xl border p-4 text-left transition ${
+                  className={`command-record w-full rounded-2xl border p-4 text-left transition ${
                     active
                       ? "border-indigo-500 bg-white shadow-sm ring-2 ring-indigo-100"
                       : "border-slate-200/90 bg-white hover:border-slate-300"
@@ -451,7 +469,7 @@ export function SubjectsView({
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-bold text-white"
                         style={{ backgroundColor: sub.color }}
                       >
-                        {sub.code}
+                        {displayExamCode(sub.code) || "待核"}
                       </span>
                       <div>
                         <div className="text-sm font-bold text-slate-900">{sub.name}</div>
@@ -460,7 +478,7 @@ export function SubjectsView({
                         </div>
                       </div>
                     </div>
-                    <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                    <span className="shrink-0 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                       {sub.stage}
                     </span>
                   </div>
@@ -495,7 +513,7 @@ export function SubjectsView({
                       className="flex h-12 w-12 items-center justify-center rounded-xl font-mono text-sm font-bold text-white"
                       style={{ backgroundColor: activeSubject.color }}
                     >
-                      {activeSubject.code}
+                      {displayExamCode(activeSubject.code) || "待核"}
                     </div>
                     <div>
                       <h2 className="text-lg font-bold text-slate-900">{activeSubject.name}</h2>
@@ -528,7 +546,7 @@ export function SubjectsView({
                       <button
                         type="button"
                         onClick={() => {
-                          const query = `${activeSubject.code ? `${activeSubject.code} ` : ""}${activeSubject.name}`.trim();
+                          const query = examSubjectLabel(activeSubject);
                           const school =
                             activeSubject.category === "专业课"
                               ? primaryTargetInfo?.univ.name
@@ -715,7 +733,7 @@ export function SubjectsView({
         archivedSubjects={archivedSubjects}
         subjects={subjects}
         activeSubject={activeSubject}
-        openAll={openLedger}
+        request={ledgerRequest}
         onOpened={onLedgerOpened}
         records={examScores}
         blocked={planBusy}

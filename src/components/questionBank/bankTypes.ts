@@ -1,8 +1,10 @@
+import type { CommandTarget } from "../../hooks/useCommandTarget";
 import type { BankQuestion, QuestionAttempt, QuestionBankPack, RemoteBankSource } from "../../types/questionBank";
 import type { AiConfig, MistakeItem, PastPaperRecord, StudyMaterial, StudyState, SubjectCategory, SubjectItem } from "../../types/study";
 import type { PracticeMode } from "../../utils/questionPractice";
 
 export interface QuestionBankViewProps {
+  commandTarget?: CommandTarget;
   shortcutsBlocked?: boolean;
   subjects: SubjectItem[];
   questionBanks: QuestionBankPack[];

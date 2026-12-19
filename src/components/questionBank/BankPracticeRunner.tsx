@@ -31,6 +31,8 @@ import {
   applyPracticeEdit,
   extractChoiceLetters,
   getPracticeClock,
+  hasPracticeAnswer,
+  needsShortReview,
   PRACTICE_DRAFT_KEY,
   readPracticeDraft,
   selectPracticeQuestions,
@@ -47,7 +49,6 @@ interface PracticeSession extends PracticeDraft {
   bank: QuestionBankPack;
   questions: BankQuestion[];
   submitted: boolean;
-  finishedAt?: number;
   batchImportedMistakes?: boolean;
   examLoggedToPastPaper?: boolean;
 }
@@ -83,6 +84,7 @@ export function useBankPractice({
     () => pendingDraftRaw ? readPracticeDraft(pendingDraftRaw, questionBanks) : null,
     [pendingDraftRaw, questionBanks],
   );
+  const reviewDraft = draft?.draft.finishedAt !== undefined;
   const storageWarningShown = useRef(false);
 
   const writeDraft = useCallback((raw: string | null) => {
@@ -90,11 +92,13 @@ export function useBankPractice({
     try {
       if (raw === null) window.localStorage.removeItem(PRACTICE_DRAFT_KEY);
       else window.localStorage.setItem(PRACTICE_DRAFT_KEY, raw);
+      return true;
     } catch {
       if (!storageWarningShown.current) {
         storageWarningShown.current = true;
         onNotify("题库草稿无法写入本机，离开页面前请交卷");
       }
+      return false;
     }
   }, [onNotify]);
 
@@ -109,8 +113,11 @@ export function useBankPractice({
     if (previous === next) return false;
     sessionRef.current = next;
     setRenderedSession(next);
-    if (!next || !next.submitted || !previous?.submitted) {
-      writeDraft(next && !next.submitted ? serializePracticeDraft(next) : null);
+    const pendingReview = next?.submitted && next.questions.some((q) => needsShortReview(next, q));
+    if (next && (!next.submitted || pendingReview)) {
+      writeDraft(serializePracticeDraft(next));
+    } else if (!previous?.submitted || previous.questions.some((q) => needsShortReview(previous, q))) {
+      writeDraft(null);
     }
     return true;
   };
@@ -136,7 +143,7 @@ export function useBankPractice({
     }
   }, [pendingDraftRaw, draft, onNotify, writeDraft]);
   useEffect(() => {
-    if ((!session || session.submitted) && !draft) return;
+    if ((!session || session.submitted) && (!draft || reviewDraft || draft.draft.examEndAt === null)) return;
     const refresh = () => setNow(Date.now());
     refresh();
     const timer = window.setInterval(refresh, 1000);
@@ -147,7 +154,7 @@ export function useBankPractice({
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [session?.id, session?.submitted, draft?.draft.id]);
+  }, [session?.id, session?.submitted, draft?.draft.id, reviewDraft]);
 
   const [previewQuestionImg, setPreviewQuestionImg] = useState<string | null>(null);
 
@@ -164,7 +171,8 @@ export function useBankPractice({
     }
     const questions = selectPracticeQuestions(pack, questionAttempts, mode, shuffle);
     if (questions.length === 0) {
-      onNotify(mode === "second_round" ? "当前题包没有曾答错的题目，完成首刷后再试"
+      onNotify(mode === "unseen" ? "已完成本题库全部新题"
+        : mode === "second_round" ? "当前题包没有曾答错的题目，完成首刷后再试"
         : mode === "wrong_only"
         ? "当前题库暂无错题，先刷几道题或切换其他模式"
         : "当前题库没有题目，请先添加题目");
@@ -204,10 +212,22 @@ export function useBankPractice({
     onStart();
   };
 
+  const saveAndReturn = () => {
+    const current = sessionRef.current;
+    if (!current) return;
+    const raw = serializePracticeDraft(current);
+    storageWarningShown.current = false;
+    if (!writeDraft(raw)) return;
+    setDraftRaw(raw);
+    sessionRef.current = null;
+    setRenderedSession(null);
+    onNotify(current.submitted ? "已保留自评进度" : current.mode === "mock_exam" ? "草稿已保存，模考继续计时" : "已保存，可从题库继续作答");
+  };
+
   const resumeDraft = () => {
     if (!draft) return;
     setNow(Date.now());
-    setSession({ ...draft.draft, bank: draft.bank, questions: draft.questions, submitted: false });
+    setSession({ ...draft.draft, bank: draft.bank, questions: draft.questions, submitted: reviewDraft });
     onStart();
   };
 
@@ -219,7 +239,7 @@ export function useBankPractice({
     const next: QuestionAttempt[] = [];
     for (const q of targetQuestions) {
       const userAnswer = sess.answers[q.id] ?? "";
-      if (!userAnswer.trim() && sess.shortMastered[q.id] === undefined) continue;
+      if (!hasPracticeAnswer(sess, q.id)) continue;
       const correct = isQuestionAnswerCorrect(
         q,
         userAnswer,
@@ -282,7 +302,9 @@ export function useBankPractice({
   };
 
   const handleMarkShortSelf = (q: BankQuestion, mastered: boolean) => {
-    if (!session || sessionRef.current?.shortMastered[q.id] !== undefined || sessionRef.current?.submitted) return;
+    const session = sessionRef.current;
+    if (!session || q.type !== "short" || session.shortMastered[q.id] !== undefined) return;
+    if (session.submitted && !needsShortReview(session, q)) return;
     const nextSession: PracticeSession = {
       ...session,
       checkedIds: { ...session.checkedIds, [q.id]: true },
@@ -295,25 +317,30 @@ export function useBankPractice({
     const session = sessionRef.current;
     if (!session || session.submitted) return;
     const now = Date.now();
+    const firstReview = session.questions.findIndex((q) => needsShortReview(session, q));
     const checkedAll: Record<string, boolean> = {};
     session.questions.forEach((q) => {
       checkedAll[q.id] = true;
     });
     const nextSession: PracticeSession = {
       ...session,
+      currentIndex: firstReview < 0 ? session.currentIndex : firstReview,
       checkedIds: checkedAll,
       submitted: true,
       finishedAt: Math.min(now, session.examEndAt ?? now),
     };
     setSession(nextSession);
     recordAttemptForQuestions(nextSession, session.questions.filter((q) =>
-      q.type === "short" ? session.shortMastered[q.id] === undefined : !session.checkedIds[q.id],
+      q.type !== "short" && !session.checkedIds[q.id],
     ));
   };
 
   const practiceRegion = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (session?.id) practiceRegion.current?.focus({ preventScroll: true });
+    if (session?.id) {
+      practiceRegion.current?.focus({ preventScroll: true });
+      practiceRegion.current?.scrollIntoView({ block: "start" });
+    }
   }, [session?.id]);
 
   const moveQuestion = (direction: number) => setSession((previous) => {
@@ -345,8 +372,8 @@ export function useBankPractice({
     }
   });
 
-  const runner = session && <BankPracticeRunner session={session} now={now} subjects={subjects} mistakes={mistakes}
-    practiceRegion={practiceRegion} confirmEnd={confirmEnd} setConfirmEnd={setConfirmEnd} setSession={setSession}
+  const runner = session && <BankPracticeRunner key={session.id} session={session} now={now} subjects={subjects} mistakes={mistakes}
+    practiceRegion={practiceRegion} saveAndReturn={saveAndReturn} setSession={setSession}
     handleSubmitFullSession={handleSubmitFullSession} handleCheckSingleQuestion={handleCheckSingleQuestion}
     handleMarkShortSelf={handleMarkShortSelf} handleSelectOption={handleSelectOption}
     onNotify={onNotify} onAddMistakeFromQuestion={onAddMistakeFromQuestion} onBatchAddMistakes={onBatchAddMistakes}
@@ -355,19 +382,19 @@ export function useBankPractice({
       {draft && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm">
           <div>
-            <p className="font-semibold text-indigo-900">{draft.bank.title} · {draft.bank.topicPracticeScope ? "补漏小卷草稿"
+            <p className="font-semibold text-indigo-900">{draft.bank.title} · {reviewDraft ? "已交卷，待自评" : draft.draft.mode === "unseen" ? "新题练习草稿" : draft.bank.topicPracticeScope ? "补漏小卷草稿"
               : draft.draft.mode === "mock_exam" ? "限时模考草稿"
                 : draft.draft.mode === "second_round" ? "二刷提分草稿" : "刷题草稿"}</p>
             <p className="text-xs text-indigo-700">
               第 {draft.draft.currentIndex + 1}/{draft.questions.length} 题
-              {draft.draft.examEndAt !== null && (getPracticeClock(draft.draft, now).expired
+              {!reviewDraft && draft.draft.examEndAt !== null && (getPracticeClock(draft.draft, now).expired
                 ? " · 模考已到时，可交卷查看成绩"
                 : ` · 剩余 ${formatDuration(getPracticeClock(draft.draft, now).remainingSec ?? 0)}`)}
             </p>
           </div>
           <div className="flex gap-2">
             <button type="button" onClick={resumeDraft} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white">
-              {getPracticeClock(draft.draft, now).expired ? "查看并交卷" : "继续作答"}
+              {reviewDraft ? "继续自评" : getPracticeClock(draft.draft, now).expired ? "查看并交卷" : "继续作答"}
             </button>
             <button type="button" onClick={() => setConfirmEnd(true)} className="rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700">
               放弃草稿
@@ -397,8 +424,7 @@ type RunnerProps = Pick<PracticeProps, "subjects" | "mistakes" | "onNotify" | "o
   session: PracticeSession;
   now: number;
   practiceRegion: React.RefObject<HTMLDivElement | null>;
-  confirmEnd: boolean;
-  setConfirmEnd: (confirm: boolean) => void;
+  saveAndReturn: () => void;
   setSession: (update: PracticeSession | null | ((previous: PracticeSession | null) => PracticeSession | null)) => boolean;
   handleSubmitFullSession: () => void;
   handleCheckSingleQuestion: (question: BankQuestion) => void;
@@ -408,10 +434,12 @@ type RunnerProps = Pick<PracticeProps, "subjects" | "mistakes" | "onNotify" | "o
   setPreviewQuestionImg: (url: string | null) => void;
 };
 
-function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, confirmEnd, setConfirmEnd,
+function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, saveAndReturn,
   setSession, handleSubmitFullSession, handleCheckSingleQuestion, handleSelectOption, handleMarkShortSelf, onNotify,
   onRecordMockExamPaper, onAddMistakeFromQuestion, onBatchAddMistakes, previewQuestionImg, setPreviewQuestionImg }: RunnerProps) {
   const previewLayer = useModalEscape<HTMLDivElement>(() => setPreviewQuestionImg(null), Boolean(previewQuestionImg));
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const [ledgerSubjectId, setLedgerSubjectId] = useState<string>();
   const currQ = session.questions[session.currentIndex];
   if (!currQ) {
     return (
@@ -432,9 +460,16 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
   );
   const alreadyInMistakes = mistakes.some((mistake) => matchesBankMistake(mistake, currQ, session.bank));
 
-  const totalAnswered = session.questions.filter(
-    (q) => (session.answers[q.id] ?? "").trim().length > 0 || session.checkedIds[q.id],
-  ).length;
+  const unanswered = session.questions.filter((q) => !hasPracticeAnswer(session, q.id));
+  const totalAnswered = session.questions.length - unanswered.length;
+  const reviewCount = session.submitted ? session.questions.filter((q) => needsShortReview(session, q)).length : 0;
+  const canReview = session.shortMastered[currQ.id] === undefined && (!session.submitted || needsShortReview(session, currQ));
+  const jumpNext = (matches: (q: BankQuestion) => boolean) => {
+    const next = session.questions.findIndex((q, index) => index > session.currentIndex && matches(q));
+    const index = next < 0 ? session.questions.findIndex(matches) : next;
+    if (index >= 0) setSession({ ...session, currentIndex: index });
+    practiceRegion.current?.focus({ preventScroll: true });
+  };
   const totalCorrectCount = session.questions.filter((q) => {
     const isDone = session.submitted || Boolean(session.checkedIds[q.id]);
     if (!isDone) return false;
@@ -472,6 +507,8 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
     examFullScore: session.examFullScore ?? session.bank.examFullScore,
   });
   const sessionCategory = subject?.category ?? baseCategory;
+  const matchingSubjects = subjects.filter(item => item.category === sessionCategory);
+  const ledgerSubject = ledgerSubjectId ?? subject?.id ?? "";
   const scaledScore = Math.round((totalCorrectCount / session.questions.length) * fullScore);
   const typeBreakdown = (["single", "multiple", "short"] as const)
     .map((t) => {
@@ -502,7 +539,7 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
 
   return (
     <div ref={practiceRegion} tabIndex={0} aria-label="刷题与模考工作台"
-      className="mx-auto max-w-5xl space-y-5 p-6 outline-none md:p-8">
+      className="mx-auto max-w-5xl space-y-4 p-3 outline-none md:p-6">
       <p className="rounded-xl bg-indigo-50/60 px-3 py-2 text-xs text-slate-600">
         快捷键：A–D / 1–4 选答案 · Enter 核对或下一题 · ← / → 翻题 · F 标记待查 · M 收入错题本
       </p>
@@ -511,11 +548,11 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
         <div className="flex min-w-0 items-center gap-3">
           <button
             type="button"
-            onClick={() => session.submitted ? setSession(null) : setConfirmEnd(true)}
+            onClick={() => session.submitted && !reviewCount ? setSession(null) : saveAndReturn()}
             className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-100"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            {session.submitted ? "返回题库列表" : "结束并返回"}
+            {reviewCount ? "保存自评进度" : session.submitted ? "返回题库列表" : isMockMode ? "保存返回（继续计时）" : "保存并返回"}
           </button>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
@@ -535,14 +572,14 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
                   ? "随机抽题"
                   : session.mode === "wrong_only"
                     ? "错题重练"
-                    : session.mode === "second_round" ? "二刷提分" : "顺序刷题"}{" "}
+                    : session.mode === "unseen" ? "只练新题" : session.mode === "second_round" ? "二刷提分" : "顺序刷题"}{" "}
               · 第 {session.currentIndex + 1} / {session.questions.length} 题
               {flaggedCount > 0 ? ` · 待查 ${flaggedCount} 题` : ""}
             </div>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {remainingSec !== null ? (
             <span
               className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono text-xs font-bold ${
@@ -563,7 +600,10 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
             </span>
           )}
 
-          {session.submitted ? (
+          {reviewCount > 0 ? (
+            <button type="button" className="rounded-xl bg-indigo-600 px-3 py-2 text-xs font-semibold text-white"
+              onClick={() => jumpNext((q) => needsShortReview(session, q))}>定位待自评题 · {reviewCount}</button>
+          ) : session.submitted ? (
             <span className="rounded-xl bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700">
               本次答对 {totalCorrectCount} / {session.questions.length} 题（
               {sessionAccuracyPct}%）
@@ -571,7 +611,7 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
           ) : (
             <button
               type="button"
-              onClick={handleSubmitFullSession}
+              onClick={() => !expired && unanswered.length ? setConfirmSubmit(true) : handleSubmitFullSession()}
               className="rounded-xl bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-indigo-700"
             >
               {expired ? "交卷并查看成绩" : `交卷并统一判分（已做 ${totalAnswered}/${session.questions.length}）`}
@@ -585,22 +625,27 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
           模考时间已到，已锁定作答。交卷后可查看成绩并计入台账。
         </p>
       )}
-      {confirmEnd && (
+      {confirmSubmit && (
         <ConfirmModal
-          title="结束本次练习"
-          description="结束会清除本次作答草稿。你也可以取消并交卷查看成绩。"
-          confirmText="结束练习"
-          onCancel={() => setConfirmEnd(false)}
+          title={`还有 ${unanswered.length} 道题未答`}
+          description="交卷后无法继续作答，未答题按零分计算。取消后可点「下一道未答」定位漏题。"
+          confirmText="仍然交卷"
+          danger={false}
+          onCancel={() => setConfirmSubmit(false)}
           onConfirm={() => {
-            setConfirmEnd(false);
-            setSession(null);
-            onNotify("已结束练习并清除草稿");
+            setConfirmSubmit(false);
+            handleSubmitFullSession();
           }}
         />
       )}
 
+      {reviewCount > 0 && (
+        <p role="status" className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          已交卷，还有 {reviewCount} 道简答题待自评。请对照参考要点评分，全部评完后显示成绩。
+        </p>
+      )}
       {/* 交卷后的整卷成绩诊断报告卡 */}
-      {session.submitted && (
+      {session.submitted && !reviewCount && (
         <div className="rounded-2xl border border-indigo-200/80 bg-gradient-to-br from-indigo-50/80 via-white to-violet-50/70 p-5 shadow-xs">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
@@ -611,7 +656,7 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
                 </h3>
               </div>
               <p className="mt-1 text-xs text-slate-500">
-                共 {session.questions.length} 题，答对 {totalCorrectCount} 题，总耗时{" "}
+                共 {session.questions.length} 题，答对 {totalCorrectCount} 题，未答 {unanswered.length} 题，总耗时{" "}
                 {formatDuration(elapsedSec)}（均题 {avgSecPerQuestion} 秒）
                 {wrongQuestions.length > 0
                   ? `；有 ${wrongQuestions.length} 道薄弱/错题可一键入错题本`
@@ -702,6 +747,17 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
               </button>
             )}
 
+            {onRecordMockExamPaper && !session.bank.topicPracticeScope && matchingSubjects.length > 1 && (
+              <label className="flex min-w-0 max-w-full items-center gap-2 text-xs text-slate-700">
+                <span className="shrink-0">计分科目</span>
+                <select className="min-w-0 rounded-lg border border-slate-200 bg-white p-2"
+                  value={ledgerSubject} disabled={session.examLoggedToPastPaper}
+                  onChange={event => setLedgerSubjectId(event.target.value)}>
+                  <option value="">暂不分科（仅记入台账）</option>
+                  {matchingSubjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+            )}
             {onRecordMockExamPaper && !session.bank.topicPracticeScope && (
               <button
                 type="button"
@@ -710,7 +766,7 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
                   const minutesUsed = Math.max(1, Math.round(elapsedSec / 60));
                   onRecordMockExamPaper({
                     subjectCategory: sessionCategory,
-                    subjectId: subject?.id,
+                    subjectId: ledgerSubject || undefined,
                     year: new Date(session.finishedAt ?? Date.now()).getFullYear(),
                     sourceBankId: session.bankId,
                     sourceSessionId: session.id,
@@ -751,6 +807,18 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
             全卷答题卡（已做 {totalAnswered}/{session.questions.length}
             {flaggedCount > 0 ? ` · 待查 ${flaggedCount}` : ""}）
           </span>
+          <div className="flex flex-wrap gap-2">
+            {unanswered.length > 0 && <button type="button"
+              onClick={() => jumpNext((q) => !hasPracticeAnswer(session, q.id))}
+              className="rounded-lg bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-700">
+              下一道未答 · {unanswered.length}
+            </button>}
+            {flaggedCount > 0 && <button type="button"
+              onClick={() => jumpNext((q) => Boolean(session.flaggedIds[q.id]))}
+              className="rounded-lg bg-amber-50 px-2.5 py-1.5 font-semibold text-amber-700">
+              下一道待查 · {flaggedCount}
+            </button>}
+          </div>
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
             <span className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded border border-slate-300 bg-slate-50" />
@@ -788,11 +856,11 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
               session.answers[q.id] ?? "",
               session.shortMastered[q.id],
             );
-            const hasAns = (session.answers[q.id] ?? "").trim().length > 0;
+            const hasAns = hasPracticeAnswer(session, q.id);
             const flagged = Boolean(session.flaggedIds[q.id]);
 
             let cls = "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100";
-            if (isDone) {
+            if (isDone && hasAns && !needsShortReview(session, q)) {
               cls = ok
                 ? "border-emerald-300 bg-emerald-50 text-emerald-700"
                 : "border-rose-300 bg-rose-50 text-rose-700";
@@ -803,6 +871,7 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
             return (
               <button
                 key={q.id}
+                aria-current={isCurr ? "step" : undefined}
                 type="button"
                 onClick={() => setSession((previous) => previous && { ...previous, currentIndex: idx })}
                 className={`relative flex h-7 w-7 items-center justify-center rounded-lg border text-xs font-bold transition ${cls} ${
@@ -937,9 +1006,12 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
               )
             ) : (
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-medium text-slate-500">自评结果：</span>
+                <span className="text-xs font-medium text-slate-500">
+                  {session.submitted && !hasPracticeAnswer(session, currQ.id) ? "本题未答，计零分" : canReview ? "对照下方要点自评，提交后不可修改" : "已自评"}
+                </span>
                 <button
                   type="button"
+                  disabled={!canReview}
                   onClick={() => handleMarkShortSelf(currQ, true)}
                   className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
                     session.shortMastered[currQ.id] === true
@@ -952,6 +1024,7 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
                 </button>
                 <button
                   type="button"
+                  disabled={!canReview}
                   onClick={() => handleMarkShortSelf(currQ, false)}
                   className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
                     session.shortMastered[currQ.id] === false

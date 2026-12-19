@@ -1,4 +1,4 @@
-import type { SubjectCategory } from "../types/study";
+import type { SubjectCategory, UndergradTier } from "../types/study";
 import type { DegreeType, RegionZone, UniversityTag } from "../types/university";
 import { EXTRA_RAW_CATALOG } from "./chinaUniversityCatalogExtra";
 import { matchMajorKnowledge } from "./majorKnowledgeBase";
@@ -348,6 +348,36 @@ export function searchCatalogUniversities(
     }
     return item.aliases.some((a) => a.toLowerCase().includes(q));
   }).slice(0, limit);
+}
+
+const C9_NAMES = new Set([
+  "清华大学",
+  "北京大学",
+  "复旦大学",
+  "上海交通大学",
+  "浙江大学",
+  "南京大学",
+  "中国科学技术大学",
+  "哈尔滨工业大学",
+  "西安交通大学",
+]);
+
+export function inferTierFromCatalog(entry: CatalogUniversityEntry): UndergradTier {
+  if (C9_NAMES.has(entry.name)) return "c9";
+  if (entry.tags.includes("985")) return "985";
+  if (entry.tags.includes("211") || entry.tags.includes("双一流")) return "211";
+  return "public_first";
+}
+
+export function findExactCatalogUniversity(query: string): CatalogUniversityEntry | null {
+  const q = query.trim().toLowerCase();
+  if (!q) return null;
+  const matches = CHINA_UNIVERSITY_CATALOG.filter(item =>
+    item.name === q || item.schoolCode === q || item.shortName.toLowerCase() === q ||
+    item.aliases.some(alias => alias.toLowerCase() === q),
+  );
+  return matches.find(item => item.name === q || item.schoolCode === q) ??
+    (matches.length === 1 ? matches[0] : null);
 }
 
 export function findCatalogUniversity(nameOrQuery: string): CatalogUniversityEntry | null {

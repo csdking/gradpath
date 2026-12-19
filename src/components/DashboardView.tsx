@@ -1,9 +1,13 @@
+import { StudyBanner } from "./StudyBanner";
 import { calcDaysUntilExam } from "../utils/examMilestones";
 import { ErrorBoundary } from "./ErrorBoundary";
-import { examSubjectKey, resolveRetestExamScheme, type ExamSubject } from "../utils/examScheme";
+import { examSubjectLabel, examGoalScore, examSubjectKey, resolveRetestExamScheme, type ExamSubject } from "../utils/examScheme";
 import { getRetestScoreRows, summarizeRetestScores, type ExamScoreRecord } from "../utils/examScoreLedger";
 import {
   ArrowRight,
+  ChartNoAxesCombined,
+  LayoutDashboard,
+  FileText,
   Award,
   BookMarked,
   CalendarClock,
@@ -33,7 +37,7 @@ import {
   type SubjectItem,
 } from "../types/study";
 import type { Major, University } from "../types/university";
-import { timeToMinutes } from "../utils/scheduleTimeline";
+import { isArchivedPlan, timeToMinutes } from "../utils/scheduleTimeline";
 import type { NavTab } from "./Sidebar";
 import { UniversityLogo } from "./UniversityLogo";
 
@@ -44,6 +48,7 @@ const DashboardAnalysis = lazy(() => import("./DashboardAnalysis"));
 export interface DashboardViewProps {
   universities: University[];
   subjects: SubjectItem[];
+  archivedSubjects?: SubjectItem[];
   examScores: ExamScoreRecord[];
   dailyBlocks: DailyTimeBlock[];
   mistakes: MistakeItem[];
@@ -77,6 +82,7 @@ export interface DashboardViewProps {
 export function DashboardView({
   universities,
   subjects,
+  archivedSubjects,
   examScores,
   dailyBlocks,
   mistakes,
@@ -200,10 +206,8 @@ export function DashboardView({
     };
   }, [retestPrep, summaryScheme]);
 
-  const latestRetestScore = useMemo(() => {
-    if (!goalPair) return null;
-    return getLatestValidRetestScore(goalPair.major.stats)?.retestScore ?? null;
-  }, [goalPair]);
+  const latestStat = goalPair ? getLatestValidRetestScore(goalPair.major.stats) : null;
+  const latestRetestScore = latestStat?.retestScore ?? null;
 
   const goalNeedsSync = useMemo(() => {
     if (!goalPair || !activeGoal) return false;
@@ -214,9 +218,10 @@ export function DashboardView({
   }, [activeGoal, goalPair]);
 
   const safetyTargetScore = useMemo(() => {
-    if (latestRetestScore === null) return null;
-    return latestRetestScore + (activeGoal?.safetyMargin ?? 15);
-  }, [latestRetestScore, activeGoal]);
+    if (!localRetestScheme || latestRetestScore === null) return null;
+    const fullScore = localRetestScheme.reduce((sum, paper) => sum + paper.fullScore, 0);
+    return examGoalScore(fullScore, latestRetestScore, activeGoal?.safetyMargin ?? 15);
+  }, [latestRetestScore, activeGoal, localRetestScheme]);
 
   // 今日时间块数据
   const todayBlocks = useMemo(
@@ -230,46 +235,37 @@ export function DashboardView({
     () => todayBlocks.filter((b) => b.completed).length,
     [todayBlocks],
   );
-  const nextPendingBlock = useMemo(
-    () => todayBlocks.find((b) => !b.completed && b.subjectCategory !== "休息") ?? null,
-    [todayBlocks],
-  );
+  const now = new Date();
+  const currentMinute = now.getHours() * 60 + now.getMinutes();
+  const nextPendingBlock = todayBlocks.find(b => !b.completed && b.subjectCategory !== "休息"
+    && timeToMinutes(b.endTime) > currentMinute && !isArchivedPlan(b, archivedSubjects));
+  const archivedToday = todayBlocks.filter(b => !b.completed && isArchivedPlan(b, archivedSubjects)).length;
 
   return (
-    <div className="mx-auto max-w-7xl px-6 py-5 lg:px-8">
-      {/* 顶部标题 */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">备考总览</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            聚焦「{examTarget.label}」（{examTarget.date}）· 实时追踪今日执行、目标院校差距与各科掌握度
-          </p>
+    <div className="mx-auto max-w-7xl px-4 py-5 lg:px-7">
+      <StudyBanner title="备考总览" subtitle={`${examTarget.label}  ·  初试日期 ${examTarget.date}`}>
+        <button type="button" onClick={() => onNavigateTab("schedule")}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">
+          <Sparkles size={15} /> 每日安排表与 AI 排程
+        </button>
+        <button type="button" onClick={onOpenWeeklyReport}
+          className="glass-action inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold">
+          <FileText size={15} />备考周报
+        </button>
+        <div className="view-switch" role="group" aria-label="备考总览视图">
+          {["今日驾驶舱", "学情分析看板"].map((label, index) => (
+            <button key={label} type="button" aria-pressed={analysisOpen === Boolean(index)}
+              className="flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold"
+              onClick={() => setAnalysisOpen(Boolean(index))}>
+              {index ? <ChartNoAxesCombined size={15} /> : <LayoutDashboard size={15} />}{label}
+            </button>
+          ))}
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={onOpenWeeklyReport}
-            className="rounded-xl border border-indigo-200 bg-white px-4 py-2 text-xs font-semibold text-indigo-700">备考周报</button>
-          <button
-            type="button"
-            onClick={() => onNavigateTab("schedule")}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-indigo-200 transition hover:bg-indigo-700"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            每日安排表与 AI 排程
-          </button>
-        </div>
-      </div>
-
-      <div className="mt-4 flex gap-2" aria-label="备考总览视图">
-        {["今日驾驶舱", "学情分析看板"].map((label, index) => (
-          <button key={label} type="button" aria-pressed={analysisOpen === Boolean(index)}
-            className="rounded-lg border border-slate-200 px-3 py-1.5 text-sm aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700"
-            onClick={() => setAnalysisOpen(Boolean(index))}>{label}</button>
-        ))}
-      </div>
+      </StudyBanner>
 
       {/* 主目标横幅 / 空态引导 */}
       {goalPair ? (
-        <div className="mt-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-xs">
+        <div className="study-panel mt-4 p-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
               <UniversityLogo
@@ -297,11 +293,11 @@ export function DashboardView({
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
                   <span>
-                    初试科目：{goalPair.major.examMath} / {goalPair.major.examMajor}
+                    初试科目：{localRetestScheme?.map(examSubjectLabel).join(" / ")}
                   </span>
                   {latestRetestScore !== null && (
                     <span>
-                      最新参考复试线：<strong className="text-slate-800">{latestRetestScore} 分</strong>
+                      {latestStat?.year} 年参考复试线：<strong className="text-slate-800">{latestRetestScore} 分</strong>
                       {safetyTargetScore !== null && (
                         <>
                           {" "}
@@ -336,6 +332,12 @@ export function DashboardView({
             </div>
           </div>
 
+          {archivedToday > 0 && (
+            <button type="button" onClick={() => onOpenScheduleDate(today)}
+              className="mt-3 text-left text-xs font-semibold text-indigo-700 hover:underline">
+              今天保留了 {archivedToday} 个旧科目时段，点击查看或重新排程
+            </button>
+          )}
           {goalNeedsSync && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
               <span>
@@ -354,7 +356,7 @@ export function DashboardView({
           )}
         </div>
       ) : (
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-dashed border-indigo-300 bg-indigo-50 p-4">
+        <div className="study-panel mt-4 flex flex-wrap items-center justify-between gap-4 p-4">
           <div>
             <div className="flex items-center gap-2">
               <Target className="h-4 w-4 text-indigo-600" />
@@ -363,7 +365,7 @@ export function DashboardView({
               </span>
             </div>
             <p className="mt-1 text-xs text-slate-600">
-              研路不会替你预设默认专业。先填写「我的信息」定制多梯队择校方案，或直接选取目标院校，系统将按你的实际考纲生成科目与每日复习计划。
+              填写信息获取择校推荐，或直接选择院校，按考纲生成科目与复习计划。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -374,7 +376,7 @@ export function DashboardView({
                 className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
               >
                 <HelpCircle className="h-3.5 w-3.5" />
-                零基础先看新手村
+                新手村
               </button>
             )}
             <button
@@ -383,14 +385,14 @@ export function DashboardView({
               className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
             >
               <Sparkles className="h-3.5 w-3.5" />
-              去填写我的信息（推荐）
+              填写我的信息
             </button>
             <button
               type="button"
               onClick={onOpenTargetAcquire}
               className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
             >
-              直接选择意向院校
+              选择意向院校
             </button>
           </div>
         </div>
@@ -398,7 +400,7 @@ export function DashboardView({
 
       {!analysisOpen ? <>
       {/* 4 个核心 KPI 卡片（错题复盘替代重复倒计时，减少横幅堆叠） */}
-      <div className="mt-4 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+      <div className="study-stats mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div
           className={`rounded-2xl border p-4 shadow-xs ${
             dueMistakes.length > 0
@@ -414,7 +416,7 @@ export function DashboardView({
               }`}
             />
           </div>
-          <div className="mt-2 flex items-baseline justify-between gap-2">
+          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-1">
             <div className="flex items-baseline gap-1">
               <span
                 className={`text-2xl font-bold ${
@@ -479,7 +481,7 @@ export function DashboardView({
             <span className="text-xs text-slate-500">分钟</span>
           </div>
           <div className="mt-1 text-[11px] text-slate-400">
-            累计 {(focusStats.totalMinutes / 60).toFixed(1)} 小时 · {focusStats.totalSessions} 次番茄
+            累计 {focusStats.totalMinutes} 分钟 · {focusStats.totalSessions} 次番茄
           </div>
         </div>
 
@@ -493,16 +495,16 @@ export function DashboardView({
       </div>
 
       {/* 下一官方时间节点 & 复试冲刺联动横条 */}
-      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <div className="study-row mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-xs">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <CalendarClock className="h-4 w-4 shrink-0 text-indigo-600" />
             {nextMilestone ? (
-              <span className="truncate text-slate-700">
-                下一关键节点：<strong className="text-slate-900">{nextMilestone.title}</strong>
-                <span className="ml-1.5 text-slate-500">
-                  （{nextMilestone.date} · 还有{" "}
-                  <strong className="text-indigo-600">{Math.max(0, calcDaysUntilExam(nextMilestone.date) ?? 0)}</strong> 天）
+              <span className="leading-5 text-slate-700">
+                下一节点 · <strong className="text-slate-900">{nextMilestone.title}</strong>
+                <span className="block text-slate-500">
+                  {nextMilestone.date} · 还有{" "}
+                  <strong className="text-indigo-600">{Math.max(0, calcDaysUntilExam(nextMilestone.date) ?? 0)}</strong> 天
                 </span>
               </span>
             ) : (
@@ -562,7 +564,7 @@ export function DashboardView({
       </div>
 
       {/* 首屏优先区：左今日安排速览 + 右今日待办快捷打卡 */}
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="study-row mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* 今日安排表速览 */}
         <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-6">
           <div className="flex items-center justify-between">

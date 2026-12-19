@@ -20,7 +20,9 @@ import {
   POPULAR_MAJOR_SUGGESTIONS,
   searchCatalogUniversities,
 } from "../db/chinaUniversityCatalog";
-import { openExternalUrl } from "../db/storage";
+import { getUniversityMajorRecords } from "../db/universityMajorDb";
+import { projectStats, schoolProjects } from "../db/admissionHistory";
+import { generateId, openExternalUrl } from "../db/storage";
 import { useModalEscape } from "../hooks/useModalEscape";
 import type { AiConfig } from "../types/study";
 import type { DegreeType, RegionZone, University } from "../types/university";
@@ -49,7 +51,7 @@ const SOURCE_BADGE: Record<
   offline_rule: {
     label: "离线高校库 + 专业规则库组装",
     cls: "bg-sky-50 text-sky-700 border-sky-200",
-    tip: "基础校情来自内置全国高校索引，初复试科目按学科门类匹配，复试线为参考估算，可直接在下方修正或打开官网核对。",
+    tip: "基础校情来自内置全国高校索引，初复试科目按学科门类匹配。可选择校方公示项目导入历年数据，未收录的分数留空。",
   },
   ai_knowledge: {
     label: "AI 智能补全（建议对照官网核准）",
@@ -57,7 +59,7 @@ const SOURCE_BADGE: Record<
     tip: "已结合大模型补全自命题科目、复试细节与政策框架；请务必对照研招网最新专业目录确认。",
   },
   guide_ai: {
-    label: "官网简章 AI 精准提取",
+    label: "官网简章 AI 提取 · 待核对",
     cls: "bg-emerald-50 text-emerald-700 border-emerald-200",
     tip: "基于你粘贴的官网简章原文自动抽取结构化字段，可微调后保存。",
   },
@@ -85,6 +87,9 @@ export function TargetAcquireModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [draftUniv, setDraftUniv] = useState<University | null>(null);
+  const [projectKey, setProjectKey] = useState("");
+  const [lineYear, setLineYear] = useState(String(new Date().getFullYear()));
+  const [line, setLine] = useState("");
   const [sourceMode, setSourceMode] = useState<AcquireSourceMode>("offline_rule");
   const [warnings, setWarnings] = useState<string[]>([]);
 
@@ -117,6 +122,8 @@ export function TargetAcquireModal({
         aiConfig,
       );
       setDraftUniv(result.university);
+      setProjectKey("");
+      setLine("");
       setSourceMode(result.sourceMode);
       setWarnings(result.warnings);
       setStep(2);
@@ -128,12 +135,32 @@ export function TargetAcquireModal({
   };
 
   const handleConfirmSave = async () => {
-    if (!draftUniv) return;
+    if (!draftUniv || !draftMajor) return;
+    if (!project && line && (!/^\d{4}$/.test(lineYear) || Number(lineYear) < 1900 || !Number.isInteger(Number(line)) || Number(line) < 1 || Number(line) > 500)) {
+      setErrorMsg("请填写四位年份和 1 至 500 的复试线。");
+      return;
+    }
     setErrorMsg(null);
     setSaving(true);
     try {
+      const major = { ...draftMajor };
+      if (project) {
+        const record = getUniversityMajorRecords(project.school).find(r => r.majorCode === project.code);
+        major.code = project.code;
+        major.name = project.name;
+        major.college = project.college;
+        major.studyMode = project.mode;
+        major.degreeType = record?.degreeType ?? major.degreeType;
+        major.stats = projectStats(project, major.id, () => generateId("stat"));
+      } else if (!latestStat && line) {
+        major.stats = [{
+          id: generateId("stat"), majorId: major.id, year: Number(lineYear), retestScore: Number(line),
+          applicants: null, admitted: null, exemptAdmitted: null, applyAdmitRatio: "", retestEnterCount: null,
+          minAdmitScore: null, avgAdmitScore: null, singleSubjectLine: "", notes: "手动填写",
+        }];
+      }
       await onApply({
-        university: draftUniv,
+        university: { ...draftUniv, majors: [major] },
         setAsPrimaryGoal,
         safetyMargin: Math.max(0, safetyMargin),
         regenerateTodayBlocks: setAsPrimaryGoal && regenerateTodayBlocks,
@@ -147,17 +174,25 @@ export function TargetAcquireModal({
   };
 
   const draftMajor = draftUniv?.majors[0];
+  const projectCode = draftMajor?.code.trim().toUpperCase();
+  const projects = draftUniv && projectCode ? schoolProjects(draftUniv.name, projectCode) : [];
+  const project = projects.find(item => item.key === projectKey);
   const latestStat = draftMajor?.stats[0];
 
   const updateMajorField = <K extends keyof NonNullable<typeof draftMajor>>(
     field: K,
     value: NonNullable<typeof draftMajor>[K],
   ) => {
+    const changedProgram = field === "code" || field === "name";
+    if (changedProgram) {
+      setProjectKey("");
+      setLine("");
+    }
     setDraftUniv((prev) => {
       if (!prev || !prev.majors[0]) return prev;
       return {
         ...prev,
-        majors: [{ ...prev.majors[0], [field]: value }, ...prev.majors.slice(1)],
+        majors: [{ ...prev.majors[0], [field]: value, stats: changedProgram ? [] : prev.majors[0].stats }, ...prev.majors.slice(1)],
       };
     });
   };
@@ -493,11 +528,22 @@ export function TargetAcquireModal({
                   <div className="sm:col-span-2">
                     <label className="text-[11px] font-semibold text-slate-600">专业名称</label>
                     <input
-                      value={draftMajor.name}
+                      value={project?.name ?? draftMajor.name}
+                      readOnly={!!project}
                       onChange={(e) => updateMajorField("name", e.target.value)}
                       className={inputCls}
                     />
                   </div>
+                  {projects.length > 0 && <div className="sm:col-span-3">
+                    <label className="text-[11px] font-semibold text-slate-600">校方公示项目 · 选择后按院系导入历年数据</label>
+                    <select className={inputCls} aria-label="校方公示项目" value={projectKey}
+                      onChange={e => setProjectKey(e.target.value)}>
+                      <option value="">{latestStat ? "保留简章提取结果" : "暂不导入公示数据"}</option>
+                      {projects.map(p => <option key={p.key} value={p.key}>
+                        {p.college} · {p.mode} · {p.name} · {p.years.length} 年
+                      </option>)}
+                    </select>
+                  </div>}
                   <div>
                     <label className="text-[11px] font-semibold text-slate-600">初试政治</label>
                     <input
@@ -534,20 +580,18 @@ export function TargetAcquireModal({
                   </div>
                   <div>
                     <label className="text-[11px] font-semibold text-slate-600">
-                      最新参考复试线
+                      {project ? `${project.years[0].source.year} 年公示复试线` : latestStat ? `${latestStat.year} 年简章复试线` : "手填复试线（可选）"}
                     </label>
-                    <input
-                      type="number"
-                      value={latestStat?.retestScore ?? ""}
-                      onChange={(e) =>
-                        updateLatestStat({
-                          retestScore: e.target.value
-                            ? Number.parseInt(e.target.value, 10)
-                            : null,
-                        })
-                      }
-                      className={inputCls}
-                    />
+                    <div className="flex gap-1">
+                      {!project && !latestStat && <input type="number" aria-label="手填复试线年份"
+                        value={lineYear} onChange={e => setLineYear(e.target.value)} className={inputCls + " min-w-0"} />}
+                      <input type="number" aria-label="复试线" readOnly={!!project}
+                        placeholder={project ? "未公布" : "分数"}
+                        value={project ? project.years[0].line ?? "" : latestStat ? latestStat.retestScore ?? "" : line}
+                        onChange={e => latestStat ? updateLatestStat({ retestScore: e.target.value ? Number(e.target.value) : null })
+                          : setLine(e.target.value)}
+                        className={inputCls + " min-w-0"} />
+                    </div>
                   </div>
                 </div>
                 <div className="mt-3">

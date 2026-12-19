@@ -25,6 +25,7 @@ import { UniversityCompareModal } from "./UniversityCompareModal";
 import { UniversityLogo } from "./UniversityLogo";
 
 interface UniversityOverviewProps {
+  onShowAdmissions: (query: string) => void;
   universities: University[];
   activeGoalUniversityId?: string | null;
   planBusy: boolean;
@@ -55,6 +56,7 @@ function getLatestHighlight(university: University): {
 }
 
 export function UniversityOverview({
+  onShowAdmissions,
   universities,
   activeGoalUniversityId,
   planBusy,
@@ -149,6 +151,10 @@ export function UniversityOverview({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <button type="button" onClick={() => onShowAdmissions("")}
+            className="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2.5 text-sm font-semibold text-indigo-600">
+            <BarChart3 size={16}/>查招录数据
+          </button>
           <button
             type="button"
             onClick={onOpenTargetAcquire}
@@ -175,9 +181,15 @@ export function UniversityOverview({
       {!universities.length ? (
         <div className="mt-6 rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
           <h2 className="text-base font-bold">志愿池还没有院校</h2>
-          <p className="my-3 text-sm text-slate-600">从全国院校与专业库挑选，或加载示范体验完整备考流程。</p>
+          <p className="my-3 text-sm text-slate-600">可以单独补充内置参考院校，保留当前档案和学习记录。</p>
           <div className="flex flex-wrap justify-center gap-2">
             <button type="button" onClick={onOpenDirectory} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">挑选院校</button>
+            {onMergeSeedUniversities && (
+              <button type="button" disabled={planBusy} onClick={onMergeSeedUniversities}
+                className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 disabled:opacity-50">
+                补充内置参考院校
+              </button>
+            )}
             <button type="button" onClick={onLoadDemo} className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold">加载示范数据</button>
           </div>
         </div>
@@ -425,7 +437,8 @@ export function UniversityOverview({
                                 ? "cursor-not-allowed border-slate-100 bg-slate-50 text-slate-300"
                                 : "border-slate-200 bg-white text-slate-600 hover:border-indigo-200 hover:text-indigo-600"
                           }`}
-                          title={full ? "最多支持同时对比 3 所院校" : "加入横向对比"}
+                          aria-pressed={inCompare}
+                          title={inCompare ? "移出横向对比" : full ? "最多支持同时对比 3 所院校" : "加入横向对比"}
                         >
                           {inCompare ? (
                             <>

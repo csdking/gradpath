@@ -1,3 +1,4 @@
+import { examSubjectLabel } from "../utils/examScheme";
 import { fetchResourcePageText } from "../utils/resourcePageText";
 import { OfficialPortalMenu } from "./OfficialPortalMenu";
 import { readResourceSearchCache, saveResourceSearchCache } from "../utils/resourceSearchCache";
@@ -174,7 +175,7 @@ export function ResourceSearchView({
   const cache = readResourceSearchCache(goalRevision);
   const [subjectInput, setSubjectInput] = useState(
     cache?.subjectInput ??
-      (subjects[0] ? `${subjects[0].code} ${subjects[0].name}`.trim() : ""),
+      (subjects[0] ? examSubjectLabel(subjects[0]) : ""),
   );
   const [includeSchool, setIncludeSchool] = useState(
     cache?.includeSchool ?? false,
@@ -513,7 +514,7 @@ export function ResourceSearchView({
           </span>
           {subjects.length > 0
             ? subjects.map((sub) => {
-                const label = `${sub.code ? `${sub.code} ` : ""}${sub.name}`.trim();
+                const label = examSubjectLabel(sub);
                 const active = subjectInput.trim() === label;
                 return (
                   <button

@@ -87,6 +87,7 @@ enum Mode {
     Focus25,
     Deep50,
     Break5,
+    Scheduled,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -115,7 +116,7 @@ enum Phase {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Snapshot {
     title: String,
-    seconds: u16,
+    seconds: u32,
     mode: Mode,
     subject: Subject,
     phase: Phase,
@@ -128,12 +129,14 @@ impl Snapshot {
             Mode::Focus25 => 1500,
             Mode::Deep50 => 3000,
             Mode::Break5 => 300,
+            Mode::Scheduled => 24 * 60 * 60,
         };
         if self.title.chars().count() > 120
             || self.title.chars().any(char::is_control)
             || self.seconds == 0
             || self.seconds > maximum
-            || (matches!(self.phase, Phase::Ready) && self.seconds != maximum)
+            || (matches!(self.phase, Phase::Ready)
+                && (matches!(self.mode, Mode::Scheduled) || self.seconds != maximum))
         {
             return Err("番茄钟状态超出允许范围".into());
         }
@@ -483,6 +486,13 @@ mod tests {
             input[field] = value;
             assert!(!valid(input), "{field}");
         }
+        let mut scheduled = snapshot();
+        scheduled["mode"] = serde_json::json!("scheduled");
+        scheduled["phase"] = serde_json::json!("running");
+        scheduled["seconds"] = serde_json::json!(6600);
+        assert!(valid(scheduled.clone()));
+        scheduled["seconds"] = serde_json::json!(86401);
+        assert!(!valid(scheduled));
         let mut edge = snapshot();
         edge["title"] = serde_json::json!("字".repeat(120));
         edge["seconds"] = serde_json::json!(1);

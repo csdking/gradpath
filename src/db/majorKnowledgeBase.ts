@@ -1531,13 +1531,11 @@ export function buildRecommendedMaterialsForMajor(params: {
   if (params.customReferenceBooks && params.customReferenceBooks.trim()) {
     const trimmedBooks = params.customReferenceBooks.trim();
     pushUnique({
-      title: `${schoolPrefix}${entry.name}指定参考书：${trimmedBooks}`,
+      title: `${schoolPrefix}${entry.name}参考书目：${trimmedBooks}`,
       category: "专业课",
       type: "教材",
       stage: "基础",
-      sourceHint: params.schoolName
-        ? `${params.schoolName}研究生院目录核心指定书目`
-        : "专业核心指定教材",
+      sourceHint: "目标专业参考书目，请核对当年院系招生目录",
       reason: `${params.examMajor ? `紧扣初试科目「${params.examMajor}」，` : ""}建议先对照目录精读并整理各章核心考点。`,
     });
   }

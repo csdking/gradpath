@@ -13,7 +13,7 @@ export type TargetLevel = "none" | "reach" | "target" | "safety";
 
 export type DegreeType = "学硕" | "专硕";
 
-export type StudyMode = "全日制" | "非全日制";
+export type StudyMode = "全日制" | "非全日制" | "待核实";
 
 export interface UniversityPolicy {
   /** 差额复试比例，例如 1:1.2 ~ 1:1.5 */

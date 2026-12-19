@@ -3,6 +3,7 @@ import { Scale, X } from "lucide-react";
 import { useModalEscape } from "../hooks/useModalEscape";
 import { TARGET_LEVEL_META, type University } from "../types/university";
 import { selectUniversityComparisonMajor } from "../utils/universityComparison";
+import { admissionFacts, findProject } from "../db/admissionHistory";
 import { UniversityLogo } from "./UniversityLogo";
 
 interface UniversityCompareModalProps {
@@ -19,9 +20,18 @@ export function UniversityCompareModal({
   const layer = useModalEscape<HTMLDivElement>(onClose);
   const [selectedMajorIds, setSelectedMajorIds] = useState<Record<string, string>>({});
 
-  const enriched = universities.map((u) => ({
+  const [year, setYear] = useState(0);
+  const selected = universities.map((u) => ({
     u,
     ...selectUniversityComparisonMajor(u, selectedMajorIds[u.id]),
+  }));
+
+  const years = [...new Set(selected.flatMap(({ major }) => major?.stats.map(s => s.year) ?? []))].sort((a,b) => b - a);
+  const comparisonYear = years.includes(year) ? year : years[0];
+  const enriched = selected.map(({ u, major }) => ({
+    u, major,
+    stat: major?.stats.find(s => s.year === comparisonYear),
+    published: major && findProject(u.name, major)?.years.find(r => r.source.year === comparisonYear),
   }));
 
   const rows: Array<{
@@ -94,6 +104,11 @@ export function UniversityCompareModal({
     },
     {
       group: "所选专业与招生数据",
+      label: "院系与学习方式",
+      render: ({ major }) => major ? [major.college, major.studyMode].filter(Boolean).join(" · ") : "—",
+    },
+    {
+      group: "所选专业与招生数据",
       label: "初试科目",
       render: ({ major }) => major
         ? [major.examPolitics, major.examEnglish, major.examMath, major.examMajor].filter(Boolean).join(" / ") || "—"
@@ -111,32 +126,37 @@ export function UniversityCompareModal({
     },
     {
       group: "所选专业与招生数据",
-      label: "最新年份报录比",
-      render: ({ latestStat }) =>
-        latestStat ? `${latestStat.year}年 · ${latestStat.applyAdmitRatio || "—"}` : "—",
+      label: "校方公示人数",
+      render: ({ published }) => published ? admissionFacts(published).map(([k,v]) => k + " " + v + " 人").join(" · ") || "—" : "—",
+    },
+    {
+      group: "所选专业与招生数据",
+      label: "同年报录比",
+      render: ({ stat }) =>
+        stat ? `${stat.year}年 · ${stat.applyAdmitRatio || "—"}` : "—",
       highlight: true,
     },
     {
       group: "所选专业与招生数据",
-      label: "最新复试总分线",
-      render: ({ latestStat }) =>
-        latestStat?.retestScore ? `${latestStat.year}年 · ${latestStat.retestScore} 分` : "—",
+      label: "同年复试总分线",
+      render: ({ stat }) =>
+        stat?.retestScore ? `${stat.year}年 · ${stat.retestScore} 分` : "—",
       highlight: true,
     },
     {
       group: "所选专业与招生数据",
-      label: "统考拟录取 / 推免",
-      render: ({ latestStat }) =>
-        latestStat
-          ? `${latestStat.admitted ?? "—"} 人 / 推免 ${latestStat.exemptAdmitted ?? "—"} 人`
+      label: "统考录取 / 推免",
+      render: ({ stat }) =>
+        stat
+          ? `${stat.admitted ?? "—"} 人 / 推免 ${stat.exemptAdmitted ?? "—"} 人`
           : "—",
     },
     {
       group: "所选专业与招生数据",
       label: "拟录最低分 / 平均分",
-      render: ({ latestStat }) =>
-        latestStat
-          ? `${latestStat.minAdmitScore ?? "—"} 分 / ${latestStat.avgAdmitScore ?? "—"} 分`
+      render: ({ stat }) =>
+        stat
+          ? `${stat.minAdmitScore ?? "—"} 分 / ${stat.avgAdmitScore ?? "—"} 分`
           : "—",
     },
   ];
@@ -160,10 +180,15 @@ export function UniversityCompareModal({
                 目标院校横向对比（{universities.length} 所）
               </h3>
               <p className="text-xs text-slate-500">
-                政策明细、所选专业科目与最新年份报录比同屏并排对照（按 Esc 可关闭）
+                仅对照同年记录，缺项显示 —。各校考试科目与招生口径可能不同。
               </p>
             </div>
           </div>
+          {years.length > 0 && <select aria-label="对比年份" value={comparisonYear}
+            className="ml-auto mr-2 rounded-lg border border-slate-200 bg-white p-2 text-xs"
+            onChange={e => setYear(Number(e.target.value))}>
+            {years.map(y => <option key={y} value={y}>{y} 年</option>)}
+          </select>}
           <button
             type="button"
             onClick={onClose}
@@ -219,7 +244,7 @@ export function UniversityCompareModal({
                       >
                         {u.majors.map((option) => (
                           <option key={option.id} value={option.id}>
-                            {option.code} {option.name}（{option.degreeType}）
+                            {option.code} {option.name} · {option.college} · {option.studyMode}
                           </option>
                         ))}
                       </select>

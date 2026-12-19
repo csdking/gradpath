@@ -1,3 +1,4 @@
+import { useCommandTarget, type CommandTarget } from "../hooks/useCommandTarget";
 import type { buildStudyMaterialsFromMajor } from "../utils/planSync";
 import { classifyMaterialLocation } from "../utils/materialLocation";
 import {
@@ -44,9 +45,12 @@ import {
 type RecommendedMaterialTarget = Omit<Parameters<typeof buildStudyMaterialsFromMajor>[0], "existingMaterials">;
 
 interface MaterialsViewProps {
+  commandTarget?: CommandTarget;
   materials: StudyMaterial[];
   onChangeMaterials: (next: StudyMaterial[], toastMsg?: string) => void;
   onRequestDeleteMaterial: (material: StudyMaterial) => void;
+  onOpenResourceSearch: () => void;
+  onOpenComposer: (material?: StudyMaterial) => void;
   onOpenPdfMaterial?: (material: StudyMaterial) => void;
   activeGoalLabel?: string;
   recommendedMaterialTarget?: RecommendedMaterialTarget;
@@ -74,9 +78,12 @@ const inputCls =
   "mt-1 w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none";
 
 export function MaterialsView({
+  commandTarget,
   materials,
   onChangeMaterials,
   onRequestDeleteMaterial,
+  onOpenResourceSearch,
+  onOpenComposer,
   onOpenPdfMaterial,
   activeGoalLabel,
   recommendedMaterialTarget,
@@ -93,6 +100,15 @@ export function MaterialsView({
   }>({ open: false });
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [importPanelOpen, setImportPanelOpen] = useState(false);
+  const targetRow = useCommandTarget<HTMLDivElement>(commandTarget, (id) => {
+    if (!id) {
+      setImportPanelOpen(true);
+      return;
+    }
+    setSearchQuery("");
+    setSubjectFilter("all");
+    setStatusFilter("all");
+  });
   const summary = useMemo(() => {
     const learning = materials.filter((m) => m.status === "学习中").length;
     const completed = materials.filter((m) => m.status === "已完成").length;
@@ -180,6 +196,14 @@ export function MaterialsView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <button type="button" onClick={onOpenResourceSearch}
+            className="glass-action inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold">
+            <Globe size={16} />搜真题与资料
+          </button>
+          <button type="button" onClick={() => onOpenComposer()}
+            className="glass-action inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold">
+            <Sparkles size={16} />智能组卷 / 导出 PDF
+          </button>
           {onImportRecommendedMaterials && (
             <button type="button" disabled={planBusy} onClick={() => setImportPanelOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50">
@@ -216,13 +240,13 @@ export function MaterialsView({
           </div>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">正在进行中</div>
+          <div className="text-xs font-medium text-slate-500">学习中</div>
           <div className="mt-2 text-2xl font-bold text-indigo-700">
             {summary.learning} <span className="text-xs font-normal text-slate-400">份</span>
           </div>
         </div>
         <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
-          <div className="text-xs font-medium text-slate-500">已完成刷完</div>
+          <div className="text-xs font-medium text-slate-500">已完成</div>
           <div className="mt-2 text-2xl font-bold text-emerald-700">
             {summary.completed} <span className="text-xs font-normal text-slate-400">份</span>
           </div>
@@ -238,7 +262,7 @@ export function MaterialsView({
       {/* 搜索与筛选区 */}
       <div className="mt-5 space-y-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="relative min-w-[260px] flex-1">
+          <div className="relative min-w-0 flex-[1_1_260px]">
             <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               value={searchQuery}
@@ -302,20 +326,22 @@ export function MaterialsView({
             const typeMeta = TYPE_ICON_MAP[mat.type];
             const TypeIcon = typeMeta.icon;
             const source = classifyMaterialLocation(mat.location);
+            const isPdf = /\.pdf(?:[?#].*)?$/i.test(source.value);
             return (
               <div
                 key={mat.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs transition hover:border-indigo-200"
+                ref={commandTarget?.id === mat.id ? targetRow : undefined} tabIndex={-1}
+                className="command-record flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs transition hover:border-indigo-200"
               >
                 <div>
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
                       <div
                         className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${typeMeta.color}`}
                       >
                         <TypeIcon className="h-5 w-5" />
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
                             {mat.subjectCategory}
@@ -331,7 +357,7 @@ export function MaterialsView({
                             {mat.status}
                           </span>
                         </div>
-                        <h3 className="mt-1.5 text-sm font-bold text-slate-900">{mat.title}</h3>
+                        <h3 className="mt-1.5 text-sm font-bold break-words text-slate-900">{mat.title}</h3>
                       </div>
                     </div>
 
@@ -414,10 +440,16 @@ export function MaterialsView({
 
                 {/* 进度条与快捷操作 */}
                 <div className="mt-4 border-t border-slate-100 pt-3">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-medium text-slate-500">复习进度：{mat.progress}%</span>
-                    <div className="flex items-center gap-1.5">
-                      {onOpenPdfMaterial && /\.pdf(?:[?#].*)?$/i.test(mat.location.trim()) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(isPdf || mat.type === "历年真题") && (
+                        <button type="button" onClick={() => onOpenComposer(mat)}
+                          className="rounded-lg bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100">
+                          去组卷
+                        </button>
+                      )}
+                      {onOpenPdfMaterial && isPdf && (
                         <button type="button" onClick={() => onOpenPdfMaterial(mat)}
                           className="rounded-lg bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100">
                           用 PDF 制题

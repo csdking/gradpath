@@ -1,10 +1,10 @@
 import {
-  blockMinutes, blockRange, buffered, dateNumber, DAY_MS, DAY_WINDOW, findTimeSlot, MEALS, minutesToTime,
+  blockMinutes, blockRange, buffered, earliestStudyMinute, dateNumber, DAY_MS, DAY_WINDOW, findTimeSlot, MEALS, minutesToTime,
   overlaps, shiftPlanningDate, taskMinutes, timeToMinutes,
   type BlockId, type ScheduleState, type TimeRange, type WindowPreference,
 } from "./scheduleTimeline";
 export {
-  blockMinutes, blockRange, buffered, clearMissingTaskLinks, findTimeSlot, linkedBlocks, minutesToTime, overlaps,
+  blockMinutes, blockRange, buffered, earliestStudyMinute, clearMissingTaskLinks, findTimeSlot, linkedBlocks, minutesToTime, overlaps,
   removeScheduleTask, scheduleTaskInFirstSlot, setBlockCompleted, setTaskCompleted, shiftPlanningDate, taskMinutes,
   timeToMinutes, updateScheduleBlocks, type PlanningUpdate, type TimeRange, type WindowPreference,
 } from "./scheduleTimeline";
@@ -16,7 +16,7 @@ import { aggregateExamScores } from "./examScoreLedger";
 export type ScheduleApplyMode = "replace_uncompleted" | "append";
 export type PlanningStage = "基础" | "强化" | "提升" | "冲刺";
 export type PlanningData = Pick<StudyState, "subjects" | "tasks"> & Partial<Pick<StudyState,
-  "dailyBlocks" | "examTarget" | "milestones" | "mistakes" | "materials" | "pastPapers" |
+  "archivedExamSubjects" | "dailyBlocks" | "examTarget" | "milestones" | "mistakes" | "materials" | "pastPapers" |
   "questionBanks" | "questionAttempts" | "focusMinutesBySubject" | "userProfile" | "schedulePreferences">>;
 const PRIORITY = { high: 0, medium: 1, low: 2 };
 
@@ -275,7 +275,7 @@ export function buildDailyTemplate(context: PlanningContext, template: DailyTemp
     });
 }
 
-export function replaceWithNearestBlocks(existing: DailyTimeBlock[], date: string, candidates: DailyTimeBlock[]) {
+export function replaceWithNearestBlocks(existing: DailyTimeBlock[], date: string, candidates: DailyTimeBlock[], notBefore = earliestStudyMinute(date)) {
   const retained = retainedScheduleBlocks(existing, date, "replace_uncompleted");
   const completed = retained.filter((block) => block.date === date);
   const occupied = [...MEALS, ...completed.map(blockRange)].map((range) => buffered(range));
@@ -283,7 +283,7 @@ export function replaceWithNearestBlocks(existing: DailyTimeBlock[], date: strin
   for (const block of candidates) {
     const duration = blockMinutes(block);
     if (!duration) continue;
-    const slot = findTimeSlot(DAY_WINDOW, occupied, duration, { nearest: timeToMinutes(block.startTime) });
+    const slot = findTimeSlot({ ...DAY_WINDOW, start: Math.max(DAY_WINDOW.start, notBefore) }, occupied, duration, { nearest: timeToMinutes(block.startTime) });
     if (!slot) continue;
     occupied.push(buffered(slot));
     // A copy represents another study session, independent of the original task.
@@ -305,7 +305,8 @@ export function copyPreviousSchedule(blocks: DailyTimeBlock[], date: string, id:
 }
 
 export function buildWeeklyTasks(context: PlanningContext, tasks: ScheduleTask[], id: BlockId): ScheduleTask[] {
-  const loads = context.days.slice(0, 7).map((day) => ({
+  if (context.daysLeft === 0) return [];
+  const loads = context.days.slice(0, Math.min(7, context.daysLeft ?? 7)).map((day) => ({
     date: day.date,
     minutes: day.blockMinutes + day.unscheduledTaskMinutes + day.taskCount * 10,
   }));
@@ -357,4 +358,29 @@ export function editLinkedScheduleTask<T extends ScheduleState>(state: T, update
     dailyBlocks: state.dailyBlocks.map((block) => block.linkedTaskId === updated.id
       ? { ...block, title, subjectId, subjectCategory, note } : block),
   };
+}
+
+// Only move unbound tasks. Moving a linked time block needs a separate conflict check.
+export function movePendingTask<T extends ScheduleState>(state: T, id: string, date: string): T {
+  const task = state.tasks.find((item) => item.id === id);
+  if (!task || task.completed || task.date === date || dateNumber(date) === null ||
+      state.dailyBlocks.some((block) => block.linkedTaskId === id)) return state;
+  return { ...state, tasks: state.tasks.map((item) => item.id === id ? { ...item, date } : item) };
+}
+
+export function spreadOverdue(planning: ReturnType<typeof buildPlanningContext>, blocks: DailyTimeBlock[]) {
+  const linked = new Set(blocks.map((block) => block.linkedTaskId));
+  const days = planning.days.slice(0, Math.min(3, planning.daysLeft ?? 3)).map((day) => ({
+    date: day.date,
+    minutes: day.blockMinutes + day.unscheduledTaskMinutes,
+    tasks: [] as ScheduleTask[],
+  }));
+  if (!days.length) return days;
+  for (const task of planning.overdueTasks) {
+    if (linked.has(task.id)) continue;
+    const day = days.reduce((a, b) => b.minutes < a.minutes ? b : a);
+    day.tasks.push(task);
+    day.minutes += taskMinutes(task);
+  }
+  return days.filter((day) => day.tasks.length);
 }

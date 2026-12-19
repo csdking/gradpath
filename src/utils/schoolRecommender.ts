@@ -1,3 +1,4 @@
+import { admissionFacts, assessProject, findProject, projectStats, schoolProjects, selectProject } from "../db/admissionHistory";
 import {
   REGION_GROUPS,
   UNDERGRAD_TIER_OPTIONS,
@@ -6,22 +7,24 @@ import {
   JOINT_PROGRAM_PREF_OPTIONS,
   RECOMMENDATION_TIER_META,
   evaluateCandidateProfile,
+  isComputingMajor,
   type CandidateEvaluation,
 } from "./profileOptions";
 import { redactCredentialText } from "./errorMessage";
 import {
   CHINA_UNIVERSITY_CATALOG,
-  findCatalogUniversity,
+  findExactCatalogUniversity,
+  inferTierFromCatalog,
   matchMajorRule,
   type CatalogUniversityEntry,
 } from "../db/chinaUniversityCatalog";
 import { findMajorDirectoryEntry } from "../db/majorDirectory";
 import { matchMajorKnowledge } from "../db/majorKnowledgeBase";
 import {
-  doesUniversityOfferMajor,
   findSchoolMajorRecord,
   findUniversitiesOfferingMajor,
-  type MajorStrengthLevel,
+  findSchoolsByMajorCode,
+  withPublishedProject,
 } from "../db/universityMajorDb";
 import { generateId } from "../db/storage";
 import { getTodayStr } from "../db/studySeed";
@@ -36,14 +39,8 @@ import type {
   UserProfile,
 } from "../types/study";
 import {
-  BADGE_COLORS,
-  type AdmissionStat,
-  type DegreeType,
   type Major,
-  type RegionZone,
-  type StudyMode,
   type University,
-  type UniversityTag,
 } from "../types/university";
 import { callAiJson } from "./aiClient";
 import { isAiReady } from "./aiConfig";
@@ -73,27 +70,6 @@ const JOINT_FRIENDLY_SCHOOLS = new Set([
   "西北工业大学",
 ]);
 
-const FIRST_CHOICE_FRIENDLY_SCHOOLS = new Set([
-  "苏州大学",
-  "杭州电子科技大学",
-  "南京邮电大学",
-  "浙江工业大学",
-  "深圳大学",
-  "广东工业大学",
-  "重庆邮电大学",
-  "上海理工大学",
-  "昆明理工大学",
-  "燕山大学",
-  "云南大学",
-  "广西大学",
-  "贵州大学",
-  "南昌大学",
-  "南京航空航天大学",
-  "合肥工业大学",
-  "武汉理工大学",
-  "西南交通大学",
-]);
-
 function getSelectedProvinceSet(preferredRegions: string[]): Set<string> | null {
   if (preferredRegions.length === 0 || preferredRegions.includes("any")) {
     return null;
@@ -108,355 +84,161 @@ function getSelectedProvinceSet(preferredRegions: string[]): Set<string> | null 
   return set.size > 0 ? set : null;
 }
 
-function calcSchoolDifficulty(entry: CatalogUniversityEntry): number {
-  let diff = 56;
-  if (entry.tags.includes("34所自划线")) diff += 22;
-  else if (entry.tags.includes("985")) diff += 18;
-  else if (entry.tags.includes("211")) diff += 11;
-  else if (entry.tags.includes("双一流")) diff += 6;
-  else if (entry.tags.includes("双非强势")) diff += 2;
-  else if (entry.tags.includes("省属一本")) diff += 0;
-  else if (entry.tags.includes("公办本科")) diff -= 4;
+// 相邻档约差 10 分。只用于相对排序，不代表考分、分数线或录取概率。
+const BACKGROUND_LEVEL = { c9: 88, "985": 78, "211": 68, public_first: 57, second_private: 49, college_upgrade: 49 };
 
-  if (["清华", "北大", "上交", "复旦", "浙大", "中科大", "南大", "人大"].includes(entry.shortName)) {
-    diff += 9;
-  } else if (["北京", "上海", "杭州", "南京", "深圳", "广州", "武汉", "成都"].includes(entry.city)) {
-    diff += 3;
-  }
-  if (entry.regionZone === "B区") {
-    diff -= 11;
-  }
-  return Math.min(96, Math.max(44, diff));
-}
-
-function inferExamCombo(
-  profile: UserProfile,
-  entry: CatalogUniversityEntry,
-  tier: RecommendationTier,
-): {
-  majorCode: string;
-  majorName: string;
-  college: string;
-  degreeType: DegreeType;
-  studyMode: StudyMode;
-  examPolitics: string;
-  examEnglish: string;
-  examMath: string;
-  examMajor: string;
-  referenceBooks: string;
-  featureNote?: string;
-  strengthLevel?: MajorStrengthLevel;
-  isExactRecord?: boolean;
-  estimatedRetestScore: number;
-  estimatedScoreRange: string;
-} {
-  const preferredDegree: DegreeType | undefined =
-    profile.degreePreference === "academic"
-      ? "学硕"
-      : profile.degreePreference === "professional"
-        ? "专硕"
-        : tier === "reach" && profile.careerGoal === "phd"
-          ? "学硕"
-          : "专硕";
-
-  const targetQuery = profile.targetMajorQuery || "计算机技术";
-  const schoolRecord = findSchoolMajorRecord(entry.name, targetQuery, preferredDegree);
-  const rule = matchMajorRule(targetQuery, preferredDegree);
-  const studyMode: StudyMode =
-    profile.studyModePreference === "part_time" ? "非全日制" : "全日制";
-
-  let majorCode = schoolRecord?.majorCode ?? rule.code;
-  let majorName = schoolRecord?.majorName ?? rule.name;
-  const degreeType = schoolRecord?.degreeType ?? rule.degreeType;
-  let examPolitics = schoolRecord?.examPolitics ?? rule.examPolitics;
-  let examEnglish = schoolRecord?.examEnglish ?? rule.examEnglish;
-  let examMath = schoolRecord?.examMath ?? rule.examMath;
-  let examMajor = schoolRecord?.examMajor ?? rule.examMajor;
-  let college = schoolRecord?.college ?? rule.college;
-  const referenceBooks = schoolRecord?.referenceBooks ?? rule.referenceBooks;
-
-  const isTopTier = entry.tags.includes("34所自划线") || entry.tags.includes("985");
-  const takesMathExam =
-    (examMath.includes("数学（") ||
-      examMath.includes("301") ||
-      examMath.includes("302") ||
-      examMath.includes("303")) &&
-    !examMath.includes("不考数学");
-
-  if (!schoolRecord?.isExact) {
-    if (profile.mathPreference === "hardcore_math1_408" && takesMathExam) {
-      if (examMath.includes("数学（二）")) examMath = "301 数学（一）";
-      if (majorCode.startsWith("0854") || majorCode.startsWith("0812")) {
-        examMajor = "408 计算机学科专业基础";
-      }
-    } else if (profile.mathPreference === "balanced_math2_self" && !isTopTier) {
-      if (majorCode.startsWith("0854") && !entry.tags.includes("34所自划线")) {
-        examMajor =
-          tier === "safety"
-            ? "8xx 数据结构与程序设计（自命题）"
-            : examMajor;
-      }
-    }
-  }
-
-  if (
-    (profile.acceptJointProgram === "prefer_industry" ||
-      (profile.acceptJointProgram === "yes" && tier === "reach")) &&
-    JOINT_FRIENDLY_SCHOOLS.has(entry.name)
-  ) {
-    college = `${college} / 异地研究院联合培养`;
-  }
-
-  const baseScore = schoolRecord?.estimatedRetestScore ?? (() => {
-    const diff = calcSchoolDifficulty(entry);
-    const shift = Math.round((diff - 68) * 1.15);
-    return rule.baseRetestScore + shift;
-  })();
-
-  let extraShift = 0;
-  if (studyMode === "非全日制") extraShift -= 16;
-  if (
-    profile.acceptJointProgram !== "no" &&
-    JOINT_FRIENDLY_SCHOOLS.has(entry.name) &&
-    tier === "reach"
-  ) {
-    extraShift -= 6;
-  }
-  const estimatedRetestScore = Math.max(200, Math.min(415, baseScore + extraShift));
-  const estimatedScoreRange = `${estimatedRetestScore - 6} ~ ${estimatedRetestScore + 12}`;
-
-  return {
-    majorCode,
-    majorName,
-    college,
-    degreeType,
-    studyMode,
-    examPolitics,
-    examEnglish,
-    examMath,
-    examMajor,
-    referenceBooks,
-    featureNote: schoolRecord?.featureNote,
-    strengthLevel: schoolRecord?.strengthLevel,
-    isExactRecord: schoolRecord?.isExact,
-    estimatedRetestScore,
-    estimatedScoreRange,
-  };
+function schoolLevel(entry: CatalogUniversityEntry): number {
+  const tier = inferTierFromCatalog(entry);
+  if (tier === "211" && !entry.tags.includes("211")) return 63;
+  if (tier !== "public_first") return BACKGROUND_LEVEL[tier];
+  if (entry.tags.includes("双非强势")) return 58;
+  return entry.tags.includes("省属一本") ? 54 : 49;
 }
 
 function generateOfflineRecommendations(
   profile: UserProfile,
   subjects: SubjectItem[],
   pastPapers: PastPaperRecord[],
-): { recommendations: SchoolRecommendation[]; evaluation: CandidateEvaluation } {
+): { recommendations: SchoolRecommendation[]; evaluation: CandidateEvaluation; warnings: string[] } {
   const evaluation = evaluateCandidateProfile(profile, subjects, pastPapers);
   const provinceSet = getSelectedProvinceSet(profile.preferredRegions);
+  const home = findExactCatalogUniversity(profile.undergradSchool);
+  const background = home && inferTierFromCatalog(home) === profile.undergradTier
+    ? schoolLevel(home) : BACKGROUND_LEVEL[profile.undergradTier] ?? BACKGROUND_LEVEL.public_first;
+  // 综合分已含本科背景，扣掉这部分再按成绩、模考、投入与跨考情况微调。
+  const base = (UNDERGRAD_TIER_OPTIONS.find(o => o.value === profile.undergradTier) ?? UNDERGRAD_TIER_OPTIONS[3]).baseScore;
+  const readiness = evaluation.overallScore - base * 0.26 - 47;
+  const aggressive = profile.riskPreference === "aggressive";
+  const conservative = profile.riskPreference === "conservative" || (profile.acceptTransfer === "no" && !aggressive);
+  const center = background + Math.max(-4, Math.min(4, Math.round(readiness / 4) + Number(aggressive) - Number(conservative)));
 
-  const riskShift =
-    profile.riskPreference === "aggressive"
-      ? 5
-      : profile.riskPreference === "conservative"
-        ? -5
-        : 0;
-  const effectiveAbility = evaluation.overallScore + riskShift;
+  const query = profile.targetMajorQuery.trim() || "085404 计算机技术";
+  const directory = findMajorDirectoryEntry(query);
+  const code = query.toUpperCase().match(/\b(\d{4}[A-Z0-9]{2})\b/)?.[1] ?? (directory?.name.includes(query) ? directory.code : undefined);
+  const catalog = code ? findSchoolsByMajorCode(code) : CHINA_UNIVERSITY_CATALOG;
+  const warnings: string[] = [];
+  const degree = profile.degreePreference === "academic" ? "学硕" : profile.degreePreference === "professional" ? "专硕" : undefined;
+  const pool = catalog.flatMap(entry => {
+    if (profile.regionZonePreference === "a_only" && entry.regionZone === "B区") return [];
+    const original = findSchoolMajorRecord(entry.name, code ?? query, degree);
+    if (!original || (code && original.majorCode !== code)) return [];
+    const projects = schoolProjects(entry.name, original.majorCode);
+    const mode = profile.studyModePreference === "part_time" ? "非全日制"
+      : profile.studyModePreference === "full_time" ? "全日制" : undefined;
+    const project = selectProject(projects, mode, profile.acceptJointProgram);
+    if (projects.length && !project) return [];
+    const record = project ? withPublishedProject(original, project) : original;
+    const assessment = assessProject(project);
+    const level = schoolLevel(entry);
+    const isHome = entry === home;
+    const peer = level === background || (background === 57 && [54, 58].includes(level));
+    const inPreferredRegion = !provinceSet || provinceSet.has(entry.province);
+    const zoneB = entry.regionZone === "B区";
+    const strong = record.strengthLevel === "王牌A+" ? 5 : record.strengthLevel === "学科强势" ? 2 : 0;
+    const city = ["北京", "上海", "杭州", "南京", "深圳", "广州", "武汉", "成都"].includes(entry.city);
+    const difficulty = level + strong + Number(city) + assessment.pressure - (zoneB ? 3 : 0);
+    const gap = difficulty - center;
+    // 本校优先展示，仍按同一标尺定档。稀缺专业不从反方向补足名额。
+    if (!isHome && (Math.abs(level - background) > 12 || Math.abs(gap) > 14)) return [];
+    const uncertain = !assessment.canRate || (mode === "非全日制" && project?.mode !== mode);
+    const tier: RecommendationTier = uncertain ? "reference" : gap > 5 ? "reach" : gap >= -5 ? "target"
+      : assessment.canBeSafety && strong < 5 && !(strong && city) ? "safety" : "reference";
+    const ideal = tier === "target" ? 0 : tier === "reach" ? 8 : tier === "safety" ? -8 : gap;
+    const subjectFit = profile.mathPreference === "avoid_math" ? record.examMath.includes("不考数学")
+      : profile.mathPreference === "hardcore_math1_408" ? record.examMath.includes("301") && (!isComputingMajor(record.majorCode) || record.examMajor.includes("408"))
+      : record.examMath.includes("302");
+    const industry = profile.acceptJointProgram === "prefer_industry" && JOINT_FRIENDLY_SCHOOLS.has(entry.name);
+    const zoneFit = profile.regionZonePreference === "b_preferred" ? zoneB : !zoneB || tier === "safety";
+    const careerFit = profile.careerGoal === "phd" && strong > 0;
+    const evidenceBonus = project ? 12 : record.directorySource ? 8 : record.isExact ? 4 : 0;
+    const score = 67 + (peer ? 6 : 0) + evidenceBonus + (subjectFit ? 2 : 0) +
+      (industry || careerFit ? 3 : 0) + (isHome ? 4 : 0) + (inPreferredRegion ? 5 : -4) +
+      (zoneFit ? 3 : -6) - (degree && degree !== record.degreeType ? 5 : 0) -
+      Math.abs(gap) * 0.45 - Math.abs(gap - ideal) * 1.3;
+    return [{ entry, record, isHome, peer, tier, level, inPreferredRegion, score, assessment }];
+  });
 
-  interface ScoredEntry {
-    entry: CatalogUniversityEntry;
-    difficulty: number;
-    gap: number;
-    inPreferredRegion: boolean;
-    fitScore: number;
+  if (pool.length < 6) {
+    warnings.push(`当前分区和相近层次内，仅匹配到 ${pool.length} 所「${code ?? query}」候选院校。已保留实际梯队，未用其他专业或跨度过大的院校补齐。`);
+  }
+  if (home && !pool.some(item => item.isHome)) {
+    warnings.push(home.regionZone === "B区" && profile.regionZonePreference === "a_only"
+      ? `${home.name}属于 B 区，已按「仅 A 区」排除。`
+      : `内置库没有${home.name}符合「${code ?? query}」及当前培养偏好的项目，请核对本校当年招生目录。`);
   }
 
-  const targetQuery = profile.targetMajorQuery || "085404 计算机技术";
-  const zoneFiltered = CHINA_UNIVERSITY_CATALOG.filter((entry) => {
-    if (profile.regionZonePreference === "a_only" && entry.regionZone === "B区") {
-      return false;
-    }
-    return true;
-  });
-  const majorMatchedPool = zoneFiltered.filter((entry) =>
-    doesUniversityOfferMajor(entry.name, targetQuery),
-  );
-  const candidateCatalog =
-    majorMatchedPool.length >= 6 ? majorMatchedPool : zoneFiltered;
-
-  const pool: ScoredEntry[] = candidateCatalog.map((entry) => {
-    const difficulty = calcSchoolDifficulty(entry);
-    const gap = difficulty - effectiveAbility;
-    const inPreferredRegion = provinceSet ? provinceSet.has(entry.province) : true;
-    const schoolRecord = findSchoolMajorRecord(entry.name, targetQuery);
-
-    let fitScore = 74;
-    if (inPreferredRegion) fitScore += 13;
-    if (schoolRecord?.isExact) fitScore += 6;
-    if (schoolRecord?.strengthLevel === "王牌A+") fitScore += 5;
-    else if (schoolRecord?.strengthLevel === "学科强势") fitScore += 2;
-    if (profile.regionZonePreference === "b_preferred" && entry.regionZone === "B区") {
-      fitScore += 12;
-    }
-    if (
-      profile.acceptJointProgram !== "no" &&
-      JOINT_FRIENDLY_SCHOOLS.has(entry.name)
-    ) {
-      fitScore += profile.acceptJointProgram === "prefer_industry" ? 6 : 3;
-    }
-    if (
-      profile.acceptTransfer === "no" &&
-      FIRST_CHOICE_FRIENDLY_SCHOOLS.has(entry.name)
-    ) {
-      fitScore += 6;
-    }
-    // 本科学校本身在池中微调避免无意义推荐同校降档保底
-    if (
-      profile.undergradSchool.trim() &&
-      entry.name === profile.undergradSchool.trim()
-    ) {
-      fitScore -= 3;
-    }
-    fitScore = Math.min(98, Math.max(55, fitScore - Math.round(Math.abs(gap) * 0.35)));
-
-    return {
-      entry,
-      difficulty,
-      gap,
-      inPreferredRegion,
-      fitScore,
-    };
-  });
-
-  const usedNames = new Set<string>();
-
-  const pickForTier = (
-    tier: RecommendationTier,
-    count: number,
-    minGap: number,
-    maxGap: number,
-  ): ScoredEntry[] => {
-    const idealMid = (minGap + maxGap) / 2;
-    const rankCandidates = (list: ScoredEntry[]) =>
-      [...list].sort((a, b) => {
-        if (a.inPreferredRegion !== b.inPreferredRegion) {
-          return a.inPreferredRegion ? -1 : 1;
-        }
-        const aDist = Math.abs(a.gap - idealMid);
-        const bDist = Math.abs(b.gap - idealMid);
-        return b.fitScore - a.fitScore - (bDist - aDist) * 0.8;
-      });
-
-    const primary = rankCandidates(
-      pool.filter(
-        (item) =>
-          !usedNames.has(item.entry.name) &&
-          item.gap >= minGap &&
-          item.gap <= maxGap &&
-          (tier !== "safety" || item.entry.shortName !== "清华"),
-      ),
-    );
-
-    const chosen: ScoredEntry[] = [];
-    for (const item of primary) {
-      if (chosen.length >= count) break;
-      usedNames.add(item.entry.name);
-      chosen.push(item);
-    }
-
-    // 区间内不足时平滑放宽 gap 约束补齐，优先意向区域
-    if (chosen.length < count) {
-      const relaxed = rankCandidates(
-        pool.filter((item) => !usedNames.has(item.entry.name)),
-      ).sort((a, b) => {
-        if (a.inPreferredRegion !== b.inPreferredRegion) {
-          return a.inPreferredRegion ? -1 : 1;
-        }
-        return Math.abs(a.gap - idealMid) - Math.abs(b.gap - idealMid);
-      });
-
-      for (const item of relaxed) {
-        if (chosen.length >= count) break;
-        usedNames.add(item.entry.name);
-        chosen.push(item);
-      }
+  const pick = (tier: RecommendationTier, count: number) => {
+    const candidates = pool.filter(item => item.tier === tier);
+    const chosen: typeof candidates = [];
+    const byProvince = new Map<string, number>();
+    // 同分时分散省份，避免目录中排在前面的城市占满候选。
+    const priority = (item: typeof pool[number]) => (item.isHome ? 100 : 0) + item.score
+      + (tier === "target" && item.peer ? 8 : 0) - (byProvince.get(item.entry.province) ?? 0) * 2;
+    while (candidates.length && chosen.length < count) {
+      const best = candidates.reduce((a, b) => priority(b) > priority(a) ? b : a);
+      chosen.push(best);
+      candidates.splice(candidates.indexOf(best), 1);
+      byProvince.set(best.entry.province, (byProvince.get(best.entry.province) ?? 0) + 1);
     }
     return chosen;
   };
 
-  const reachCount = profile.riskPreference === "aggressive" ? 4 : 3;
-  const safetyCount = profile.riskPreference === "conservative" ? 4 : 3;
-  const targetCount = profile.riskPreference === "balanced" ? 4 : 3;
-
-  const reachItems = pickForTier("reach", reachCount, 7, 32);
-  const targetItems = pickForTier("target", targetCount, -7, 7);
-  const safetyItems = pickForTier("safety", safetyCount, -36, -7);
-
-  const combined: Array<{ tier: RecommendationTier; item: ScoredEntry }> = [
-    ...reachItems.map((item) => ({ tier: "reach" as const, item })),
-    ...targetItems.map((item) => ({ tier: "target" as const, item })),
-    ...safetyItems.map((item) => ({ tier: "safety" as const, item })),
+  const combined = [
+    ...pick("target", 12),
+    ...pick("reach", aggressive ? 6 : conservative ? 2 : 4),
+    ...pick("safety", conservative ? 6 : aggressive ? 2 : 4),
   ];
-
-  const recommendations: SchoolRecommendation[] = combined.map(({ tier, item }) => {
-    const { entry, inPreferredRegion, fitScore } = item;
-    const combo = inferExamCombo(profile, entry, tier);
-    const examSummary = `${combo.examMath.split(" ")[0]} + ${combo.examEnglish.split(" ")[0]} + ${combo.examMajor.split(" ")[0]}`;
-
+  const references = pick("reference", Math.max(0, 20 - combined.length));
+  if (combined.length === 20 && pool.some(item => item.isHome && item.tier === "reference")) {
+    combined.pop();
+    references.push(...pick("reference", 1));
+  }
+  if (!combined.length && references.length) warnings.push("缺少足够的同口径招录数据，以下仅作查校线索，暂不判断难度。");
+  const recommendations: SchoolRecommendation[] = [...combined, ...references].map(item => {
+    const { entry, record: combo, tier, isHome, peer, level, inPreferredRegion } = item;
+    const schoolMatch = isHome ? "home" : peer ? "peer" : level > background ? "higher" : "lower";
+    const examSummary = [combo.examMath, combo.examEnglish, combo.examMajor].map(s => s.split(" ")[0]).join(" + ");
     const specialBadges: string[] = [];
-    if (inPreferredRegion && provinceSet) specialBadges.push("意向区域");
-    if (!inPreferredRegion && provinceSet) specialBadges.push("区域拓展参考");
-    if (FIRST_CHOICE_FRIENDLY_SCHOOLS.has(entry.name)) specialBadges.push("保护一志愿");
-    if (profile.acceptJointProgram !== "no" && JOINT_FRIENDLY_SCHOOLS.has(entry.name)) {
-      specialBadges.push("支持联培/异地院");
-    }
-    if (entry.regionZone === "B区") specialBadges.push("B区国家线");
+    if (isHome) specialBadges.push("本校");
+    if (peer) specialBadges.push("本科同档");
+    const { row, warnings: evidenceWarnings } = item.assessment;
+    specialBadges.push(row ? `${row.source.year} 校方公示` : combo.directorySource ? "往年资料" : combo.isExact ? "校库档案 · 待核" : "方向推测 · 待核实");
+    if (provinceSet) specialBadges.push(inPreferredRegion ? "意向区域" : "区域拓展");
     if (combo.examMath.includes("不考数学")) specialBadges.push("不考数学");
-    if (combo.examMajor.includes("408") && profile.acceptTransfer !== "no") {
-      specialBadges.push("408调剂友好");
+    const reasons = [
+      isHome ? "本校可优先了解课程衔接、实验室和复试要求。未假定本校生享有降分或优先录取。"
+        : peer ? `与本科同档，${entry.province === entry.city ? entry.city : entry.province + "·" + entry.city}${provinceSet && inPreferredRegion ? "符合地域偏好" : "可作为择校参考"}。建议比较统考名额和培养方向。`
+        : level > background ? "院校层次高于本科，建议先对照近年统考名额和复试要求。"
+        : "院校层次略低于本科，可结合目标学科实力和所在城市比较。",
+    ];
+    if (row) {
+      const facts = admissionFacts(row).map(([label, value]) => `${label} ${value} 人`);
+      if (facts.length) reasons.push(`${row.source.year} 年 · ${facts.join("，")}`);
+      if (row.line == null) {
+        const previous = combo.project?.years.find(year => year.line != null);
+        if (previous) reasons.push(`${previous.source.year} 年复试线 ${previous.line} 分，仅作历史参考。`);
+      }
     }
-
-    const reasons: string[] = [];
-    if (combo.isExactRecord && combo.featureNote) {
-      reasons.push(
-        `【${combo.strengthLevel || "校库档案"} · ${combo.majorCode}】${combo.featureNote}`,
-      );
-    } else if (combo.strengthLevel === "学科强势") {
-      reasons.push(
-        `该专业属于 ${entry.shortName} 的优势学科群，初试考「${combo.examMajor.split("（")[0]}」，学科认可度高。`,
-      );
+    if (combo.strengthLevel !== "常规招生") {
+      reasons.push(`校库标注「${combo.strengthLevel}」，已上调专业竞争难度。`);
     }
-
-    if (inPreferredRegion && provinceSet) {
-      reasons.push(`位于你的意向区域（${entry.province} · ${entry.city}），实习与地域人脉契合度高。`);
-    } else if (provinceSet) {
-      reasons.push(`跨区高匹配拓展（${entry.province} · ${entry.city}），与你当前实力分数段高度贴合。`);
-    } else {
-      reasons.push(`区位与性价比兼备（${entry.province} · ${entry.city}），属于当前梯度优质选择。`);
-    }
-
-    if (tier === "reach") {
-      reasons.push(
-        `综合评估分（${evaluation.overallScore}分）具备冲刺空间，重点攻克「${combo.examMajor.split(" ")[0]}」即可冲击 ${combo.estimatedScoreRange} 分线。`,
-      );
-    } else if (tier === "target") {
-      reasons.push(
-        `与你背景（${entry.tags.slice(0, 2).join("/")}梯队）高度对位，初试稳住 ${combo.estimatedScoreRange} 分上岸概率较高。`,
-      );
-    } else {
-      reasons.push(
-        `报考门槛更友好，${FIRST_CHOICE_FRIENDLY_SCHOOLS.has(entry.name) ? "往年保护一志愿口碑好，" : ""}适合作为稳妥兜底。`,
-      );
-    }
-
     if (profile.acceptJointProgram !== "no" && JOINT_FRIENDLY_SCHOOLS.has(entry.name)) {
-      reasons.push(
-        profile.acceptJointProgram === "prefer_industry"
-          ? "设有异地研究院/产教融合联合培养专项，与你的联培偏好高度契合。"
-          : "若校本部分数线上涨，可关注其异地研究院或联培专项降低竞争。",
-      );
+      reasons.push("可向学院核实联培名额、培养地点与报考代码。");
     } else if (profile.acceptTransfer === "open" && combo.examMajor.includes("408")) {
-      reasons.push("初试采用 408 全国统考，万一需调剂时全工学通用性最强。");
+      reasons.push("可对照其他院校的 408 要求，提前核查调剂条件。");
     }
 
-    const risks: string[] = [];
+    const risks = [...evidenceWarnings];
+    if (row) {
+      if (row.note) risks.push(row.note);
+      if (row.source.note) risks.push(row.source.note);
+      if (combo.featureNote) risks.push(combo.featureNote);
+      if (combo.project?.mode === "待核实") risks.push("该公示未单列学习方式，请核实培养方式。");
+      if (tier === "reference") risks.push("缺少可比的分数或名额数据，暂不判为保底。");
+    } else {
+      risks.push(combo.isExact || combo.directorySource ? "缺少同口径招录数据，请核实当年招生目录。" : "按院校类型推测，尚未确认招生及考试科目。");
+    }
+    if (degree && degree !== combo.degreeType) risks.push("该专业代码对应的学位类型与你的偏好不同。");
     if (
       (profile.undergradTier === "second_private" || profile.undergradTier === "college_upgrade") &&
       (entry.tags.includes("34所自划线") || entry.tags.includes("985"))
@@ -466,8 +248,8 @@ function generateOfflineRecommendations(
     if (profile.acceptTransfer === "no" && tier === "reach") {
       risks.push("你已设定不接受调剂，冲刺该校请务必紧盯下半年模考是否稳定达标，10月网报前果断定档。");
     }
-    if (profile.requireDormitory && combo.degreeType === "专硕" && entry.tags.includes("985")) {
-      risks.push("部分一线城市 985 专硕不提供校内宿舍或实行异地园区住宿，报名前请核对当年招生简章。");
+    if (profile.requireDormitory || profile.tuitionBudget === "low") {
+      risks.push("请核实该培养地点的住宿安排、学费及奖助标准。");
     }
     if (profile.crossMajorMode === "cross") {
       risks.push("跨考需核对目标院系最新专业目录是否限制跨专业报考或复试加试科目。");
@@ -482,11 +264,11 @@ function generateOfflineRecommendations(
       risks.push("当前意向专业默认考察数学，若想完全避开数学建议切至法硕/教育/MPAcc 等方向。");
     }
     if (risks.length === 0) {
-      risks.push("近年报考热度略有波动，请于 9 月中旬对照目标学院最新硕士招生专业目录核对参考书目与统考代码。");
+      risks.push("请按当年招生目录核对专业代码、科目和统考名额。");
     }
 
     const difficultyLabel =
-      tier === "reach" ? "难度较高 · 建议冲刺" : tier === "target" ? "难度适中 · 匹配主力" : "稳妥友好 · 适合保底";
+      tier === "reference" ? "难度待核" : tier === "reach" ? "难度较高 · 建议冲刺" : tier === "target" ? "难度适中 · 匹配主力" : "相对稳妥 · 备选";
 
     return {
       id: generateId("rec"),
@@ -505,53 +287,34 @@ function generateOfflineRecommendations(
       majorName: combo.majorName,
       college: combo.college,
       degreeType: combo.degreeType,
-      studyMode: combo.studyMode,
+      studyMode: combo.project?.mode ?? "待核实",
+      schoolMatch,
+      directorySource: combo.directorySource,
       examPolitics: combo.examPolitics,
       examEnglish: combo.examEnglish,
       examMath: combo.examMath,
       examMajor: combo.examMajor,
       examSummary,
       referenceBooks: combo.referenceBooks,
-      estimatedScoreRange: combo.estimatedScoreRange,
-      estimatedRetestScore: combo.estimatedRetestScore,
-      matchScore: fitScore,
+      publishedLine: row?.line,
+      publishedYear: row?.source.year,
+      estimatedScoreRange: "",
+      estimatedRetestScore: null,
+      matchScore: Math.min(98, Math.round(item.score)),
       difficultyLabel,
       reasons: reasons.slice(0, 3),
-      risks: risks.slice(0, 2),
+      risks,
       specialBadges: specialBadges.slice(0, 4),
       inPreferredRegion,
       source: "offline",
     };
   });
 
-  return { recommendations, evaluation };
+  return { recommendations, evaluation, warnings };
 }
 
 interface AiRecommendationPayload {
-  recommendations?: Array<{
-    tier?: RecommendationTier;
-    universityName?: string;
-    province?: string;
-    city?: string;
-    regionZone?: RegionZone;
-    tags?: UniversityTag[];
-    majorCode?: string;
-    majorName?: string;
-    college?: string;
-    degreeType?: DegreeType;
-    studyMode?: StudyMode;
-    examPolitics?: string;
-    examEnglish?: string;
-    examMath?: string;
-    examMajor?: string;
-    estimatedScoreRange?: string;
-    estimatedRetestScore?: number;
-    matchScore?: number;
-    difficultyLabel?: string;
-    reasons?: string[];
-    risks?: string[];
-    specialBadges?: string[];
-  }>;
+  recommendations?: Array<{ universityName: string; reason: string }>;
 }
 
 export async function generateSchoolRecommendations({
@@ -573,12 +336,13 @@ export async function generateSchoolRecommendations({
   warnings: string[];
 }> {
   const offline = generateOfflineRecommendations(profile, subjects, pastPapers);
-  if (!preferAi || !isAiReady(aiConfig)) {
+  const rated = offline.recommendations.filter(r => r.tier !== "reference");
+  if (!preferAi || !isAiReady(aiConfig) || !rated.length) {
     return {
       recommendations: offline.recommendations,
       evaluation: offline.evaluation,
       engine: "offline",
-      warnings: [],
+      warnings: offline.warnings,
     };
   }
 
@@ -601,7 +365,7 @@ export async function generateSchoolRecommendations({
   const systemPrompt =
     "你是中国考研择校与规划专家。请严格依据考生完整背景输出 JSON 对象，不要包含额外解释文本。";
 
-  const userPrompt = `请为以下考研同学推荐 9~12 个覆盖「冲刺(reach) 3~4个」「目标(target) 3~4个」「保底(safety) 3~4个」的【院校 + 专业组】组合：
+  const userPrompt = `请在给定候选内按考生诉求为每档排序，优先分析适合的院校。保留原梯队和本校，不推测录取政策、分数或未提供的招生信息。
 【考生画像】
 - 本科院校：${profile.undergradSchool || "未填"}（层次：${tierLabel}）
 - 本科专业与排名：${profile.undergradMajor || "未填"} · GPA/排名：${profile.gpaText || "未填"} (${profile.gpaRank})
@@ -618,35 +382,10 @@ export async function generateSchoolRecommendations({
 - 本地模考/真题校准确认：${offline.evaluation.localTestSummary || "暂无模考记录"}
 - 补充诉求：${profile.extraNotes || "无"}
 
-请返回严格 JSON：
-{
-  "recommendations": [
-    {
-      "tier": "reach | target | safety",
-      "universityName": "中国大陆真实存在高校全称",
-      "province": "省份",
-      "city": "城市",
-      "regionZone": "A区 | B区",
-      "tags": ["985", "211", "双一流", "34所自划线", "双非强势"],
-      "majorCode": "6位专业代码",
-      "majorName": "专业或研究方向名",
-      "college": "招生学院/异地研究院",
-      "degreeType": "学硕 | 专硕",
-      "studyMode": "全日制 | 非全日制",
-      "examPolitics": "101 思想政治理论",
-      "examEnglish": "201 英语（一）或 204 英语（二）",
-      "examMath": "301 数学（一）等",
-      "examMajor": "具体统考或自命题专业课",
-      "estimatedScoreRange": "如 355 ~ 370",
-      "estimatedRetestScore": 360,
-      "matchScore": 85,
-      "difficultyLabel": "简短定位标签",
-      "reasons": ["个性化推荐理由1", "理由2"],
-      "risks": ["风险与注意事项1"],
-      "specialBadges": ["如 意向区域、保护一志愿、支持联培"]
-    }
-  ]
-}`;
+【候选院校】
+${rated.map(r => [r.tier, r.universityName, r.city, r.majorCode, r.examSummary, ...r.specialBadges].join(" ")).join("\n")}
+请按优先级返回 JSON，reason 用一句话说明具体备考建议。
+{"recommendations":[{"universityName":"名单中的院校全称","reason":"针对考生的建议"}]}`;
 
   try {
     const parsed = await callAiJson<AiRecommendationPayload>(
@@ -656,102 +395,33 @@ export async function generateSchoolRecommendations({
       36000,
     );
     const redact = (value: string) => redactCredentialText(value, [aiConfig.apiKey]);
-    const rawList = Array.isArray(parsed.recommendations) ? parsed.recommendations : [];
-    const provinceSet = getSelectedProvinceSet(profile.preferredRegions);
-
-    const cleaned: SchoolRecommendation[] = rawList
-      .filter((item) => item.universityName && item.universityName.trim().length >= 2)
-      .map((item, idx) => {
-        const catalog = findCatalogUniversity(item.universityName!);
-        const tier: RecommendationTier =
-          item.tier === "reach" || item.tier === "target" || item.tier === "safety"
-            ? item.tier
-            : idx < 3
-              ? "reach"
-              : idx < 7
-                ? "target"
-                : "safety";
-
-        const province = catalog?.province ?? item.province?.trim() ?? "北京";
-        const inPreferredRegion = provinceSet ? provinceSet.has(province) : true;
-        const examMath = item.examMath?.trim() || "302 数学（二）";
-        const examEnglish = item.examEnglish?.trim() || "204 英语（二）";
-        const examMajor = item.examMajor?.trim() || "408 计算机学科专业基础";
-        const estScore =
-          typeof item.estimatedRetestScore === "number" &&
-          item.estimatedRetestScore >= 180 &&
-          item.estimatedRetestScore <= 460
-            ? Math.round(item.estimatedRetestScore)
-            : 345;
-
-        return {
-          id: generateId("rec"),
-          tier,
-          universityName: catalog?.name ?? redact(item.universityName!.trim()),
-          shortName:
-            catalog?.shortName ??
-            redact(item.universityName!.trim()).replace(/大学|学院/g, "").slice(0, 4),
-          province,
-          city: catalog?.city ?? item.city?.trim() ?? province,
-          regionZone: catalog?.regionZone ?? (item.regionZone === "B区" ? "B区" : "A区"),
-          tags:
-            catalog?.tags ??
-            (Array.isArray(item.tags) && item.tags.length > 0 ? item.tags : ["双非强势"]),
-          logoUrl: catalog?.logoUrl,
-          badgeColor: catalog?.badgeColor ?? BADGE_COLORS[idx % BADGE_COLORS.length],
-          officialUrl: catalog?.officialUrl ?? "",
-          admissionGuideUrl: catalog?.admissionGuideUrl ?? "",
-          majorCode: item.majorCode?.trim() || "085404",
-          majorName: redact(item.majorName?.trim() || "") || "计算机技术",
-          college: redact(item.college?.trim() || "") || "相关招生学院",
-          degreeType: item.degreeType === "学硕" ? "学硕" : "专硕",
-          studyMode: item.studyMode === "非全日制" ? "非全日制" : "全日制",
-          examPolitics: item.examPolitics?.trim() || "101 思想政治理论",
-          examEnglish,
-          examMath,
-          examMajor,
-          examSummary: `${examMath.split(" ")[0]} + ${examEnglish.split(" ")[0]} + ${examMajor.split(" ")[0]}`,
-          estimatedScoreRange:
-            item.estimatedScoreRange?.trim() || `${estScore - 5} ~ ${estScore + 12}`,
-          estimatedRetestScore: estScore,
-          matchScore:
-            typeof item.matchScore === "number"
-              ? Math.min(99, Math.max(50, Math.round(item.matchScore)))
-              : 82,
-          difficultyLabel:
-            redact(item.difficultyLabel?.trim() || "") || RECOMMENDATION_TIER_META[tier].label,
-          reasons:
-            Array.isArray(item.reasons) && item.reasons.length > 0
-              ? item.reasons.slice(0, 3).map(redact)
-              : ["由大模型结合你的个人画像与目标方向推荐。"],
-          risks:
-            Array.isArray(item.risks) && item.risks.length > 0
-              ? item.risks.slice(0, 2).map(redact)
-              : ["请以目标院校当年官方招生简章及专业目录为准。"],
-          specialBadges: Array.isArray(item.specialBadges)
-            ? item.specialBadges.slice(0, 4).map(redact)
-            : [],
-          inPreferredRegion,
-          source: "ai" as const,
-        };
-      });
-
-    if (cleaned.length < 6) {
-      throw new Error("大模型返回的候选数量不足，已自动回退离线算法");
+    const advice = new Map<string, { rank: number; reason: string }>();
+    for (const item of parsed.recommendations ?? []) {
+      if (typeof item?.universityName !== "string" || typeof item.reason !== "string") continue;
+      const name = item.universityName.trim();
+      if (!item.reason.trim() || advice.has(name)) continue;
+      if (!rated.some(r => r.universityName === name)) continue;
+      advice.set(name, { rank: advice.size, reason: redact(item.reason.trim()) });
     }
-
-    return {
-      recommendations: cleaned.slice(0, 12),
-      evaluation: offline.evaluation,
-      engine: "ai",
-      warnings: [],
-    };
+    if (!advice.size) throw new Error("模型未返回可用的候选分析");
+    // AI 只在同梯队内排序、补充建议，不能改写本校位置、专业、分区或校库信息。
+    const recommendations = (["target", "reach", "safety", "reference"] as const).flatMap(tier => {
+      const rank = (rec: SchoolRecommendation) => rec.schoolMatch === "home" ? -1
+        : advice.get(rec.universityName)?.rank ?? advice.size;
+      return offline.recommendations.filter(rec => rec.tier === tier).sort((a, b) => rank(a) - rank(b))
+        .map(rec => {
+          const extra = advice.get(rec.universityName);
+          return extra ? { ...rec, source: "ai" as const, reasons: [...rec.reasons, `AI 建议 · ${extra.reason}`] } : rec;
+        });
+    });
+    return { ...offline, recommendations, engine: "ai" };
   } catch (err) {
     return {
       recommendations: offline.recommendations,
       evaluation: offline.evaluation,
       engine: "offline",
       warnings: [
+        ...offline.warnings,
         `AI 深度择校调用失败（${err instanceof Error ? err.message : "网络或接口异常"}），已自动切换本地智能择校引擎生成结果。`,
       ],
     };
@@ -762,28 +432,6 @@ export function buildUniversityFromRecommendation(rec: SchoolRecommendation): Un
   const today = getTodayStr();
   const univId = generateId("univ");
   const majorId = generateId("major");
-  const baseScore = rec.estimatedRetestScore;
-
-  const stats: AdmissionStat[] = [2025, 2024, 2023].map((year, idx) => {
-    const delta = idx === 0 ? 0 : idx === 1 ? 3 : 1;
-    const retestScore = baseScore + delta;
-    return {
-      id: generateId("stat"),
-      majorId,
-      year,
-      applicants: null,
-      admitted: null,
-      exemptAdmitted: null,
-      applyAdmitRatio: rec.tier === "reach" ? "11.5:1（参考）" : rec.tier === "target" ? "8.2:1（参考）" : "5.4:1（参考）",
-      retestEnterCount: null,
-      retestScore,
-      minAdmitScore: retestScore + 3,
-      avgAdmitScore: retestScore + 15,
-      singleSubjectLine: "参照目标院校当年自划线 / 国家线",
-      notes: `${year} 年参考基准线（由智能择校推荐预估导入，复试前请以官网公示复核）`,
-    };
-  });
-
   const knowledge = matchMajorKnowledge(`${rec.majorCode} ${rec.majorName}`, rec.degreeType);
   const schoolRec = findSchoolMajorRecord(rec.universityName, `${rec.majorCode} ${rec.majorName}`, rec.degreeType);
 
@@ -807,7 +455,10 @@ export function buildUniversityFromRecommendation(rec: SchoolRecommendation): Un
       schoolRec?.referenceBooks ||
       knowledge.referenceBooks,
     notes: `【智能择校建议】${rec.reasons.join(" ")} 【风险提示】${rec.risks.join(" ")}`,
-    stats,
+    // 仅导入与院系、方向及培养方式匹配的原始公示，未公布的字段保持为空。
+    stats: projectStats(findProject(rec.universityName, {
+      code: rec.majorCode, college: rec.college, name: rec.majorName, studyMode: rec.studyMode,
+    }), majorId, () => generateId("stat")),
   };
 
   return {
@@ -818,7 +469,7 @@ export function buildUniversityFromRecommendation(rec: SchoolRecommendation): Un
     city: rec.city,
     regionZone: rec.regionZone,
     tags: rec.tags,
-    targetLevel: rec.tier,
+    targetLevel: rec.tier === "reference" ? "none" : rec.tier,
     badgeColor: rec.badgeColor,
     logoUrl: rec.logoUrl,
     officialUrl: rec.officialUrl,
@@ -834,7 +485,7 @@ export function buildUniversityFromRecommendation(rec: SchoolRecommendation): Un
         : "是否接受或开放校内外调剂请核对当年研招网公告",
       crossMajorPolicy: "跨专业报考请核对学院是否需同等学力或跨考加试",
       englishRequirement: "复试含英文自我介绍与专业外语问答，四六级通过有助于导师印象",
-      specialNotes: `由「我的信息 · 智能择校」自动导入（梯队：${RECOMMENDATION_TIER_META[rec.tier].label}，匹配度 ${rec.matchScore} 分）`,
+      specialNotes: `由「我的信息 · 智能择校」自动导入（梯队：${RECOMMENDATION_TIER_META[rec.tier].label}${rec.tier === "reference" ? "" : `，匹配度 ${rec.matchScore} 分`}）`,
     },
     majors: [major],
     updatedAt: today,
@@ -2292,7 +1943,8 @@ function enrichSuggestedGroup(
     group.query,
     group.recommendedDegree === "academic" ? "学硕" : "专硕",
   );
-  const offeringCount = findUniversitiesOfferingMajor(group.query, 600).length;
+  const code = group.query.toUpperCase().match(/\b(\d{4}[A-Z0-9]{2})\b/)?.[1];
+  const offeringCount = code ? findSchoolsByMajorCode(code).length : findUniversitiesOfferingMajor(group.query, 600).length;
   const majorLabel = profile.undergradMajor.trim() || "当前本科背景";
   const englishStrong =
     profile.englishLevel === "cet6_550" || profile.englishLevel === "cet6_pass";
@@ -2340,6 +1992,7 @@ export function deriveStep2FromProfile(
     | "highlights"
     | "crossMajorMode"
   >,
+  includeDetails = true,
 ): Step2AutoSuggestion {
   const majorText = profile.undergradMajor.trim();
   const lowerMajor = majorText.toLowerCase();
@@ -2401,6 +2054,9 @@ export function deriveStep2FromProfile(
 
     if (profile.crossMajorMode === "same") {
       suggestedGroups = [...matchedTrack.sameGroups];
+      if (matchedTrack.id === "humanities" && /汉语言|中国语言文学|中文/.test(majorText)) {
+        suggestedGroups.sort((a, b) => Number(b.query.startsWith("050100")) - Number(a.query.startsWith("050100")));
+      }
       defaultMathPreference = matchedTrack.defaultMath;
     } else if (profile.crossMajorMode === "related") {
       suggestedGroups = [...matchedTrack.relatedGroups, ...matchedTrack.sameGroups.slice(0, 2)];
@@ -2452,16 +2108,9 @@ export function deriveStep2FromProfile(
   }
 
   const primary = suggestedGroups[0];
-  const defaultDegreePreference: DegreePreference = isAcademicStrong
-    ? "academic"
-    : primary?.recommendedDegree ?? "either";
+  const defaultDegreePreference = primary?.recommendedDegree ?? "either";
 
-  if (
-    defaultMathPreference !== "avoid_math" &&
-    primary?.recommendedMath === "hardcore_math1_408"
-  ) {
-    defaultMathPreference = "hardcore_math1_408";
-  }
+  defaultMathPreference = primary?.recommendedMath ?? defaultMathPreference;
 
   const schoolDesc = profile.undergradSchool.trim() || "当前本科背景";
   const majorDesc = majorText || "未填写专业";
@@ -2478,23 +2127,24 @@ export function deriveStep2FromProfile(
       ? `已围绕「${majorDesc}（${modeDesc}）」生成适配专业组与常见热门方向`
       : "填写或点选第 1 步本科专业后，此处将自动刷新专属专业组";
 
-  const enrichedGroups = suggestedGroups.map((g) =>
-    enrichSuggestedGroup(g, profile, detectedTrackLabel),
-  );
+  // 只有展开推荐理由时才需要统计开设院校、匹配书目。
+  const groups = includeDetails
+    ? suggestedGroups.map((group) => enrichSuggestedGroup(group, profile, detectedTrackLabel))
+    : suggestedGroups;
 
   return {
     detectedTrackId,
     detectedTrackLabel,
     summaryHint,
-    defaultMajorQuery: enrichedGroups[0]?.query ?? "085404 计算机技术",
+    defaultMajorQuery: groups[0]?.query ?? "085404 计算机技术",
     defaultDegreePreference,
     defaultMathPreference,
-    suggestedGroups: enrichedGroups,
+    suggestedGroups: groups,
   };
 }
 
 export function resetProfileGoalToAutomatic(profile: UserProfile): UserProfile {
-  const suggestion = deriveStep2FromProfile(profile);
+  const suggestion = deriveStep2FromProfile(profile, false);
   const automaticGoal = {
     targetMajorQuery: suggestion.defaultMajorQuery,
     degreePreference: suggestion.defaultDegreePreference,
@@ -2505,29 +2155,7 @@ export function resetProfileGoalToAutomatic(profile: UserProfile): UserProfile {
 
 export function applyBackgroundProfileChange(profile: UserProfile, patch: Partial<UserProfile>): UserProfile {
   const merged = { ...profile, ...patch };
-  if (!merged.undergradMajor.trim() || merged.undergradMajor.trim() === profile.undergradMajor.trim()) return merged;
-  const previous = profile.automaticGoal;
-  const manual = profile.manualGoalFields ?? [];
-  const targetCanChange = !merged.targetMajorQuery.trim()
-    || (!manual.includes("targetMajorQuery") && merged.targetMajorQuery === previous?.targetMajorQuery);
-  if (!targetCanChange) return merged;
-
-  const suggestion = deriveStep2FromProfile(merged);
-  const automaticGoal = { ...previous, targetMajorQuery: suggestion.defaultMajorQuery };
-  const legacyBlankTarget = !previous && !profile.targetMajorQuery.trim();
-  const degreeCanChange = !manual.includes("degreePreference") && (profile.degreePreference === previous?.degreePreference
-    || (legacyBlankTarget && profile.degreePreference === "either"));
-  const mathCanChange = !manual.includes("mathPreference") && (profile.mathPreference === previous?.mathPreference
-    || (legacyBlankTarget && profile.mathPreference === "balanced_math2_self"));
-
-  if (degreeCanChange) automaticGoal.degreePreference = suggestion.defaultDegreePreference;
-  if (mathCanChange) automaticGoal.mathPreference = suggestion.defaultMathPreference;
-  return {
-    ...merged,
-    targetMajorQuery: suggestion.defaultMajorQuery,
-    degreePreference: degreeCanChange ? suggestion.defaultDegreePreference : merged.degreePreference,
-    mathPreference: mathCanChange ? suggestion.defaultMathPreference : merged.mathPreference,
-    automaticGoal,
-    manualGoalFields: manual.filter((field) => field !== "targetMajorQuery"),
-  };
+  const major = merged.undergradMajor.trim();
+  if (!major || (major === profile.undergradMajor.trim() && merged.crossMajorMode === profile.crossMajorMode)) return merged;
+  return resetProfileGoalToAutomatic(merged);
 }

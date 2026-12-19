@@ -1,3 +1,7 @@
+import { examSubjectLabel } from "../utils/examScheme";
+import type { CommandDestination } from "../hooks/useCommandTarget";
+import type { LedgerRequest } from "../utils/examLedgerEditing";
+import type { ExamScoreRecord } from "../utils/examScoreLedger";
 import {
   ArrowUpCircle,
   Award,
@@ -23,7 +27,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useModalEscape } from "../hooks/useModalEscape";
 import type { StudyState } from "../types/study";
-import { searchCommandPaletteDirectory, type DirectorySearchRequest } from "../utils/commandPaletteDirectory";
+import { filterCommandItems, searchCommandPaletteDirectory, type DirectorySearchRequest } from "../utils/commandPaletteDirectory";
 import type { University } from "../types/university";
 import type { NavTab } from "./Sidebar";
 
@@ -51,7 +55,10 @@ interface CommandPaletteModalProps {
   onOpenBackupModal: () => void;
   onOpenAppearance: () => void;
   onOpenUpdateModal?: () => void;
-  onOpenExamLedger: () => void;
+  onLocate: (destination: CommandDestination) => void;
+  examScores: ExamScoreRecord[];
+  onOpenLedger: (request: LedgerRequest) => void;
+  onOpenScheduleDate: (date: string) => void;
   onOpenExamComposer: () => void;
   onOpenWeeklyReport: () => void;
   onOpenQuickCapture: () => void;
@@ -72,7 +79,10 @@ export function CommandPaletteModal({
   onOpenBackupModal,
   onOpenAppearance,
   onOpenUpdateModal,
-  onOpenExamLedger,
+  onLocate,
+  examScores,
+  onOpenLedger,
+  onOpenScheduleDate,
   onOpenExamComposer,
   onOpenWeeklyReport,
   onOpenQuickCapture,
@@ -96,6 +106,24 @@ export function CommandPaletteModal({
       { id: "act-weekly-report", group: "快捷操作", title: "备考周报", subtitle: "近 7 天学习记录和下周行动",
         icon: CalendarDays, keywords: "周报 学习 学情 复盘 统计 weekly report",
         action: () => { onClose(); onOpenWeeklyReport(); } },
+      { id: "act-ledger", group: "快捷操作", title: "真题与模考台账", subtitle: "查看各科真题、模考和题库整卷成绩",
+        icon: BookMarked, keywords: "历年真题台账 历年真题与模考台账 套卷与模考台账 错题与真题 考试科目",
+        action: () => { onClose(); onOpenLedger({}); } },
+      { id: "act-mock", group: "快捷操作", title: "记录模考成绩", subtitle: "按科目登记考试分数与用时",
+        icon: ClipboardList, keywords: "新增模考 登记成绩 录入成绩 登记套卷成绩",
+        action: () => { onClose(); onOpenLedger({ create: "mock" }); } },
+      { id: "act-paper", group: "快捷操作", title: "登记真题套卷", subtitle: "录入历年真题成绩",
+        icon: ClipboardList, keywords: "真题登记 记录真题成绩 真题台账",
+        action: () => { onClose(); onOpenLedger({ create: "past_paper" }); } },
+      { id: "act-books", group: "快捷操作", title: "导入推荐书单", subtitle: "按目标专业或其他专业导入学习资料",
+        icon: Library, keywords: "一键导入专业推荐书单 一键导入推荐书单 按其他专业导入 参考书",
+        action: () => { onClose(); onLocate({ tab: "materials", openBooks: true }); } },
+      { id: "act-overview", group: "快捷操作", title: "我的志愿池", subtitle: "管理、对比目标院校，补充内置参考院校",
+        icon: Compass, keywords: "院校总览 院校对比 导入新增内置高校",
+        action: () => { onClose(); onNavigateTab("overview"); } },
+      { id: "act-mistakes", group: "快捷操作", title: "错题与翻卡", subtitle: "复习到期卡片，管理错题与背诵卡",
+        icon: BookMarked, keywords: "错题本 错题库 艾宾浩斯 沉浸背诵到期",
+        action: () => { onClose(); onNavigateTab("mistakes"); } },
       ...(onOpenCopilot
         ? [
             {
@@ -138,7 +166,7 @@ export function CommandPaletteModal({
         title: "我的信息与多梯队智能择校推荐",
         subtitle: "填写本科资历、意向区域与调剂/联培态度，获取冲/稳/保院校专业组",
         icon: UserRound,
-        keywords: "我的 信息 本科 画像 择校 推荐 调剂 联培 profile",
+        keywords: "我的 信息 本科 专业快选 联网核验最新专业 GPA 本科专业排名 画像 择校 推荐 调剂 联培 profile",
         action: () => {
           onClose();
           onNavigateTab("profile");
@@ -150,7 +178,7 @@ export function CommandPaletteModal({
         title: "全国院校与专业库 · 全国高校官网与专业组代码总表",
         subtitle: "查看全国各省市大学官网、5 位院校代码及 14 大学科门类考研专业代码",
         icon: Library,
-        keywords: "官网 院校代码 专业代码 专业组 学科门类 目录 directory",
+        keywords: "院校基础资料 官网 院校代码 专业代码 专业组 学科门类 目录 directory",
         action: () => {
           onClose();
           onNavigateTab("directory");
@@ -263,7 +291,7 @@ export function CommandPaletteModal({
         subtitle: "配置坚果云 / AList / NAS 或同步文件夹跨机同步，或导入导出脱敏 JSON",
         icon: HardDriveDownload,
         keywords:
-          "同步 webdav 坚果云 alist onedrive icloud 云盘 备份 导出 导入 json 恢复",
+          "同步 webdav 坚果云 alist onedrive icloud 云盘 备份 导出 导入 json 恢复 撤销上次拉取 拉取前快照 加载示范 清空引导",
         action: () => {
           onClose();
           onOpenBackupModal();
@@ -313,7 +341,7 @@ export function CommandPaletteModal({
         keywords: `${b.title} ${b.subjectCategory} ${b.tags.join(" ")} 题库`,
         action: () => {
           onClose();
-          onNavigateTab("bank");
+          onLocate({ tab: "bank", id: b.id });
         },
       });
     }
@@ -323,13 +351,13 @@ export function CommandPaletteModal({
       items.push({
         id: `sub-${s.id}`,
         group: "考试科目",
-        title: `${s.code} ${s.name}`,
+        title: examSubjectLabel(s),
         subtitle: `阶段：${s.stage} · 目标 ${s.targetScore}/${s.fullScore} · ${s.topics.length} 个知识点`,
         icon: BookOpen,
-        keywords: `${s.code} ${s.name} ${s.category} ${topicsText}`,
+        keywords: `${examSubjectLabel(s)} ${s.category} ${topicsText}`,
         action: () => {
           onClose();
-          onNavigateTab("subjects");
+          onLocate({ tab: "subjects", id: s.id });
         },
       });
     }
@@ -344,23 +372,20 @@ export function CommandPaletteModal({
         keywords: `${m.subjectCategory} ${m.chapter} ${m.source} ${m.question} ${m.reasonTags.join(" ")}`,
         action: () => {
           onClose();
-          onNavigateTab("mistakes");
+          onLocate({ tab: "mistakes", id: m.id });
         },
       });
     }
 
-    for (const pp of studyState.pastPapers) {
+    for (const record of examScores) {
       items.push({
-        id: `pp-${pp.id}`,
+        id: `score-${record.id}`,
         group: "套卷与模考台账",
-        title: `${pp.year}年 ${pp.paperName}（${pp.round}）`,
-        subtitle: `${pp.subjectCategory} · 得分 ${pp.score}/${pp.fullScore}`,
+        title: record.title,
+        subtitle: `${record.date} · ${record.subjectName} · 得分 ${record.score}/${record.fullScore}`,
         icon: BookMarked,
-        keywords: `${pp.year} ${pp.paperName} ${pp.subjectCategory} 真题`,
-        action: () => {
-          onClose();
-          onOpenExamLedger();
-        },
+        keywords: `${record.subjectCategory} ${record.pastPaper?.year ?? ""} ${record.pastPaper?.round ?? ""} ${record.note}`,
+        action: () => { onClose(); onOpenLedger({ recordId: record.id }); },
       });
     }
 
@@ -371,15 +396,15 @@ export function CommandPaletteModal({
         title: mat.title,
         subtitle: `${mat.subjectCategory} · ${mat.type} · ${mat.progress}%`,
         icon: FolderKanban,
-        keywords: `${mat.title} ${mat.subjectCategory} ${mat.type} ${mat.tags.join(" ")} ${mat.location}`,
+        keywords: `${mat.title} ${mat.subjectCategory} ${mat.type} ${mat.tags.join(" ")} ${mat.location} ${mat.note}`,
         action: () => {
           onClose();
-          onNavigateTab("materials");
+          onLocate({ tab: "materials", id: mat.id });
         },
       });
     }
 
-    for (const blk of studyState.dailyBlocks.slice(0, 15)) {
+    for (const blk of studyState.dailyBlocks) {
       items.push({
         id: `blk-${blk.id}`,
         group: "每日安排",
@@ -389,7 +414,7 @@ export function CommandPaletteModal({
         keywords: `${blk.title} ${blk.subjectCategory} ${blk.date} ${blk.note}`,
         action: () => {
           onClose();
-          onNavigateTab("schedule");
+          onOpenScheduleDate(blk.date);
         },
       });
     }
@@ -406,13 +431,16 @@ export function CommandPaletteModal({
     onOpenSearchConfig,
     onOpenUpdateModal,
     onOpenAppearance,
-    onOpenExamLedger,
+    onLocate,
+    examScores,
+    onOpenLedger,
+    onOpenScheduleDate,
     onOpenExamComposer,
     onOpenWeeklyReport,
     onOpenQuickCapture,
     onOpenAiConfig,
     onOpenBackupModal,
-      onClose,
+    onClose,
   ]);
 
   const filtered = useMemo(() => {
@@ -423,13 +451,7 @@ export function CommandPaletteModal({
       const topUnivs = allItems.filter((i) => i.group === "目标院校").slice(0, 4);
       return [...shortcuts, ...topUnivs];
     }
-    const tokens = q.split(/\s+/).filter(Boolean);
-    const localItems = allItems
-      .filter((item) => {
-        const hay = `${item.group} ${item.title} ${item.subtitle} ${item.keywords}`.toLowerCase();
-        return tokens.every((tok) => hay.includes(tok));
-      })
-      .slice(0, 18);
+    const localItems = filterCommandItems(allItems, q).slice(0, 18);
 
     const { schools, majors } = searchCommandPaletteDirectory(q);
     const openDirectory = (request: DirectorySearchRequest) => {
@@ -464,6 +486,11 @@ export function CommandPaletteModal({
     setActiveIndex(0);
   }, [query]);
 
+  const selectedRow = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    selectedRow.current?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex, query]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229 || filtered.length === 0) return;
     if (e.key === "ArrowDown") {
@@ -480,26 +507,32 @@ export function CommandPaletteModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/50 px-4 pt-20 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-slate-900/35 px-3 pt-[10vh] backdrop-blur-sm"
       onClick={onClose}
     >
       <div ref={layer} role="dialog" aria-modal="true" aria-label="命令面板"
-        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        className="command-panel w-full max-w-2xl overflow-hidden rounded-3xl shadow-2xl"
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
       >
         {/* 搜索框 */}
         <div className="flex items-center gap-3 border-b border-slate-100 px-4 py-3.5">
           <Search className="h-5 w-5 shrink-0 text-indigo-600" />
           <input
             ref={inputRef}
+            onKeyDown={handleKeyDown}
+            aria-label="搜索功能与学习记录"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索院校、专业代码、科目章节、错题、资料或快速指令..."
+            placeholder="搜索院校、专业代码、功能、成绩、错题或资料…"
             className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
+          {query && (
+            <button type="button" aria-label="清空搜索" className="shrink-0 text-xs text-indigo-700"
+              onClick={() => { setQuery(""); inputRef.current?.focus(); }}>清空</button>
+          )}
           <button
             type="button"
+            aria-label="关闭命令面板"
             onClick={onClose}
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
           >
@@ -508,7 +541,7 @@ export function CommandPaletteModal({
         </div>
 
         {/* 结果列表 */}
-        <div className="max-h-[55vh] overflow-y-auto p-2">
+        <div className="max-h-[min(60vh,calc(85vh-110px))] overflow-y-auto scroll-py-2 p-2">
           {filtered.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-400">
               未找到匹配「{query}」的院校、科目、资料或指令
@@ -520,8 +553,10 @@ export function CommandPaletteModal({
               return (
                 <button
                   key={item.id}
+                  ref={active ? selectedRow : undefined}
+                  aria-current={active ? "true" : undefined}
                   type="button"
-                  onMouseEnter={() => setActiveIndex(idx)}
+                  onMouseMove={() => setActiveIndex(idx)}
                   onClick={item.action}
                   className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
                     active ? "bg-indigo-50" : "hover:bg-slate-50"
@@ -541,7 +576,7 @@ export function CommandPaletteModal({
                       <span className="truncate text-sm font-semibold text-slate-900">
                         {item.title}
                       </span>
-                      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
                         {item.group}
                       </span>
                     </div>
@@ -556,7 +591,7 @@ export function CommandPaletteModal({
         {/* 底部操作提示 */}
         <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-4 py-2 text-[11px] text-slate-400">
           <span>↑ ↓ 选择 · Enter 确认直达 · Esc 关闭</span>
-          <span>⌘K / Ctrl+K 随时呼出</span>
+          <span className="hidden sm:inline">⌘K / Ctrl+K 随时呼出</span>
         </div>
       </div>
     </div>

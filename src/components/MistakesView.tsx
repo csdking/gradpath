@@ -1,3 +1,4 @@
+import { useCommandTarget, type CommandTarget } from "../hooks/useCommandTarget";
 import {
   applyMistakeReview,
   editMistakeBatch,
@@ -60,6 +61,8 @@ import { ImageLightboxModal } from "./mistakes/ImageLightboxModal";
 import { MASTERY_META } from "./mistakes/mistakePresentation";
 
 interface MistakesViewProps {
+  commandTarget?: CommandTarget;
+  onOpenExamLedger: () => void;
   mistakes: MistakeItem[];
   aiConfig: AiConfig;
   questionBanks: QuestionBankPack[];
@@ -75,6 +78,8 @@ interface MistakesViewProps {
 }
 
 export function MistakesView({
+  commandTarget,
+  onOpenExamLedger,
   mistakes,
   aiConfig,
   questionBanks,
@@ -114,6 +119,14 @@ export function MistakesView({
   const [reasonFilter, setReasonFilter] = useState<MistakeReasonTag | "全部">("全部");
   const [masteryFilter, setMasteryFilter] = useState<MistakeMastery | "全部">("全部");
   const [cardFilter, setCardFilter] = useState<"all" | "mistake" | "memorize">("all");
+  const targetRow = useCommandTarget<HTMLDivElement>(commandTarget, () => {
+    setSearchQuery("");
+    setSubjectFilter("全部");
+    setCardFilter("all");
+    setMasteryFilter("全部");
+    setReasonFilter("全部");
+    setOnlyDue(false);
+  });
   const [importOpen, setImportOpen] = useState(false);
 
   const [mistakeModal, setMistakeModal] = useState<{
@@ -313,6 +326,10 @@ export function MistakesView({
           <h1 className="text-2xl font-bold tracking-tight text-slate-900">
             错题本与翻卡
           </h1>
+          <button type="button" onClick={onOpenExamLedger}
+            className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline">
+            <ClipboardCheck size={14} />历年真题与模考台账
+          </button>
           <p className="mt-1 text-sm text-slate-500">
             按艾宾浩斯间隔复习错题卡和背诵卡
           </p>
@@ -563,7 +580,8 @@ export function MistakesView({
                 return (
                   <div
                     key={item.id}
-                    className={`rounded-2xl border bg-white p-5 shadow-xs transition ${
+                    ref={commandTarget?.id === item.id ? targetRow : undefined} tabIndex={-1}
+                    className={`command-record rounded-2xl border bg-white p-5 shadow-xs transition ${
                       isDue
                         ? "border-rose-200 bg-rose-50/15"
                         : "border-slate-200/90 hover:border-indigo-200"

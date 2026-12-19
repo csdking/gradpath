@@ -13,7 +13,7 @@ export function resolveRemoteBankSources(sources?: RemoteBankSource[]): RemoteBa
   }];
 }
 
-import { DEFAULT_INITIAL_EXAM_DATE, syncExamMilestones } from "../utils/examMilestones";
+import { DEFAULT_INITIAL_EXAM_DATE, recentExamTargets, syncExamMilestones } from "../utils/examMilestones";
 import type {
   ActiveGoalLink,
   AiConfig,
@@ -252,8 +252,8 @@ export function createSeedMilestones(): ExamMilestone[] {
 }
 
 /** 通用全国考研官方时间节点（初始全部未勾选，由用户自主追踪） */
-function createEmptyMilestones(): ExamMilestone[] {
-  return syncExamMilestones(createSeedExamTarget(), createSeedMilestones().map((m) => ({
+function createEmptyMilestones(target: ExamTarget): ExamMilestone[] {
+  return syncExamMilestones(target, createSeedMilestones().map((m) => ({
     ...m,
     completed: false,
   })));
@@ -334,20 +334,23 @@ export function createDefaultRetestPrepState(): RetestPrepState {
 }
 
 export function createEmptyStudyState(questionBanks: QuestionBankPack[] = []): StudyState {
+  const today = new Date();
+  const [current, next] = recentExamTargets(today);
+  const examTarget = current.date === getTodayStr(today) ? next : current;
   return {
     subjects: [],
     archivedExamSubjects: [],
     materials: [],
     tasks: [],
-    milestones: createEmptyMilestones(),
-    examMilestoneDate: DEFAULT_INITIAL_EXAM_DATE,
+    milestones: createEmptyMilestones(examTarget),
+    examMilestoneDate: examTarget.date,
     focusStats: {
       todayDate: getTodayStr(),
       todayMinutes: 0,
       totalSessions: 0,
       totalMinutes: 0,
     },
-    examTarget: createSeedExamTarget(),
+    examTarget,
     dailyBlocks: [],
     focusHistory: {},
     focusMinutesBySubject: {},

@@ -1,3 +1,4 @@
+import { getLatestValidRetestScore } from "../db/studySeed";
 import { searchAdjustmentCandidates } from "../utils/retestAdjustment";
 import { errorMessage, redactCredentialText } from "../utils/errorMessage";
 import { getConfirmedRetestScoreRows, getRetestScoreRows, latestRetestExamScores, saveRetestScoreSource, summarizeRetestScores, type ExamScoreRecord } from "../utils/examScoreLedger";
@@ -118,7 +119,7 @@ export function RetestPrepView({
     const univ = universities.find((u) => u.id === activeGoal.universityId);
     const major = univ?.majors.find((m) => m.id === activeGoal.majorId);
     if (!univ || !major) return null;
-    return { univ, major };
+    return { univ, major, lineYear: getLatestValidRetestScore(major.stats)?.year };
   }, [activeGoal, universities]);
 
   const { scheme, profile, effectiveDisciplineKey, inferredDisciplineKey } = useMemo(
@@ -573,7 +574,7 @@ export function RetestPrepView({
                       </span>
                     </div>
                     <div className="flex items-center justify-between">
-                      <span className="text-slate-500">参考复试线</span>
+                      <span className="text-slate-500">{goalPair.lineYear && `${goalPair.lineYear} 年`}参考复试线</span>
                       <span className="font-bold text-indigo-700">
                         {scoreEval.targetLine ? `${scoreEval.targetLine} 分` : "待补充"}
                       </span>

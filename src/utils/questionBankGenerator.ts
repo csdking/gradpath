@@ -59,7 +59,7 @@ function extractBatchAnswersFromText(rawText: string): {
   if (
     answerHeaderMatch &&
     answerHeaderMatch.index !== undefined &&
-    answerHeaderMatch.index > 30 &&
+    /^\s*(?:第\s*)?\d{1,3}\s*[.、)）题:：]/.test(answerHeaderMatch[1]) &&
     !/\n\s*[A-D][.、．\s]/i.test(answerHeaderMatch[1])
   ) {
     bodyText = normalized.slice(0, answerHeaderMatch.index).trim();
@@ -146,7 +146,7 @@ function parseQuestionBlockDetail(block: string): {
   const options = optMatches.map((m) => {
     const letter = m[1].toUpperCase();
     const rawBody = cleanInlineChoiceText(m[2]).replace(/^[,，;；、]+/, "").trim();
-    if (!rawBody || rawBody.length <= 1) {
+    if (!rawBody || rawBody === "�") {
       hasBrokenOption = true;
       return `${letter}. （公式详见上方原题图）`;
     }
@@ -160,6 +160,18 @@ function parseQuestionBlockDetail(block: string): {
     inlineAnswer,
     inlineAnalysis,
   };
+}
+
+function extractedChoice(stem: string, options: string[], answer: string): Pick<BankQuestion, "stem" | "type" | "options" | "answer"> {
+  const letters = [...answer];
+  if (!answer || new Set(letters).size !== letters.length ||
+      !letters.every(letter => options.some(option => option.startsWith(letter + ".")))) {
+    return {
+      type: "short", stem: [stem, ...options].join("\n"),
+      answer: "未识别到有效答案，请对照原资料自评。",
+    };
+  }
+  return { type: answer.length > 1 ? "multiple" : "single", stem, options, answer };
 }
 
 /**
@@ -184,23 +196,15 @@ function buildQuestionsFromPdfSlices(
     if (hasChoices) {
       const finalAns =
         detail.inlineAnswer || choiceAnswers.get(slice.questionNumber) || "";
-      const hasRealAns = finalAns.length > 0;
-      if (!hasRealAns) missingAnswerCount += 1;
-      const qType: QuestionType = finalAns.length > 1 ? "multiple" : "single";
+      const choice = extractedChoice(detail.stem || `第 ${slice.questionNumber} 题（见下方原题高清图）`, detail.options, finalAns);
+      if (choice.type === "short") missingAnswerCount += 1;
 
       questions.push({
         id: generateId("q"),
-        type: qType,
+        ...choice,
         subjectCategory,
         chapter: `第 ${slice.pageNumber} 页 · 第 ${slice.questionNumber} 题`,
-        stem: detail.stem || `第 ${slice.questionNumber} 题（见下方原题高清图）`,
-        options: detail.options,
-        answer: hasRealAns ? finalAns : "A",
-        analysis: detail.inlineAnalysis
-          ? detail.inlineAnalysis
-          : hasRealAns
-            ? `已自动提取第 ${slice.pageNumber} 页第 ${slice.questionNumber} 题原图与答案，完整保留原卷公式。`
-            : `已保留第 ${slice.questionNumber} 题高清原图（未检测到文末答案，暂标记为 A，请对照参考答案核对）。`,
+        analysis: detail.inlineAnalysis || `已保留第 ${slice.pageNumber} 页第 ${slice.questionNumber} 题原图，请对照原卷核对。`,
         difficulty: "medium",
         tags: slice.hasFormulaLoss ? ["PDF高清原图", "含公式"] : ["PDF高清原图"],
         sourceRef,
@@ -285,24 +289,15 @@ export function parseExistingQuestionsFromText(
     if (detail.stem.length < 4 || detail.options.length < 2) continue;
 
     const finalAns = detail.inlineAnswer || choiceAnswers.get(curr.num) || "";
-    const hasRealAns = finalAns.length > 0;
-    if (!hasRealAns) missingAnswerCount += 1;
-
-    const qType: QuestionType = finalAns.length > 1 ? "multiple" : "single";
+    const choice = extractedChoice(detail.stem, detail.options, finalAns);
+    if (choice.type === "short") missingAnswerCount += 1;
 
     parsed.push({
       id: generateId("q"),
-      type: qType,
+      ...choice,
       subjectCategory,
       chapter: `自动切分原题 · 第 ${curr.num} 题`,
-      stem: detail.stem,
-      options: detail.options,
-      answer: hasRealAns ? finalAns : "A",
-      analysis: detail.inlineAnalysis
-        ? detail.inlineAnalysis
-        : hasRealAns
-          ? `由本地切题引擎自动提取原题与答案（第 ${curr.num} 题），建议结合错因复盘。`
-          : `原文本中未检测到第 ${curr.num} 题答案（暂标记为 A），请在「答案：X」中补充或对照资料核对。`,
+      analysis: detail.inlineAnalysis || `由本地切题引擎提取第 ${curr.num} 题，建议结合原资料复盘。`,
       difficulty: "medium",
       tags: ["原题自动切分"],
       sourceRef,
@@ -572,7 +567,7 @@ function buildOfflinePackFromOutline(params: GenerateMaterialBankParams): {
     if (slicedResult.questions.length > 0) {
       if (slicedResult.missingAnswerCount > 0) {
         warnings.push(
-          `有 ${slicedResult.missingAnswerCount} 道原题未在所选页码中识别到参考答案，刷题时已完整呈现高清原图，可在下方对照资料核对。`,
+          `有 ${slicedResult.missingAnswerCount} 道题未识别到有效答案，已改为自评，请对照原资料核对。`,
         );
       }
       const outQuestions = slicedResult.questions;
@@ -598,47 +593,42 @@ function buildOfflinePackFromOutline(params: GenerateMaterialBankParams): {
     }
   }
 
-  // 1. 优先尝试从纯文本切分现成习题（用户明确选切题模式，或文本自然含 >= 3 道带选项原题）
+  // 1. 优先尝试从纯文本切分现成习题（用户明确选切题模式，或文本含带题号和选项的原题）
   const parsedExisting = parseExistingQuestionsFromText(
     params.referenceText,
     params.subjectCategory,
     sourceLabel,
   );
 
-  if (
-    params.extractMode === "parse_existing_questions" ||
-    parsedExisting.questions.length >= 3
-  ) {
-    if (parsedExisting.questions.length > 0) {
-      if (parsedExisting.missingAnswerCount > 0) {
-        warnings.push(
-          `有 ${parsedExisting.missingAnswerCount} 道切分题目未在文本中检测到参考答案，已暂标为 A，可在解析区对照资料核对。`,
-        );
-      }
-      const sliced = parsedExisting.questions.slice(0, Math.max(targetCount, parsedExisting.questions.length));
-      return {
-        pack: {
-          id: generateId("bank"),
-          title: params.title.trim() || `${params.subjectCategory} 自动切分题库`,
-          subjectCategory: params.subjectCategory,
-          description: `从「${sourceLabel}」中离线自动切分出 ${sliced.length} 道原题。`,
-          origin: "material_generated",
-          author: "离线自动切题引擎",
-          version: "1.0.0",
-          tags: ["自动切题", params.subjectCategory, "个人资料"],
-          materialSourceNote: sourceLabel,
-          createdAt: today,
-          updatedAt: today,
-          questions: sliced,
-        },
-        statsSummary: `自动切分提取 ${sliced.length} 道现成原题`,
-        warnings,
-      };
-    } else if (params.extractMode === "parse_existing_questions") {
+  if (parsedExisting.questions.length > 0) {
+    if (parsedExisting.missingAnswerCount > 0) {
       warnings.push(
-        "未能识别出标准的「题号 + A/B/C/D 选项」习题格式，已自动转为正文与考点库智能出题。",
+        `有 ${parsedExisting.missingAnswerCount} 道题未识别到有效答案，已改为自评，请对照原资料核对。`,
       );
     }
+    const sliced = parsedExisting.questions;
+    return {
+      pack: {
+        id: generateId("bank"),
+        title: params.title.trim() || `${params.subjectCategory} 自动切分题库`,
+        subjectCategory: params.subjectCategory,
+        description: `从「${sourceLabel}」中离线自动切分出 ${sliced.length} 道原题。`,
+        origin: "material_generated",
+        author: "离线自动切题引擎",
+        version: "1.0.0",
+        tags: ["自动切题", params.subjectCategory, "个人资料"],
+        materialSourceNote: sourceLabel,
+        createdAt: today,
+        updatedAt: today,
+        questions: sliced,
+      },
+      statsSummary: `自动切分提取 ${sliced.length} 道现成原题`,
+      warnings,
+    };
+  } else if (params.extractMode === "parse_existing_questions") {
+    warnings.push(
+      "未能识别出标准的「题号 + A/B/C/D 选项」习题格式，已自动转为正文与考点库智能出题。",
+    );
   }
 
   // 2. 正文 NLP 智能抽题 + 100+ 考研考点题元库精准匹配

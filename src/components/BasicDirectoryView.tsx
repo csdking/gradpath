@@ -1,3 +1,4 @@
+import { schoolProjects } from "../db/admissionHistory";
 import { directorySubTabForRequest } from "../utils/universityNavigation";
 import { OfficialPortalMenu } from "./OfficialPortalMenu";
 import { readBasicDirectoryCache, saveBasicDirectoryCache, type DirectorySubTab, type UnivFilterKey } from "../utils/basicDirectoryCache";
@@ -47,6 +48,7 @@ import type { DirectorySearchRequest } from "../utils/commandPaletteDirectory";
 import { UniversityLogo } from "./UniversityLogo";
 
 interface BasicDirectoryViewProps {
+  onShowAdmissions: (query: string) => void;
   universities: University[];
   searchRequest?: DirectorySearchRequest | null;
   onSearchRequestApplied?: () => void;
@@ -112,7 +114,13 @@ function ProvinceSchoolGroup({ province, rows, initiallyOpen, renderSchool }: {
   );
 }
 
+function admissionLabel(r: SchoolMajorRecord) {
+  const projects = schoolProjects(r.schoolName, r.majorCode);
+  return projects.length ? `${projects.length} 个招录项目` : r.isExact ? "校库档案 · 待核" : "待查招生目录";
+}
+
 export function BasicDirectoryView({
+  onShowAdmissions,
   universities,
   searchRequest,
   onSearchRequestApplied,
@@ -622,12 +630,12 @@ export function BasicDirectoryView({
                           )}
                         </div>
                         <span className="text-[10px] font-semibold text-indigo-600">
-                          预估线 {rec.estimatedRetestScore} 分
+                          {admissionLabel(rec)}
                         </span>
                       </div>
 
                       <div className="mt-1 text-[11px] text-slate-500">
-                        招生学院：{rec.college} · 初试：{rec.examMath} / {rec.examMajor}
+                        院系参考：{rec.college} · 初试参考：{rec.examMath} / {rec.examMajor}
                       </div>
                       <div className="mt-1 line-clamp-2 text-[11px] text-slate-600">
                         <span className="font-semibold text-slate-700">参考书：</span>
@@ -667,14 +675,16 @@ export function BasicDirectoryView({
                       <button
                         type="button"
                         onClick={() =>
-                          onAddSchoolMajorToLocal
+                          schoolProjects(entry.name, rec.majorCode).length
+                            ? onShowAdmissions(`${entry.name} ${rec.majorCode}`)
+                            : onAddSchoolMajorToLocal
                             ? onAddSchoolMajorToLocal(entry, rec)
                             : onAddCatalogUniversity(entry)
                         }
                         className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-indigo-700"
                       >
                         <FolderPlus className="h-3 w-3" />
-                        加入院校库
+                        {schoolProjects(entry.name, rec.majorCode).length ? "选院系并导入" : "加入院校库"}
                       </button>
                     </div>
                   </div>
@@ -700,6 +710,8 @@ export function BasicDirectoryView({
           </p>
         </div>
 
+        <button type="button" onClick={() => onShowAdmissions("")}
+          className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">查招录数据</button>
         <OfficialPortalMenu />
 
         {/* 主子栏切换 */}
@@ -1263,7 +1275,7 @@ export function BasicDirectoryView({
                                               </span>
                                             </div>
                                             <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-                                              预估 {record.estimatedRetestScore} 分
+                                              {admissionLabel(record)}
                                             </span>
                                           </div>
                                           <div className="text-[11px] text-slate-500">
@@ -1277,13 +1289,15 @@ export function BasicDirectoryView({
                                             <button
                                               type="button"
                                               onClick={() =>
-                                                onAddSchoolMajorToLocal
+                                                schoolProjects(university.name, record.majorCode).length
+                                                  ? onShowAdmissions(`${university.name} ${record.majorCode}`)
+                                                  : onAddSchoolMajorToLocal
                                                   ? onAddSchoolMajorToLocal(university, record)
                                                   : onAddCatalogUniversity(university)
                                               }
                                               className="shrink-0 rounded-md bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-700"
                                             >
-                                              加入院校库
+                                              {schoolProjects(university.name, record.majorCode).length ? "选院系并导入" : "加入院校库"}
                                             </button>
                                           </div>
                                         </div>

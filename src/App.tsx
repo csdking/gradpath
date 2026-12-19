@@ -1,10 +1,13 @@
+import { sameProgram, supplementProgram } from "./utils/universityComparison";
+import type { CommandTarget } from "./hooks/useCommandTarget";
+import { useTransientEscape } from "./hooks/useModalEscape";
 import type { RestoreWorkspaceOptions } from "./utils/workspaceReplacement";
 import { useAppUpdaterLifecycle } from "./hooks/useAppUpdaterLifecycle";
 import { useCloudAutoSync, type CloudBaseline } from "./hooks/useCloudAutoSync";
 import { useWorkspaceBoot } from "./hooks/useWorkspaceBoot";
 import { MiniPomodoroBar } from "./components/MiniPomodoroBar";
 import { isSearchConfigReady } from "./utils/searchRequirements";
-import type { LedgerDraft } from "./utils/examLedgerEditing";
+import type { LedgerDraft, LedgerRequest } from "./utils/examLedgerEditing";
 import { universitySubTabForRoute } from "./utils/universityNavigation";
 import { getDefaultSettingsTab, settingsTabForAction, type SettingsTab } from "./utils/settingsNavigation";
 import { runExclusive } from "./utils/exclusiveAction";
@@ -68,11 +71,13 @@ import type {
 } from "./types/study";
 import type { AdmissionStat, Major, TargetLevel, University } from "./types/university";
 import { isAiReady } from "./utils/aiConfig";
+import type { ProfileDraft } from "./components/ProfileView";
 import type { buildStudyMaterialsFromMajor } from "./utils/planSync";
-import { getGoalMaterialParameters } from "./utils/materialLocation";
+import { classifyMaterialLocation, getGoalMaterialParameters } from "./utils/materialLocation";
 import { finishFocusSession, type FocusBlockBinding } from "./utils/focusSession";
 import {
   blockMinutes,
+  earliestStudyMinute,
   scheduleTaskInFirstSlot,
   setBlockCompleted,
   setTaskCompleted,
@@ -99,6 +104,7 @@ const DashboardView = lazy(() =>
 const AiCopilotDrawer = lazy(() =>
   import("./components/AiCopilotDrawer").then((m) => ({ default: m.AiCopilotDrawer })),
 );
+const AdmissionExplorer = lazy(() => import("./components/AdmissionExplorer"));
 const BasicDirectoryView = lazy(() =>
   import("./components/BasicDirectoryView").then((m) => ({
     default: m.BasicDirectoryView,
@@ -176,16 +182,19 @@ export function App() {
     [studyState.subjects, studyState.archivedExamSubjects, studyState.pastPapers],
   );
   const studyRef = useRef(studyState);
+  const profileDraft = useRef<ProfileDraft | null>(null);
   const universityRef = useRef(universities);
   const savedUniversitiesRef = useRef(universities);
   const universityWriteRef = useRef<Promise<void>>(Promise.resolve());
+  const [commandTarget, setCommandTarget] = useState<CommandTarget>();
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [scheduleNavigation, setScheduleNavigation] = useState<{ date: string; focusTimer?: boolean }>();
   const [pomodoroCardVisible, setPomodoroCardVisible] = useState(false);
+  const [admissionQuery, setAdmissionQuery] = useState<string | null>(null);
   const [selectedUnivId, setSelectedUnivId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  const [openExamLedger, setOpenExamLedger] = useState(false);
+  const [ledgerRequest, setLedgerRequest] = useState<LedgerRequest>();
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null);
   const closeSettings = useCallback(() => setSettingsTab(null), []);
   const backupModalOpen = settingsTab === "sync";
@@ -202,9 +211,25 @@ export function App() {
       return false;
     }
   });
+  const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 767px)").matches);
+  const [menuOpen, setMenuOpen] = useState(false);
+  useTransientEscape(() => setMenuOpen(false), menuOpen);
+  useEffect(() => {
+    const query = window.matchMedia("(max-width: 767px)");
+    const resize = () => {
+      setNarrow(query.matches);
+      setMenuOpen(false);
+    };
+    query.addEventListener("change", resize);
+    return () => query.removeEventListener("change", resize);
+  }, []);
   const handleToggleSidebar = useCallback(() => {
     setSidebarCollapsed((prev) => !prev);
   }, []);
+  useEffect(() => {
+    if (commandTarget && commandTarget.tab !== activeTab) setCommandTarget(undefined);
+  }, [activeTab, commandTarget]);
+
   const previousSidebarCollapsed = useRef(sidebarCollapsed);
   useEffect(() => {
     if (previousSidebarCollapsed.current === sidebarCollapsed) return;
@@ -356,7 +381,7 @@ export function App() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setCommandPaletteOpen((v) => !v);
+        if (commandPaletteOpen || !hasModalLayer()) setCommandPaletteOpen((v) => !v);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
         setCopilotOpen((v) => !v);
@@ -367,10 +392,11 @@ export function App() {
   }, [commandPaletteOpen, openQuickCapture, quickCaptureEpoch, settingsTab, weeklyReportOpen]);
 
   const openSettings = setSettingsTab;
-  const openAllExamScores = () => {
-    setOpenExamLedger(true);
+  const openLedger = (request: LedgerRequest) => {
+    setLedgerRequest(request);
     setActiveTab("subjects");
   };
+  const openAllExamScores = () => openLedger({});
   const openExamComposer = () => {
     setPendingBankSubTabToken({ id: generateId("bt"), tab: "compose" });
     setActiveTab("bank");
@@ -446,6 +472,7 @@ export function App() {
   const openScheduleDate = (date: string, focusTimer = false) => {
     setScheduleNavigation({ date, focusTimer });
     setActiveTab("schedule");
+    setAdmissionQuery(null);
     setSelectedUnivId(null);
   };
   const consumeScheduleNavigation = useCallback((request: { date: string; focusTimer?: boolean }) => {
@@ -453,9 +480,11 @@ export function App() {
   }, []);
 
   const handleScheduleTask = (taskId: string) => {
-    const result = scheduleTaskInFirstSlot(studyRef.current, taskId, getTodayStr(), () => generateId("blk"));
+    const now = new Date();
+    const today = getTodayStr(now);
+    const result = scheduleTaskInFirstSlot(studyRef.current, taskId, today, () => generateId("blk"), earliestStudyMinute(today, now));
     if (result.kind === "existing") openScheduleDate(result.block.date);
-    if (result.kind === "full") showToast(`${result.date} 排期已满，没有足够的连续空档`);
+    if (result.kind === "full") showToast(`${result.date} 剩余时间不足，请调整任务日期或时长`);
     if (result.kind === "created") {
       const { block } = result;
       void persistStudy((state) => ({ ...state, dailyBlocks: [...state.dailyBlocks, block] }),
@@ -641,25 +670,12 @@ export function App() {
     );
 
     if (existing) {
-      const matchedMajor = existing.majors.find(
-        (m) =>
-          m.code.trim() === incomingMajor.code.trim() ||
-          m.name.trim() === incomingMajor.name.trim(),
-      );
+      const matchedMajor = existing.majors.find(m => sameProgram(m, incomingMajor));
       const savedMajor: Major = matchedMajor
-        ? {
-            ...incomingMajor,
-            id: matchedMajor.id,
-            universityId: existing.id,
-            stats:
-              matchedMajor.stats.length > 0
-                ? matchedMajor.stats
-                : incomingMajor.stats.map((s) => ({ ...s, majorId: matchedMajor.id })),
-          }
-        : {
-            ...incomingMajor,
-            universityId: existing.id,
-          };
+        ? options?.overwritePolicy
+          ? { ...incomingMajor, id: matchedMajor.id, universityId: existing.id, stats: supplementProgram(matchedMajor, incomingMajor).stats }
+          : supplementProgram(matchedMajor, incomingMajor)
+        : { ...incomingMajor, universityId: existing.id };
 
       const nextMajors = matchedMajor
         ? existing.majors.map((m) => (m.id === matchedMajor.id ? savedMajor : m))
@@ -734,7 +750,7 @@ export function App() {
     for (const rec of recs) {
       const candidateUniv = buildUniversityFromRecommendation(rec);
       const res = upsertUniversityWithMajor(workingList, candidateUniv, {
-        forceTargetLevel: rec.tier,
+        forceTargetLevel: rec.tier === "reference" ? undefined : rec.tier,
         overwritePolicy: false,
         appendToEnd: true,
       });
@@ -742,7 +758,7 @@ export function App() {
     }
     await persistUniversities(
       workingList,
-      `已将 ${recs.length} 个推荐院校专业组批量加入院校库（自动标注冲刺/目标/保底）`,
+      `已将 ${recs.length} 个推荐院校专业组批量加入院校库（待核项目不自动分档）`,
     );
   };
 
@@ -761,7 +777,7 @@ export function App() {
       const candidateUniv = buildUniversityFromRecommendation(current);
       const { nextList, savedUniv, savedMajor } = upsertUniversityWithMajor(
         universityRef.current, candidateUniv,
-        { forceTargetLevel: setAsPrimaryGoal ? "target" : current.tier, overwritePolicy: false },
+        { forceTargetLevel: setAsPrimaryGoal ? "target" : current.tier === "reference" ? undefined : current.tier, overwritePolicy: false },
       );
       await persistUniversities(nextList);
       if (!isCurrent()) return false;
@@ -785,7 +801,6 @@ export function App() {
     entry: CatalogUniversityEntry,
     options?: {
       stayOnPage?: boolean;
-      defaultTargetLevel?: University["targetLevel"];
     },
   ) => {
     const existing = universityRef.current.find((u) => u.name.trim() === entry.name.trim());
@@ -805,7 +820,7 @@ export function App() {
       city: entry.city,
       regionZone: entry.regionZone,
       tags: entry.tags,
-      targetLevel: options?.defaultTargetLevel ?? "none",
+      targetLevel: "none",
       badgeColor: entry.badgeColor,
       logoUrl: entry.logoUrl,
       officialUrl: entry.officialUrl,
@@ -828,7 +843,7 @@ export function App() {
     await persistUniversities(
       nextList,
       options?.stayOnPage
-        ? `已将「${newUniv.name}（${entry.schoolCode}）」加入院校库并标记为保底备选`
+        ? `已将「${newUniv.name}（${entry.schoolCode}）」加入院校库`
         : `已将「${newUniv.name}（${entry.schoolCode}）」加入我的院校库，可继续添加专业数据`,
     );
     if (!options?.stayOnPage) {
@@ -841,9 +856,12 @@ export function App() {
     entry: CatalogUniversityEntry,
     record: SchoolMajorRecord,
   ) => {
+    const epoch = workspaceOperationEpoch.current;
     const univId = generateId("univ");
     const majorId = generateId("maj");
-    const estScore = record.estimatedRetestScore;
+    const { projectStats } = await import("./db/admissionHistory");
+    if (!isCurrentWorkspace() || epoch !== workspaceOperationEpoch.current) return;
+
     const defaultDuration = record.degreeType === "学硕" ? "3年" : "2-3年";
     const defaultTuition =
       record.degreeType === "学硕"
@@ -858,7 +876,7 @@ export function App() {
       city: entry.city,
       regionZone: entry.regionZone,
       tags: entry.tags,
-      targetLevel: "target",
+      targetLevel: "none",
       badgeColor: entry.badgeColor,
       logoUrl: entry.logoUrl,
       officialUrl: entry.officialUrl,
@@ -872,7 +890,7 @@ export function App() {
         transferPolicy: "一志愿与调剂规则请查阅当年复试录取办法",
         crossMajorPolicy: "请核对具体招生专业目录备注栏要求",
         englishRequirement: "按当年招生简章规定执行",
-        specialNotes: `院校代码：${entry.schoolCode} · 数据来源：校×专业数据库（预估复试线约 ${estScore} 分）`,
+        specialNotes: `院校代码：${entry.schoolCode} · ${record.project ? "招录原文见历年记录" : "招生数据待核实"}`,
       },
       majors: [
         {
@@ -882,7 +900,7 @@ export function App() {
           code: record.majorCode,
           name: record.majorName,
           degreeType: record.degreeType,
-          studyMode: "全日制",
+          studyMode: record.project?.mode ?? "待核实",
           duration: defaultDuration,
           tuition: defaultTuition,
           examPolitics: record.examPolitics,
@@ -892,26 +910,7 @@ export function App() {
           retestSubjects: record.retestSubjects,
           referenceBooks: record.referenceBooks,
           notes: record.featureNote,
-          stats:
-            estScore > 0
-              ? [
-                  {
-                    id: generateId("stat"),
-                    majorId,
-                    year: new Date().getFullYear() - 1,
-                    applicants: null,
-                    admitted: null,
-                    exemptAdmitted: null,
-                    applyAdmitRatio: "",
-                    retestEnterCount: null,
-                    retestScore: estScore,
-                    minAdmitScore: estScore,
-                    avgAdmitScore: estScore + 12,
-                    singleSubjectLine: "按国家线/自划线执行",
-                    notes: `校×专业库参考复试线约 ${estScore} 分（${record.strengthLevel}，具体请核对研招网公告）`,
-                  },
-                ]
-              : [],
+          stats: projectStats(record.project, majorId, () => generateId("stat")),
         },
       ],
       updatedAt: getTodayStr(),
@@ -920,7 +919,7 @@ export function App() {
     const { nextList, savedUniv, savedMajor } = upsertUniversityWithMajor(
       universityRef.current,
       candidateUniv,
-      { forceTargetLevel: "target", overwritePolicy: false },
+      { overwritePolicy: false },
     );
     await persistUniversities(
       nextList,
@@ -1416,6 +1415,7 @@ export function App() {
         pomodoro.reset();
         clearResourceSearchCache();
         clearBasicDirectoryCache();
+        profileDraft.current = null;
         setWorkspaceRevision(++workspaceRevisionRef.current);
         setPendingSearchQuery(null);
         setDirectorySearch(null);
@@ -1423,6 +1423,8 @@ export function App() {
         setPendingBankSubTabToken(null);
         setPendingFlashcardToken(null);
         setScheduleNavigation(undefined);
+        setLedgerRequest(undefined);
+        setCommandTarget(undefined);
         setCommandPaletteOpen(false);
         setWeeklyReportOpen(false);
         setTargetAcquireModalOpen(false);
@@ -1503,7 +1505,7 @@ export function App() {
   });
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-50 text-slate-900">
+    <div className="workspace flex h-dvh w-screen overflow-hidden text-slate-900">
       {(copilotOpen || copilotLoaded) && (
         <LazyOverlay key={workspaceRevision} title="AI 副驾" onClose={() => setCopilotOpen(false)} onErrorClose={() => setCopilotLoaded(false)}>
           <AiCopilotDrawer
@@ -1571,10 +1573,15 @@ export function App() {
       )}
 
       <div className="contents" inert={loading || loadError !== null || replacingWorkspace}>
-      <Sidebar
-        collapsed={sidebarCollapsed}
+      {narrow && menuOpen && (
+        <button aria-label="关闭导航" className="fixed inset-0 z-40 bg-slate-950/30 backdrop-blur-sm"
+          onClick={() => setMenuOpen(false)} />
+      )}
+      {(!narrow || menuOpen) && <Sidebar
+        collapsed={!narrow && sidebarCollapsed}
         activeTab={activeTab}
         onSelectTab={(tab) => {
+          setMenuOpen(false);
           setActiveTab(tab);
           if (tab !== "overview") setSelectedUnivId(null);
         }}
@@ -1587,15 +1594,15 @@ export function App() {
         pendingTaskCount={pendingTaskCount}
         isTauri={inTauri}
         appVersion={appVersion}
-      />
+      />}
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div inert={narrow && menuOpen} className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <div className="relative z-30 shrink-0" inert={loading || loadError !== null || replacingWorkspace}>
         <TopBar
           activeTab={activeTab}
-          sidebarCollapsed={sidebarCollapsed}
-          onToggleSidebar={handleToggleSidebar}
+          sidebarCollapsed={narrow ? !menuOpen : sidebarCollapsed}
+          onToggleSidebar={narrow ? () => setMenuOpen(true) : handleToggleSidebar}
           examTarget={studyState.examTarget}
           onChangeExamTarget={(examTarget: ExamTarget) =>
             void persistStudy(
@@ -1681,6 +1688,7 @@ export function App() {
           </section>
         ) : activeTab === "dashboard" ? (
           <DashboardView
+            archivedSubjects={studyState.archivedExamSubjects}
             onOpenWeeklyReport={() => setWeeklyReportOpen(true)}
             examScores={examScores}
             universities={universities}
@@ -1725,6 +1733,8 @@ export function App() {
           />
         ) : activeTab === "profile" ? (
           <ProfileView
+            draftCache={profileDraft}
+            onShowAdmissions={setAdmissionQuery}
             profile={studyState.userProfile}
             recommendations={studyState.recommendations}
             recommendationsUpdatedAt={studyState.recommendationsUpdatedAt}
@@ -1762,6 +1772,9 @@ export function App() {
         ) : activeTab === "overview" ? (
           selectedUniversity ? (
             <UniversityDetail
+            onShowAdmissions={setAdmissionQuery}
+              key={selectedUniversity.id}
+              onNotify={showToast}
               university={selectedUniversity}
               activeGoal={studyState.activeGoal}
               planBusy={planBusy || replacingWorkspace}
@@ -1810,6 +1823,7 @@ export function App() {
             />
           ) : (
             <UniversityOverview
+            onShowAdmissions={setAdmissionQuery}
               universities={universities}
               activeGoalUniversityId={studyState.activeGoal?.universityId ?? null}
               onSelectUniversity={(id) => setSelectedUnivId(id)}
@@ -1823,6 +1837,7 @@ export function App() {
           )
         ) : activeTab === "directory" ? (
           <BasicDirectoryView
+            onShowAdmissions={setAdmissionQuery}
             universities={universities}
             searchRequest={directorySearch}
             onSearchRequestApplied={() => setDirectorySearch(null)}
@@ -1833,7 +1848,6 @@ export function App() {
             onAddCatalogUniversity={(entry) =>
               reportWrite(handleAddCatalogUniversity(entry, {
                 stayOnPage: true,
-                defaultTargetLevel: "safety",
               }))
             }
             onAddSchoolMajorToLocal={(entry, record) =>
@@ -1868,12 +1882,14 @@ export function App() {
           />
         ) : activeTab === "subjects" ? (
           <SubjectsView
+            commandTarget={commandTarget?.tab === "subjects" ? commandTarget : undefined}
             practiceData={studyState}
             onStartTopicPractice={(subjectId, topicId) => void handleStartTopicPractice(subjectId, topicId)}
             examScores={examScores}
             archivedSubjects={studyState.archivedExamSubjects}
-            openLedger={openExamLedger}
-            onLedgerOpened={() => setOpenExamLedger(false)}
+            ledgerRequest={ledgerRequest}
+            onOpenLedger={openLedger}
+            onLedgerOpened={() => setLedgerRequest(undefined)}
             subjects={studyState.subjects}
             universities={universities}
             activeGoal={studyState.activeGoal}
@@ -1897,11 +1913,20 @@ export function App() {
           />
         ) : activeTab === "materials" ? (
           <MaterialsView
+            commandTarget={commandTarget?.tab === "materials" ? commandTarget : undefined}
             materials={studyState.materials}
             onChangeMaterials={(materials: StudyMaterial[], msg?: string) =>
               void persistStudy((prev) => ({ ...prev, materials }), msg)
             }
             onRequestDeleteMaterial={handleRequestDeleteMaterial}
+            onOpenResourceSearch={() => setActiveTab("search")}
+            onOpenComposer={(material) => {
+              const source = classifyMaterialLocation(material?.location ?? "");
+              const localPdfPath = source.kind === "path" && !source.value.startsWith("~") && /\.pdf$/i.test(source.value) ? source.value : undefined;
+              setPendingBankSubTabToken({ id: generateId("bt"), tab: "compose", material, localPdfPath });
+              setActiveTab("bank");
+              if (material && !localPdfPath) showToast("请选择题库或上传本地真题 PDF 组卷");
+            }}
             onOpenPdfMaterial={(material) => {
               setPendingBankSubTabToken({ id: generateId("bt"), tab: "generate", material });
               setActiveTab("bank");
@@ -1981,6 +2006,7 @@ export function App() {
           />
         ) : activeTab === "bank" ? (
           <QuestionBankView
+            commandTarget={commandTarget?.tab === "bank" ? commandTarget : undefined}
             shortcutsBlocked={Boolean(copilotOpen || commandPaletteOpen || weeklyReportOpen || targetAcquireModalOpen || confirmState || settingsTab)}
             subjects={studyState.subjects}
             questionBanks={studyState.questionBanks}
@@ -2006,6 +2032,8 @@ export function App() {
           />
         ) : activeTab === "mistakes" ? (
           <MistakesView
+            commandTarget={commandTarget?.tab === "mistakes" ? commandTarget : undefined}
+            onOpenExamLedger={openAllExamScores}
             aiConfig={studyState.aiConfig}
             shortcutsBlocked={Boolean(copilotOpen || commandPaletteOpen || weeklyReportOpen || targetAcquireModalOpen || confirmState || settingsTab)}
             questionBanks={studyState.questionBanks}
@@ -2078,7 +2106,6 @@ export function App() {
             onAddCatalogUniversity={(entry) =>
               reportWrite(handleAddCatalogUniversity(entry, {
                 stayOnPage: true,
-                defaultTargetLevel: "safety",
               }))
             }
             onSearchResources={(query, schoolName, category) => {
@@ -2144,6 +2171,13 @@ export function App() {
       </main>
       </div>
 
+      {admissionQuery !== null && (
+        <LazyOverlay title="高校招录数据" onClose={() => setAdmissionQuery(null)}>
+          <AdmissionExplorer query={admissionQuery} universities={universities}
+            onClose={() => setAdmissionQuery(null)} onAdd={handleAddSchoolMajorToLocal} />
+        </LazyOverlay>
+      )}
+
       {univModalState.open && (
         <LazyOverlay title="院校编辑" onClose={() => setUnivModalState({ open: false })}>
           <UniversityModal
@@ -2170,6 +2204,8 @@ export function App() {
           <StatModal
             majorId={statModalState.majorId}
             initial={statModalState.editing}
+            existingStats={universities.find(u => u.id === statModalState.universityId)?.majors
+              .find(m => m.id === statModalState.majorId)?.stats ?? []}
             onClose={() => setStatModalState(null)}
             onSave={(stat) =>
               reportWrite(handleSaveStat(statModalState.universityId, statModalState.majorId, stat))
@@ -2192,6 +2228,14 @@ export function App() {
       {commandPaletteOpen && (
         <LazyOverlay title="命令面板" onClose={() => setCommandPaletteOpen(false)}>
           <CommandPaletteModal
+            examScores={examScores}
+            onOpenLedger={openLedger}
+            onOpenScheduleDate={openScheduleDate}
+            onLocate={(destination) => {
+              setCommandTarget({ ...destination, done: () => setCommandTarget(undefined) });
+              setActiveTab(destination.tab);
+              setSelectedUnivId(null);
+            }}
             universities={universities}
             onSearchDirectory={(request) => {
               setDirectorySearch(request);
@@ -2205,7 +2249,7 @@ export function App() {
             }}
             onNavigateTab={(tab) => {
               setActiveTab(tab);
-              if (tab !== "overview") setSelectedUnivId(null);
+              setSelectedUnivId(null);
             }}
             onOpenBeginnerGuide={() => openSettings("guide")}
             onOpenCopilot={() => setCopilotOpen(true)}
@@ -2215,7 +2259,6 @@ export function App() {
             onOpenBackupModal={() => openSettings("sync")}
             onOpenAppearance={() => openSettings("appearance")}
             onOpenUpdateModal={handleOpenUpdateModal}
-            onOpenExamLedger={openAllExamScores}
             onOpenExamComposer={openExamComposer}
             onOpenWeeklyReport={() => setWeeklyReportOpen(true)}
             onOpenQuickCapture={openQuickCapture}

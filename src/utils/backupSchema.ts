@@ -43,7 +43,7 @@ const majorText = "college code duration tuition examPolitics examEnglish examMa
 const validStat = item({ year: number }, { ...stringFields(statText), ...stringFields(statNumbers, score), majorId: nonempty });
 const validMajor = item({ name: nonempty }, {
   ...stringFields(majorText), universityId: nonempty, stats: each(validStat),
-  degreeType: oneOf("学硕", "专硕"), studyMode: oneOf("全日制", "非全日制"),
+  degreeType: oneOf("学硕", "专硕"), studyMode: oneOf("全日制", "非全日制", "待核实"),
 });
 const validUniversity = item({ name: nonempty, majors: each(validMajor) }, {
   ...stringFields("shortName province city badgeColor logoUrl officialUrl admissionGuideUrl updatedAt"),
@@ -147,6 +147,9 @@ const studyShape = shape({
   recommendations: each(item({ universityName: nonempty, majorName: nonempty }, {
     ...stringFields("shortName province city tier degreeType studyMode majorCode"),
     ...stringFields("tags reasons risks specialBadges", strings),
+    publishedLine: number, publishedYear: number,
+    schoolMatch: oneOf("home", "peer", "higher", "lower"),
+    directorySource: shape({}, { label: nonempty, url: nonempty }),
   })),
   recommendationsUpdatedAt: textValue,
   questionBanks: each(item({ title: nonempty, tags: strings, questions: each(question) }, {

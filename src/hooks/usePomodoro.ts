@@ -15,7 +15,9 @@ export const POMODORO_PRESETS = [
   { key: "break5", label: "5分钟 休息", minutes: 5 },
 ] as const;
 
-export type PomodoroPresetKey = (typeof POMODORO_PRESETS)[number]["key"];
+type FixedPreset = (typeof POMODORO_PRESETS)[number];
+type FocusPreset = FixedPreset | { key: "scheduled"; label: string; minutes: number };
+export type PomodoroPresetKey = FocusPreset["key"];
 
 export function formatClock(totalSeconds: number): string {
   const m = Math.floor(totalSeconds / 60);
@@ -25,7 +27,7 @@ export function formatClock(totalSeconds: number): string {
 
 export interface PomodoroController {
   presetKey: PomodoroPresetKey;
-  currentPreset: (typeof POMODORO_PRESETS)[number];
+  currentPreset: FocusPreset;
   secondsLeft: number;
   running: boolean;
   focusSubject: SubjectCategory;
@@ -38,7 +40,7 @@ export interface PomodoroController {
   testChime: () => void;
   toggleRunning: () => void;
   reset: () => void;
-  selectPreset: (key: PomodoroPresetKey) => void;
+  selectPreset: (key: FixedPreset["key"]) => void;
   setFocusSubject: (subject: SubjectCategory) => void;
   binding: FocusBlockBinding | undefined;
   clearBinding: () => void;
@@ -50,8 +52,8 @@ export interface PomodoroController {
 export function usePomodoro(
   onCompleteFocus: (minutes: number, subject: SubjectCategory, binding?: FocusBlockBinding) => void,
 ): PomodoroController {
-  const [presetKey, setPresetKey] = useState<PomodoroPresetKey>("focus25");
-  const currentPreset = POMODORO_PRESETS.find((p) => p.key === presetKey) ?? POMODORO_PRESETS[0];
+  const [currentPreset, setCurrentPreset] = useState<FocusPreset>(POMODORO_PRESETS[0]);
+  const presetKey = currentPreset.key;
   const [secondsLeft, setSecondsLeft] = useState(currentPreset.minutes * 60);
   const [session, setSession] = useState<{ endAt: number } | null>(null);
   const activeSession = useRef(session);
@@ -86,11 +88,17 @@ export function usePomodoro(
     if (alertPrefs.desktopNotifyEnabled) void requestNotificationPermissionIfNeeded();
   };
 
+  const reset = useCallback(() => {
+    const preset = currentPreset.key === "scheduled" ? POMODORO_PRESETS[0] : currentPreset;
+    setCurrentPreset(preset);
+    stop(preset.minutes * 60);
+    clearBinding();
+  }, [currentPreset, stop, clearBinding]);
+
   const complete = useCallback((ending: { endAt: number }, now: number) => {
     if (!claimCompletedPomodoro(activeSession, ending, now)) return;
     const completedBinding = bindingRef.current;
-    stop(currentPreset.minutes * 60);
-    clearBinding();
+    reset();
     const isBreak = currentPreset.key === "break5";
     if (!isBreak) onCompleteFocus(currentPreset.minutes, focusSubject, completedBinding);
     if (alertPrefs.soundEnabled) playPomodoroChime(isBreak);
@@ -102,7 +110,7 @@ export function usePomodoro(
           : `已完成「${focusSubject}」${currentPreset.minutes} 分钟专注，记得适度休息。`,
       );
     }
-  }, [alertPrefs, clearBinding, currentPreset, focusSubject, onCompleteFocus, stop]);
+  }, [alertPrefs, currentPreset, focusSubject, onCompleteFocus, reset]);
 
   useEffect(() => {
     if (!session) return;
@@ -153,14 +161,9 @@ export function usePomodoro(
   };
 
   const testChime = () => playPomodoroChime(false);
-  const reset = () => {
-    stop(currentPreset.minutes * 60);
-    clearBinding();
-  };
-
-  const selectPreset = (key: PomodoroPresetKey) => {
+  const selectPreset = (key: FixedPreset["key"]) => {
     const target = POMODORO_PRESETS.find((p) => p.key === key) ?? POMODORO_PRESETS[0];
-    setPresetKey(key);
+    setCurrentPreset(target);
     stop(target.minutes * 60);
     clearBinding();
   };
@@ -175,10 +178,13 @@ export function usePomodoro(
   };
 
   const startForSubject = (subject: SubjectCategory, suggestedMinutes = 25, nextBinding?: FocusBlockBinding) => {
-    const target = suggestedMinutes >= 45 ? POMODORO_PRESETS[1] : POMODORO_PRESETS[0];
+    const minutes = Math.round(suggestedMinutes);
+    const target: FocusPreset = nextBinding && minutes > 0 && minutes <= 1440
+      ? { key: "scheduled", minutes, label: `${minutes}分钟 日程` }
+      : POMODORO_PRESETS[0];
     setSubject(subject);
     updateBinding(nextBinding);
-    setPresetKey(target.key);
+    setCurrentPreset(target);
     start(target.minutes * 60_000);
   };
 

@@ -54,7 +54,7 @@ interface ExamPaperComposerPanelProps {
   questionBanks: QuestionBankPack[];
   questionAttempts: Record<string, QuestionAttempt>;
   aiConfig: AiConfig;
-  incomingLocalPdf?: { id: string; filePath: string; title?: string } | null;
+  incomingLocalPdf?: { id: string; filePath: string; title?: string; subjectCategory?: SubjectCategory } | null;
   onConsumeIncomingLocalPdf?: () => void;
   onSavePaperPack: (pack: QuestionBankPack, toastMsg?: string) => void;
   onSaveAndStartMock: (pack: QuestionBankPack, minutes: number) => void;
@@ -140,16 +140,22 @@ export function ExamPaperComposerPanel({
   useEffect(() => {
     if (!incomingLocalPdf) return;
     const payload = incomingLocalPdf;
-    onConsumeIncomingLocalPdf?.();
-
+    const category = payload.subjectCategory ?? subjectCategory;
+    if (payload.subjectCategory) {
+      setSubjectCategory(category);
+      setExamSubjectId(undefined);
+      setBlueprint(null);
+    }
     const trimmed = payload.filePath.trim();
     if (!trimmed || /^https?:\/\//i.test(trimmed) || !/\.pdf$/i.test(trimmed)) {
+      onConsumeIncomingLocalPdf?.();
       return;
     }
     if (!isTauriRuntime()) {
       onNotify(
         `已定位资料「${payload.title || trimmed}」，请点击下方上传该 PDF 文件（原生桌面版支持一键自动载入）`,
       );
+      onConsumeIncomingLocalPdf?.();
       return;
     }
 
@@ -158,7 +164,7 @@ export function ExamPaperComposerPanel({
     void readLocalPdfAsFile(trimmed)
       .then(async (file) => {
         if (!file || cancelled) return;
-        const parsed = await parseUploadedExamPdf(file, subjectCategory);
+        const parsed = await parseUploadedExamPdf(file, category);
         if (cancelled) return;
         setUploadedPdfs((prev) => [parsed, ...prev]);
         onNotify(
@@ -172,7 +178,10 @@ export function ExamPaperComposerPanel({
         );
       })
       .finally(() => {
-        if (!cancelled) setParsingPdfs(false);
+        if (!cancelled) {
+          setParsingPdfs(false);
+          onConsumeIncomingLocalPdf?.();
+        }
       });
 
     return () => {
@@ -603,6 +612,9 @@ export function ExamPaperComposerPanel({
                         {pdf.pageCount} 页 · 提取 {pdf.questions.length} 题
                         {pdf.sliceCount > 0 ? ` · 含 ${pdf.sliceCount} 张公式切图` : ""}
                       </div>
+                      {pdf.warnings.map((warning) => (
+                        <p key={warning} className="mt-1 text-[11px] leading-relaxed text-amber-700">{warning}</p>
+                      ))}
                     </div>
                     <input
                       type="text"

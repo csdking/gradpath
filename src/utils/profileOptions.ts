@@ -149,6 +149,11 @@ export const STUDY_MODE_PREF_OPTIONS: Array<{ value: StudyModePreference; label:
   { value: "either", label: "全日制 / 非全均可" },
 ];
 
+export function isComputingMajor(query: string): boolean {
+  const code = query.match(/\b(\d{6})\b/)?.[1];
+  return code ? /^(0812|08540[45]|08541[012])/.test(code) : /计算机|软件工程|人工智能|大数据/.test(query);
+}
+
 export const MATH_PREF_OPTIONS: Array<{
   value: MathPreference;
   label: string;
@@ -228,6 +233,12 @@ export const RECOMMENDATION_TIER_META: Record<
   RecommendationTier,
   { label: string; shortLabel: string; badgeClass: string; borderClass: string }
 > = {
+  reference: {
+    label: "拓展线索 · 难度待核",
+    shortLabel: "待核",
+    badgeClass: "bg-slate-100 text-slate-700 border-slate-200",
+    borderClass: "border-slate-200",
+  },
   reach: {
     label: "冲刺梯队",
     shortLabel: "冲刺",
@@ -235,13 +246,13 @@ export const RECOMMENDATION_TIER_META: Record<
     borderClass: "border-rose-200/80",
   },
   target: {
-    label: "稳妥目标梯队",
+    label: "主力目标",
     shortLabel: "目标",
     badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200",
     borderClass: "border-indigo-200/80",
   },
   safety: {
-    label: "保底稳妥梯队",
+    label: "相对稳妥",
     shortLabel: "保底",
     badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200",
     borderClass: "border-emerald-200/80",
@@ -329,26 +340,10 @@ export function evaluateCandidateProfile(
       prepScore * 0.2,
   );
 
-  let positionTitle = "稳中求进 · 211/强势双非主力冲击";
-  let diagnosis =
-    "你的基础较为均衡，建议主攻意向区域内性价比高的 211 / 双一流或强学科专业，配合 1~2 所保底校拉开梯度。";
-
-  if (overallScore >= 82) {
-    positionTitle = "强基冲刺型 · 具备冲击顶尖 985 / C9 潜质";
-    diagnosis =
-      "本科背景或单科实力突出，可大胆将顶尖 985 设为冲刺梯队，同时配齐 34 所中游 985 作为稳妥一志愿。";
-  } else if (overallScore >= 72) {
-    positionTitle = "骨干竞争型 · 重点锁定 985 中下游与强 211";
-    diagnosis =
-      "整体竞争力处于中上水平，若数学和专业课能稳定高分，完全有机会拿下热门城市强 211 或 985 专硕/联培方向。";
-  } else if (overallScore < 60) {
-    positionTitle = "稳妥上岸导向 · 精选高性价比学科强校";
-    diagnosis =
-      "建议优先把控数学/专业课难度与一志愿保护度，适当考虑热门省会双非强校、联培项目或 B 区 211 确保一次上岸。";
-  }
-
+  const positionTitle = `${tierMeta.label} · ${overallScore >= 76 ? "可适当上探" : overallScore < 60 ? "优先稳住基础" : "同档院校优先"}`;
+  let diagnosis = "以本科层次为起点，结合成绩、模考、备考投入和跨考情况调整梯队。同档院校的强势专业也可能列入冲刺。";
   if (profile.acceptTransfer === "no") {
-    diagnosis += "（你已选择不接受调剂，系统已优先提高目标与保底档的一志愿命中率权重。）";
+    diagnosis += " 不接受调剂时，建议重点比较统考名额与复试比例。";
   }
 
   return {

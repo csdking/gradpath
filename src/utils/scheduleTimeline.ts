@@ -1,3 +1,4 @@
+import { getTodayStr } from "../db/studySeed";
 import type { DailyTimeBlock, ScheduleTask, StudyState } from "../types/study";
 
 export type ScheduleState = Pick<StudyState, "tasks" | "dailyBlocks">;
@@ -9,6 +10,18 @@ export type WindowPreference = "morning" | "afternoon" | "evening" | "any";
 export const DAY_MS = 86_400_000;
 export const DAY_WINDOW = { start: 480, end: 1350 };
 export const MEALS: TimeRange[] = [{ start: 735, end: 825 }, { start: 1080, end: 1140 }];
+
+// 科目归档后原日程会解除 ID 绑定。仅识别带有完整科目名前缀的系统排程。
+export function isArchivedPlan(item: Pick<DailyTimeBlock, "subjectId" | "title" | "subjectCategory">,
+  archived: StudyState["archivedExamSubjects"]) {
+  return archived?.some(subject => item.subjectId ? item.subjectId === subject.id
+    : item.subjectCategory === subject.category && item.title.startsWith(subject.name + " · ")) ?? false;
+}
+
+export function earliestStudyMinute(date: string, now = new Date()) {
+  if (date !== getTodayStr(now)) return 0;
+  return now.getHours() * 60 + (Math.floor(now.getMinutes() / 5) + 1) * 5;
+}
 
 export function dateNumber(date: string | undefined): number | null {
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
@@ -166,7 +179,7 @@ export function updateScheduleBlocks<T extends ScheduleState>(state: T, blocks: 
   }) };
 }
 
-export function scheduleTaskInFirstSlot(state: ScheduleState, taskId: string, today: string, id: BlockId) {
+export function scheduleTaskInFirstSlot(state: ScheduleState, taskId: string, today: string, id: BlockId, notBefore = 0) {
   const task = state.tasks.find((item) => item.id === taskId);
   const existing = linkedBlocks(state.dailyBlocks, taskId);
   if (existing.length) return { kind: "existing" as const, block: existing.find((b) => !b.completed) ?? existing[0] };
@@ -176,7 +189,8 @@ export function scheduleTaskInFirstSlot(state: ScheduleState, taskId: string, to
     ...MEALS,
     ...state.dailyBlocks.filter((block) => block.date === date && blockMinutes(block) > 0).map(blockRange),
   ].map((range) => buffered(range));
-  const slot = findTimeSlot(DAY_WINDOW, occupied, taskMinutes(task));
+  const start = date === today ? Math.max(DAY_WINDOW.start, notBefore) : DAY_WINDOW.start;
+  const slot = findTimeSlot({ ...DAY_WINDOW, start }, occupied, taskMinutes(task));
   if (!slot) return { kind: "full" as const, date };
   const block: DailyTimeBlock = {
     id: id(), date, linkedTaskId: task.id, subjectId: task.subjectId,

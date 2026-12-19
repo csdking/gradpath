@@ -1,17 +1,18 @@
+import { examSubjectLabel } from "../utils/examScheme";
 import { useEffect, useRef, useState } from "react";
 import { Edit3, Plus, Trash2, TrendingUp, X } from "lucide-react";
 import { getTodayStr } from "../db/studySeed";
 import { useModalEscape } from "../hooks/useModalEscape";
 import { SUBJECT_CATEGORIES, type SubjectCategory, type SubjectItem } from "../types/study";
 import type { ExamScoreRecord } from "../utils/examScoreLedger";
-import { getLedgerDefaults, LEDGER_ENTRY_LABELS, ledgerType, type LedgerDraft, type LedgerEntryType } from "../utils/examLedgerEditing";
+import { getLedgerDefaults, LEDGER_ENTRY_LABELS, ledgerType, type LedgerDraft, type LedgerEntryType, type LedgerRequest } from "../utils/examLedgerEditing";
 import { errorMessage } from "../utils/errorMessage";
 
 interface ExamLedgerPanelProps {
   subjects: SubjectItem[];
   archivedSubjects?: SubjectItem[];
   activeSubject: SubjectItem | null;
-  openAll?: boolean;
+  request?: LedgerRequest;
   onOpened?: () => void;
   records: ExamScoreRecord[];
   blocked: boolean;
@@ -19,23 +20,32 @@ interface ExamLedgerPanelProps {
   onDelete: (entry: ExamScoreRecord) => void;
 }
 
-export function ExamLedgerPanel({ subjects, archivedSubjects, activeSubject, openAll, onOpened, records, blocked, onSave, onDelete }: ExamLedgerPanelProps) {
-  const [all, setAll] = useState(Boolean(openAll));
+export function ExamLedgerPanel({ subjects, archivedSubjects, activeSubject, request, onOpened, records, blocked, onSave, onDelete }: ExamLedgerPanelProps) {
+  const [all, setAll] = useState(Boolean(request && !request.create));
+  const [form, setForm] = useState<{ entry?: ExamScoreRecord; create?: LedgerEntryType } | null>(null);
   const section = useRef<HTMLElement>(null);
+  const row = useRef<HTMLLIElement>(null);
   useEffect(() => {
-    if (openAll) {
-      setAll(true);
-      section.current?.scrollIntoView({ block: "start" });
-      onOpened?.();
+    if (!request) return;
+    if (request.create && subjects.length) {
+      setForm({ create: request.create });
+    } else {
+      if (!all) {
+        setAll(true);
+        return;
+      }
+      const target = row.current ?? section.current;
+      target?.focus({ preventScroll: true });
+      target?.scrollIntoView({ block: row.current ? "center" : "start" });
     }
-  }, [openAll, onOpened]);
-  const [form, setForm] = useState<{ entry?: ExamScoreRecord } | null>(null);
+    onOpened?.();
+  }, [request, all, onOpened, subjects.length]);
   const showAll = all || !activeSubject;
   const visible = showAll ? records : records.filter(({ subjectId }) => subjectId === activeSubject.id);
   const archivedSubject = archivedSubjects?.find(({ id }) => id === form?.entry?.subjectId);
 
   return (
-    <section ref={section} className="mt-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+    <section ref={section} tabIndex={-1} className="mt-6 scroll-mt-4 outline-none rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-base font-bold"><TrendingUp className="h-4 w-4 text-indigo-600" />套卷与模考台账</h2>
         <div className="flex flex-wrap gap-2">
@@ -57,7 +67,7 @@ export function ExamLedgerPanel({ subjects, archivedSubjects, activeSubject, ope
       {!!visible.length && (
         <ul className="mt-3 divide-y divide-slate-100">
           {visible.map((entry) => (
-            <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <li key={entry.id} ref={request?.recordId === entry.id ? row : undefined} tabIndex={-1} className="command-record flex flex-wrap items-center justify-between gap-2 py-3">
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2 text-sm font-semibold">
                   <span>{entry.title}</span>
@@ -78,8 +88,8 @@ export function ExamLedgerPanel({ subjects, archivedSubjects, activeSubject, ope
         </ul>
       )}
       {form && (
-        <ExamLedgerForm entry={form.entry} subjects={archivedSubject ? [...subjects, archivedSubject] : subjects}
-          archivedSubjectId={archivedSubject?.id} defaultSubject={showAll ? null : activeSubject}
+        <ExamLedgerForm entry={form.entry} create={form.create} subjects={archivedSubject ? [...subjects, archivedSubject] : subjects}
+          archivedSubjectId={archivedSubject?.id} defaultSubject={showAll && !form.create ? null : activeSubject}
           blocked={blocked} onClose={() => setForm(null)} onSave={onSave} />
       )}
     </section>
@@ -88,8 +98,9 @@ export function ExamLedgerPanel({ subjects, archivedSubjects, activeSubject, ope
 
 const inputCls = "mt-1 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm";
 
-function ExamLedgerForm({ entry, subjects, archivedSubjectId, defaultSubject, blocked, onClose, onSave }: {
+function ExamLedgerForm({ entry, create, subjects, archivedSubjectId, defaultSubject, blocked, onClose, onSave }: {
   entry?: ExamScoreRecord;
+  create?: LedgerEntryType;
   subjects: SubjectItem[];
   archivedSubjectId?: string;
   defaultSubject: SubjectItem | null;
@@ -98,7 +109,7 @@ function ExamLedgerForm({ entry, subjects, archivedSubjectId, defaultSubject, bl
   onSave: ExamLedgerPanelProps["onSave"];
 }) {
   const initialSubject = entry ? subjects.find(({ id }) => id === entry.subjectId) : defaultSubject ?? subjects[0];
-  const initialType = entry ? ledgerType(entry) : "mock";
+  const initialType = entry ? ledgerType(entry) : create ?? "mock";
   const initialDefaults = initialSubject ? getLedgerDefaults(initialSubject, initialType) : undefined;
   const [type, setType] = useState<LedgerEntryType>(initialType);
   const [subjectId, setSubjectId] = useState(initialSubject?.id ?? "");
@@ -179,7 +190,7 @@ function ExamLedgerForm({ entry, subjects, archivedSubjectId, defaultSubject, bl
                 onChange={(event) => { updateDefaults(event.target.value, type); setSubjectId(event.target.value); }}>
                 {((entry && !entry.subjectId) || !subjects.length) && <option value="">未匹配科目</option>}
                 {subjects.map((subject) => <option key={subject.id} value={subject.id}>
-                  {subject.code} {subject.name}{subject.id === archivedSubjectId && "（历史科目）"}
+                  {examSubjectLabel(subject)}{subject.id === archivedSubjectId && "（历史科目）"}
                 </option>)}
               </select>
             </label>

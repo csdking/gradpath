@@ -1,3 +1,4 @@
+import { openExternalUrl } from "../../db/storage";
 import { runExclusive } from "../../utils/exclusiveAction";
 import { errorMessage } from "../../utils/errorMessage";
 import {
@@ -24,6 +25,7 @@ import { UniversityLogo } from "../UniversityLogo";
 
 
 interface Props {
+  onShowAdmissions: (query: string) => void;
   activeGoal: ActiveGoalLink | null;
   universities: University[];
   recommendations: SchoolRecommendation[];
@@ -46,26 +48,22 @@ interface Props {
   warnings: string[];
 };
 
-export function ProfileRecommendationsPanel({ activeGoal, universities, recommendations, recommendationsUpdatedAt,
+export function ProfileRecommendationsPanel({ onShowAdmissions, activeGoal, universities, recommendations, recommendationsUpdatedAt,
   onBatchImportRecommendations, onApplySingleRecommendation, planBusy, canUseWorkspace, onNotify, generating, applying,
   mounted, generatingMode, backgroundLoading, applicationBusy, setApplyingNow, handleRunRecommend, selectedIds,
   setSelectedIds, warnings }: Props) {
-  const [tierFilter, setTierFilter] = useState<"all" | RecommendationTier>("all");
+  const [tierFilter, setTierFilter] = useState<"all" | "peer" | "home" | RecommendationTier>("all");
   const [onlyPreferredRegion, setOnlyPreferredRegion] = useState(false);
   const [importingBatch, setImportingBatch] = useState(false);
   const [applyingRecKey, setApplyingRecKey] = useState<string | null>(null);
-  const existingUnivNames = useMemo(
-    () => new Set(universities.map((u) => u.name.trim())),
-    [universities],
-  );
 
-  const activeGoalUnivName = useMemo(() => {
-    if (!activeGoal) return null;
-    return universities.find((u) => u.id === activeGoal.universityId)?.name ?? null;
-  }, [activeGoal, universities]);
+  const home = recommendations.find(r => r.schoolMatch === "home");
+  const sameLevel = (rec: SchoolRecommendation) => rec.schoolMatch === "peer" || rec.schoolMatch === "home" && rec.specialBadges.includes("本科同档");
   const filteredRecommendations = useMemo(() => {
     return recommendations.filter((rec) => {
-      if (tierFilter !== "all" && rec.tier !== tierFilter) return false;
+      if (tierFilter === "peer" ? !sameLevel(rec)
+        : tierFilter === "home" ? rec.schoolMatch !== "home"
+        : tierFilter !== "all" && rec.tier !== tierFilter) return false;
       if (onlyPreferredRegion && !rec.inPreferredRegion) return false;
       return true;
     });
@@ -74,6 +72,8 @@ export function ProfileRecommendationsPanel({ activeGoal, universities, recommen
   const tierCounts = useMemo(() => {
     return {
       all: recommendations.length,
+      reference: recommendations.filter(r => r.tier === "reference").length,
+      peer: recommendations.filter(sameLevel).length,
       reach: recommendations.filter((r) => r.tier === "reach").length,
       target: recommendations.filter((r) => r.tier === "target").length,
       safety: recommendations.filter((r) => r.tier === "safety").length,
@@ -96,9 +96,9 @@ export function ProfileRecommendationsPanel({ activeGoal, universities, recommen
     }
   };
 
+  const chosen = filteredRecommendations.filter(r => selectedIds.includes(r.id));
   const handleBatchImport = async () => {
     if (applying.current || generating.current || !canUseWorkspace()) return;
-    const chosen = recommendations.filter((r) => selectedIds.includes(r.id));
     if (chosen.length === 0) {
       onNotify("请先勾选至少 1 个推荐院校专业组");
       return;
@@ -149,16 +149,36 @@ export function ProfileRecommendationsPanel({ activeGoal, universities, recommen
           </div>
         </div>
 
+        {items.length > 2 && (
+          <div className="flex flex-wrap gap-1.5" aria-label={`${meta.label}快速定位`}>
+            {items.map(rec => (
+              <button key={rec.id} type="button" className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:border-indigo-400 hover:text-indigo-600"
+                onClick={() => {
+                  const card = document.getElementById(`choice-${rec.id}`);
+                  card?.focus({ preventScroll: true });
+                  card?.scrollIntoView({ block: "start" });
+                }}>
+                {rec.schoolMatch === "home" && <span className="mr-1 text-indigo-600">本校</span>}
+                {rec.universityName}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
           {items.map((rec) => {
             const isSelected = selectedIds.includes(rec.id);
-            const alreadyInLib = existingUnivNames.has(rec.universityName.trim());
-            const isCurrentGoal = activeGoalUnivName === rec.universityName.trim();
+            const saved = universities.find(u => u.name.trim() === rec.universityName.trim())?.majors.find(m =>
+              m.code === rec.majorCode && m.name === rec.majorName && m.college === rec.college && m.studyMode === rec.studyMode);
+            const alreadyInLib = Boolean(saved);
+            const isCurrentGoal = saved && saved.id === activeGoal?.majorId;
 
             return (
               <div
                 key={rec.id}
-                className={`flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-xs transition ${
+                id={`choice-${rec.id}`}
+                tabIndex={-1}
+                data-school-match={rec.schoolMatch}
+                className={`min-w-0 scroll-mt-4 focus:outline-indigo-400 flex flex-col justify-between rounded-2xl border bg-white p-4 shadow-xs transition ${
                   isSelected ? "border-indigo-400 ring-2 ring-indigo-500/15" : meta.borderClass
                 }`}
               >
@@ -175,7 +195,7 @@ export function ProfileRecommendationsPanel({ activeGoal, universities, recommen
                       />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <h4 className="truncate text-base font-bold text-slate-900">
+                          <h4 className="text-base font-bold text-slate-900">
                             {rec.universityName}
                           </h4>
                           <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
@@ -212,7 +232,7 @@ export function ProfileRecommendationsPanel({ activeGoal, universities, recommen
                       <div className="text-right">
                         <div className="text-[10px] text-slate-400">匹配度</div>
                         <div className="text-base font-extrabold text-indigo-600">
-                          {rec.matchScore}%
+                          {rec.tier === "reference" ? "待核" : `${rec.matchScore} 分`}
                         </div>
                       </div>
                       <button
@@ -240,13 +260,22 @@ export function ProfileRecommendationsPanel({ activeGoal, universities, recommen
                         </span>
                       </div>
                       <span className="rounded-lg bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
-                        预估线 {rec.estimatedScoreRange} 分
+                        {rec.publishedLine != null ? `${rec.publishedYear} 复试线 ${rec.publishedLine} 分` : rec.estimatedScoreRange ? `旧版预估 ${rec.estimatedScoreRange} 分` : rec.publishedYear ? `${rec.publishedYear} 年未收录数字复试线` : "复试线待核"}
                       </span>
                     </div>
                     <div className="mt-1 text-[11px] text-slate-500">
-                      招生学院：{rec.college}
+                      {rec.college}
+                      {rec.publishedYear && <button type="button" className="ml-2 font-semibold text-indigo-600"
+                        onClick={() => onShowAdmissions(`${rec.universityName} ${rec.majorCode}`)}>查院系与历年数据</button>}
+                      {(rec.directorySource || rec.admissionGuideUrl) && (
+                        <button type="button" className="ml-2 font-medium text-indigo-600 underline underline-offset-2"
+                          onClick={() => void openExternalUrl(rec.directorySource?.url ?? rec.admissionGuideUrl)}>
+                          {rec.directorySource?.label ?? "查招生简章"}
+                        </button>
+                      )}
                     </div>
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span className="text-slate-500">科目参考 · 请核对当年目录</span>
                       <span className="rounded bg-white px-2 py-0.5 font-medium text-slate-700 ring-1 ring-slate-200/80">
                         {rec.examPolitics.split(" ")[0]}
                       </span>
@@ -349,10 +378,10 @@ export function ProfileRecommendationsPanel({ activeGoal, universities, recommen
         <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
           <Sparkles className="h-8 w-8 text-indigo-500" />
           <h3 className="mt-3 text-base font-bold text-slate-900">
-            填好个人信息后，生成冲 / 稳 / 保三梯队推荐
+            {warnings.length ? "当前条件没有匹配的院校" : "填好个人信息后，生成冲 / 稳 / 保三梯队推荐"}
           </h3>
           <p className="mt-1 max-w-lg text-xs text-slate-500">
-            系统会综合你的本科资历、GPA、英语四六级、意向区域、是否接受调剂与联培等条件，一次性输出 9~12 个候选院校专业组供你对比勾选。
+            优先推荐本校和同档院校，结合专业实力、个人成绩和地区偏好，最多推荐 20 所。候选不足时保留空档。
           </p>
           <button
             type="button"
@@ -363,23 +392,50 @@ export function ProfileRecommendationsPanel({ activeGoal, universities, recommen
             {generatingMode !== null ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
             {generatingMode !== null ? "正在生成择校推荐…" : "立即按当前信息生成择校推荐"}
           </button>
+          <button type="button" onClick={() => onShowAdmissions("")}
+            className="ml-3 mt-4 rounded-xl border border-indigo-200 px-4 py-2.5 text-xs font-semibold text-indigo-600">查招录数据 · 跨校对比</button>
         </div>
       ) : (
         <div className="space-y-5">
+          <div className="study-panel px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">
+                {recommendations[0].majorCode} {recommendations[0].majorName} · {tierCounts.all} 所候选
+              </h3>
+              <button type="button" onClick={() => onShowAdmissions(recommendations[0].majorCode)}
+                className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white">查招录数据 · 跨校对比</button>
+              {home && <button type="button" aria-pressed={tierFilter === "home"}
+                className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700"
+                onClick={() => {
+                  setOnlyPreferredRegion(false);
+                  setTierFilter(tierFilter === "home" ? "all" : "home");
+                }}>
+                {tierFilter === "home" ? "返回全部" : `本校 · ${home.universityName} · ${RECOMMENDATION_TIER_META[home.tier].shortLabel}`}
+              </button>}
+            </div>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-500">
+              {recommendations[0].schoolMatch && !recommendations[0].estimatedScoreRange
+                ? "本校与同档院校优先。分档结合往年公示、名额和备考情况，匹配分不代表录取概率。待核线索未参与分档。"
+                : "这是旧版推荐。点「本地智能推荐」可按本科层次重新匹配。"}
+            </p>
+          </div>
           {/* 推荐控制栏 */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 shadow-xs">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
                   { id: "all", label: `全部候选 (${tierCounts.all})` },
+                  { id: "peer", label: `本科同档 (${tierCounts.peer})` },
+                  { id: "target", label: `主力目标 (${tierCounts.target})` },
                   { id: "reach", label: `冲刺 (${tierCounts.reach})` },
-                  { id: "target", label: `稳妥目标 (${tierCounts.target})` },
-                  { id: "safety", label: `保底 (${tierCounts.safety})` },
+                  { id: "safety", label: `相对稳妥 (${tierCounts.safety})` },
+                  { id: "reference", label: `待核线索 (${tierCounts.reference})` },
                 ] as const
-              ).map((tab) => (
+              ).filter(tab => tab.id !== "peer" || tierCounts.peer > 0).map((tab) => (
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={tierFilter === tab.id}
                   onClick={() => setTierFilter(tab.id)}
                   className={`rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition ${
                     tierFilter === tab.id
@@ -417,14 +473,14 @@ export function ProfileRecommendationsPanel({ activeGoal, universities, recommen
               </button>
               <button
                 type="button"
-                disabled={applicationBusy || generatingMode !== null || selectedIds.length === 0}
+                disabled={applicationBusy || generatingMode !== null || chosen.length === 0}
                 onClick={() => void handleBatchImport()}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white whitespace-nowrap hover:bg-emerald-700 disabled:opacity-50"
               >
                 <FolderPlus className="h-3.5 w-3.5" />
                 {importingBatch
                   ? "正在导入..."
-                  : `批量加入院校库（已选 ${selectedIds.length}）`}
+                  : `批量加入院校库（当前已选 ${chosen.length}）`}
               </button>
             </div>
           </div>
@@ -432,11 +488,11 @@ export function ProfileRecommendationsPanel({ activeGoal, universities, recommen
           {/* 分梯队渲染 */}
           {filteredRecommendations.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
-              当前筛选条件下暂无候选院校，可取消「仅看意向区域内」查看跨区拓展建议。
+              当前筛选下没有候选院校，可切换梯队或查看全部区域。
             </div>
           ) : (
             <div className="space-y-6">
-              {(["reach", "target", "safety"] as RecommendationTier[]).map((tier) =>
+              {(["target", "reach", "safety", "reference"] as RecommendationTier[]).map((tier) =>
                 renderTierGroup(tier),
               )}
             </div>

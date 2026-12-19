@@ -116,7 +116,7 @@ export function TopBar({
   };
 
   return (
-    <header className="@container sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-slate-200/80 bg-white/95 px-3 backdrop-blur-sm lg:px-5">
+    <header className="study-tools @container sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-2 px-3 lg:px-5">
       {/* 左侧：折叠开关 + 模块标识 + 倒计时胶囊 + 主目标胶囊 */}
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <button
@@ -151,12 +151,12 @@ export function TopBar({
             }}
             aria-label={`修改初试倒计时：距 ${examTarget.label} ${countdown}`}
             title={`距 ${examTarget.label} 初试（${examTarget.date}），点击切换年份或自定义`}
-            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-gradient-to-r from-indigo-600 to-violet-600 px-3 py-1 text-xs font-semibold text-white shadow-xs transition hover:brightness-105"
+            className="exam-chip inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold text-indigo-700"
           >
-            <CalendarClock className="h-3.5 w-3.5 shrink-0 text-indigo-100" />
+            <CalendarClock className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden @[760px]:inline">{examTarget.label}</span>
             <span className="font-bold">{countdown}</span>
-            <Edit3 className="h-3 w-3 shrink-0 text-indigo-200" />
+            <Edit3 className="h-3 w-3 shrink-0 max-sm:hidden" />
           </button>
 
           {countdownPopoverOpen && (

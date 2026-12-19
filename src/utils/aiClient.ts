@@ -24,6 +24,7 @@ import {
   type UniversityTag,
 } from "../types/university";
 
+import { isArchivedPlan } from "./scheduleTimeline";
 import {
   applyGeneratedSchedule, blockMinutes, blockRange, buffered, buildPlanningContext, eligibleSchedulingTasks, findTimeSlot,
   minutesToTime, preferredSubjectWindow, resolvePlanningSubject, retainedScheduleBlocks, scheduleBlockKey,
@@ -281,34 +282,6 @@ function buildOfflineUniversity(input: AcquireTargetInput): {
   const tags: UniversityTag[] = catalog?.tags ?? ["双非强势"];
   const is34 = tags.includes("34所自划线");
   const is985 = tags.includes("985");
-  const isBZone = catalog?.regionZone === "B区";
-
-  const scoreBoost = is34 ? 22 : is985 ? 16 : tags.includes("211") ? 8 : isBZone ? -15 : 0;
-  const latestRetest = Math.max(200, rule.baseRetestScore + scoreBoost);
-
-  const stats: AdmissionStat[] = [2025, 2024, 2023].map((year, idx) => {
-    const delta = idx === 0 ? 0 : idx === 1 ? 4 : 2;
-    const retestScore = latestRetest + delta;
-    const minAdmitScore = retestScore + 3;
-    const avgAdmitScore = retestScore + 16;
-    const ratioNum = parseFloat(rule.baseApplyAdmitRatio.split(":")[0]) || 8.5;
-    const adjustedRatio = Math.max(3, ratioNum + (is985 ? 2 : 0) - idx * 0.3).toFixed(1);
-    return {
-      id: generateId("stat"),
-      majorId,
-      year,
-      applicants: null,
-      admitted: null,
-      exemptAdmitted: null,
-      applyAdmitRatio: `${adjustedRatio}:1`,
-      retestEnterCount: null,
-      retestScore,
-      minAdmitScore,
-      avgAdmitScore,
-      singleSubjectLine: rule.singleSubjectLine,
-      notes: "标准参考估算值，建议对照目标院校研招网公布的实际复试线与拟录取名单核准。",
-    };
-  });
 
   const major: Major = {
     id: majorId,
@@ -317,7 +290,7 @@ function buildOfflineUniversity(input: AcquireTargetInput): {
     code: rule.code,
     name: rule.name,
     degreeType: rule.degreeType,
-    studyMode: "全日制",
+    studyMode: "待核实",
     duration: rule.duration,
     tuition: rule.tuition,
     examPolitics: rule.examPolitics,
@@ -327,7 +300,7 @@ function buildOfflineUniversity(input: AcquireTargetInput): {
     retestSubjects: rule.retestSubjects,
     referenceBooks: rule.referenceBooks,
     notes: "由研路专业规则库自动生成初试/复试框架，可随时按最新招生专业目录修改。",
-    stats,
+    stats: [],
   };
 
   const hashIdx =
@@ -420,12 +393,12 @@ export async function acquireTargetUniversityInfo(
     warnings.push("该校暂未收录在离线索引库中，请核对省市、A/B 区与研招官网链接。");
   }
 
-  const guideText = input.rawGuideText?.trim() ?? "";
+  const guideText = input.rawGuideText?.trim().slice(0, 6500) ?? "";
   if (!isAiReady(aiConfig)) {
     if (guideText) {
       warnings.push("已粘贴简章文本，但尚未开启并配置 AI 接口，当前仅使用了离线规则匹配。");
     } else {
-      warnings.push("当前为离线规则自动组装结果；配置 AI 服务或粘贴官网简章可自动补全自命题与细则。");
+      warnings.push("当前按离线规则生成科目建议，请核对当年专业目录。");
     }
     return {
       university: baseUniv,
@@ -441,9 +414,9 @@ export async function acquireTargetUniversityInfo(
 
   const userPrompt = guideText
     ? `请严格根据下方【官网招生简章/复试细则原文】提取信息，目标院校：${baseUniv.name}，目标专业：${input.majorQuery}。
-原文未提及的字段保留 null 或简短标注“简章未写明，以官网目录为准”。
+原文未提及的字段保留 null。stats 仅提取原文明示的年份与数据，未提供则返回空数组。admitted 只填统考实际录取人数。
 【官网原文】：
-${guideText.slice(0, 6500)}
+${guideText}
 
 请返回 JSON：
 {
@@ -480,12 +453,12 @@ ${guideText.slice(0, 6500)}
   },
   "stats": [
     {
-      "year": 2025,
+      "year": null,
       "applicants": null,
       "admitted": null,
       "exemptAdmitted": null,
-      "applyAdmitRatio": "如 8.5:1 或 未知",
-      "retestScore": 350,
+      "applyAdmitRatio": null,
+      "retestScore": null,
       "minAdmitScore": null,
       "avgAdmitScore": null,
       "singleSubjectLine": "",
@@ -493,7 +466,7 @@ ${guideText.slice(0, 6500)}
     }
   ]
 }`
-    : `请整理「${baseUniv.name}」考研专业「${input.majorQuery}」（${input.degreeType ?? baseMajor.degreeType}）的常用招生政策、初复试科目、参考书目与近年复试线参考，返回严格 JSON：
+    : `请整理「${baseUniv.name}」考研专业「${input.majorQuery}」（${input.degreeType ?? baseMajor.degreeType}）的常用招生政策、初复试科目、参考书目，不提供任何历年统计数字，返回严格 JSON：
 {
   "province": "省/直辖市",
   "city": "城市",
@@ -526,20 +499,7 @@ ${guideText.slice(0, 6500)}
     "referenceBooks": "",
     "notes": ""
   },
-  "stats": [
-    {
-      "year": 2025,
-      "applicants": null,
-      "admitted": null,
-      "exemptAdmitted": null,
-      "applyAdmitRatio": "如 9.0:1 或 未知",
-      "retestScore": 355,
-      "minAdmitScore": null,
-      "avgAdmitScore": null,
-      "singleSubjectLine": "",
-      "notes": "请注明为参考估算还是历年公开线"
-    }
-  ]
+  "stats": []
 }`;
 
   try {
@@ -548,29 +508,34 @@ ${guideText.slice(0, 6500)}
     const pick = (nextVal: string | undefined, fallbackVal: string) =>
       typeof nextVal === "string" && nextVal.trim() ? redactCredentialText(nextVal.trim(), [aiConfig.apiKey]) : fallbackVal;
 
+    // 只允许原文出现的数值进入待核对的简章草稿，避免模型补写历史分数。
+    const numbers = new Set(guideText.match(/\d+(?:\.\d+)?/g)?.map(Number));
+    const fromGuide = (value?: number | null) => typeof value === "number" && numbers.has(value) ? value : null;
     const mergedStats: AdmissionStat[] =
-      Array.isArray(parsed.stats) && parsed.stats.length > 0
+      guideText && Array.isArray(parsed.stats) && parsed.stats.length > 0
         ? parsed.stats
-            .filter((s) => typeof s.year === "number" && s.year >= 2018 && s.year <= 2030)
+            .filter((s, i, all) => typeof s?.year === "number" && Number.isInteger(s.year) &&
+              s.year >= 2018 && s.year <= 2030 && numbers.has(s.year) &&
+              all.findIndex(item => item?.year === s.year) === i)
+            .sort((a,b) => b.year! - a.year!)
             .map((s) => ({
               id: generateId("stat"),
               majorId: baseMajor.id,
               year: s.year!,
-              applicants: typeof s.applicants === "number" ? s.applicants : null,
-              admitted: typeof s.admitted === "number" ? s.admitted : null,
-              exemptAdmitted: typeof s.exemptAdmitted === "number" ? s.exemptAdmitted : null,
-              applyAdmitRatio: pick(s.applyAdmitRatio, "待核对"),
+              applicants: fromGuide(s.applicants),
+              admitted: fromGuide(s.admitted),
+              exemptAdmitted: fromGuide(s.exemptAdmitted),
+              applyAdmitRatio: s.applyAdmitRatio && guideText.includes(s.applyAdmitRatio) ? pick(s.applyAdmitRatio, "") : "",
               retestEnterCount: null,
-              retestScore: typeof s.retestScore === "number" ? s.retestScore : null,
-              minAdmitScore: typeof s.minAdmitScore === "number" ? s.minAdmitScore : null,
-              avgAdmitScore: typeof s.avgAdmitScore === "number" ? s.avgAdmitScore : null,
-              singleSubjectLine: pick(s.singleSubjectLine, baseMajor.stats[0]?.singleSubjectLine ?? "参照国家线/院线"),
-              notes: pick(
-                s.notes,
-                guideText ? "提取自用户提供的官网简章原文" : "AI 参考补全，请对照官网最新公告核准",
-              ),
+              retestScore: fromGuide(s.retestScore),
+              minAdmitScore: fromGuide(s.minAdmitScore),
+              avgAdmitScore: fromGuide(s.avgAdmitScore),
+              singleSubjectLine: s.singleSubjectLine && guideText.includes(s.singleSubjectLine) ? pick(s.singleSubjectLine, "") : "",
+              notes: ["AI 从粘贴的简章提取，请核对原文", pick(s.notes, "")].filter(Boolean).join(" · "),
             }))
-        : baseMajor.stats;
+            .filter(s => s.applicants != null || s.admitted != null || s.exemptAdmitted != null ||
+              s.retestScore != null || s.minAdmitScore != null || s.avgAdmitScore != null || s.applyAdmitRatio || s.singleSubjectLine)
+        : [];
 
     const mergedMajor: Major = {
       ...baseMajor,
@@ -590,7 +555,7 @@ ${guideText.slice(0, 6500)}
       retestSubjects: pick(parsed.major?.retestSubjects, baseMajor.retestSubjects),
       referenceBooks: pick(parsed.major?.referenceBooks, baseMajor.referenceBooks),
       notes: pick(parsed.major?.notes, baseMajor.notes),
-      stats: mergedStats.length > 0 ? mergedStats : baseMajor.stats,
+      stats: mergedStats,
     };
 
     const mergedUniv: University = {
@@ -640,6 +605,7 @@ ${guideText.slice(0, 6500)}
 export type ScheduleIntensity = NonNullable<NonNullable<StudyState["schedulePreferences"]>["intensity"]>;
 
 export interface DailyScheduleRequest extends PlanningData {
+  notBefore?: number;
   date: string;
   wakeTime: string;
   sleepTime: string;
@@ -693,7 +659,7 @@ function parseUserBusySlots(note: string): Array<{ start: number; end: number; l
 export function dailyScheduleConstraints(req: DailyScheduleRequest): ScheduleConstraints {
   return {
     window: {
-      start: Math.max(360, timeToMinutes(req.wakeTime) + 30),
+      start: Math.max(360, req.notBefore ?? 0, timeToMinutes(req.wakeTime) + 30),
       end: Math.min(1425, timeToMinutes(req.sleepTime) - 30),
     },
     occupied: [
@@ -720,7 +686,9 @@ function prepareDailySchedule(req: DailyScheduleRequest, baseline?: DailyTimeBlo
   const retained = retainedScheduleBlocks(dailyBlocks, req.date, req.applyMode ?? "replace_uncompleted", baseline);
   const context = buildPlanningContext({ ...req, dailyBlocks }, req.date);
   const constraints = dailyScheduleConstraints(req);
-  const availableTasks = eligibleSchedulingTasks(req.tasks, req.date, retained);
+  const availableTasks = eligibleSchedulingTasks(
+    req.tasks.filter(task => !isArchivedPlan(task, req.archivedExamSubjects)), req.date, retained,
+  );
   const candidates: CandidateUnit[] = availableTasks.map((task, index) => {
     const subject = resolvePlanningSubject(req.subjects, task.subjectCategory, task.subjectId, task.title);
     return {
@@ -770,9 +738,15 @@ function prepareDailySchedule(req: DailyScheduleRequest, baseline?: DailyTimeBlo
       });
     }
   }
-  const knownTitles = new Set(retained.filter((block) => block.date === req.date).map(scheduleBlockKey));
-  return { context, retained, constraints, candidates: [...candidates, ...subjectUnits].filter((unit) =>
-    !knownTitles.has(scheduleBlockKey(unit))) };
+  const knownTitles = new Set(retained.filter(block => block.date === req.date)
+    .map(block => scheduleBlockKey({ ...block, linkedTaskId: undefined })));
+  const unique = [...candidates, ...subjectUnits].filter(unit => {
+    const key = scheduleBlockKey({ ...unit, linkedTaskId: undefined });
+    if (!unit.linkedTaskId && knownTitles.has(key)) return false;
+    knownTitles.add(key);
+    return true;
+  });
+  return { context, retained, constraints, candidates: unique };
 }
 
 function candidateBlock(unit: CandidateUnit, date: string, start: number, end: number): DailyTimeBlock {
@@ -805,8 +779,10 @@ export function buildLocalDailySchedule(req: DailyScheduleRequest): DailySchedul
   return {
     blocks, engine: "local",
     rationale: "按" + plan.context.stage + "阶段、各科实际进度和当日负载安排，已预留 10 分钟间隔。",
-    warning: blocks.length < plan.candidates.length
-      ? "部分事项没有完整空档，已保留在原待办或学习进度中。" : undefined,
+    warning: !blocks.length && plan.candidates.length && req.notBefore
+      ? "今天剩余时间没有足够的连续空档，原日程已保留。可切换到明天排程。"
+      : blocks.length < plan.candidates.length
+        ? "部分事项没有完整空档，已保留在原待办或学习进度中。" : undefined,
   };
 }
 
@@ -814,6 +790,7 @@ export function applyDailySchedulePreview(state: StudyState, proposed: DailyTime
   const baseline = request.dailyBlocks ?? request.existingCompletedBlocks ?? [];
   const current = prepareDailySchedule({
     ...request,
+    archivedExamSubjects: state.archivedExamSubjects,
     subjects: state.subjects, tasks: state.tasks, dailyBlocks: state.dailyBlocks, examTarget: state.examTarget,
     milestones: state.milestones, mistakes: state.mistakes, materials: state.materials, pastPapers: state.pastPapers,
     questionBanks: state.questionBanks, questionAttempts: state.questionAttempts, focusMinutesBySubject: state.focusMinutesBySubject,

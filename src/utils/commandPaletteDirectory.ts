@@ -26,3 +26,19 @@ export function searchCommandPaletteDirectory(query: string) {
     majors,
   };
 }
+
+export function filterCommandItems<T extends { group: string; title: string; subtitle: string; keywords: string }>(
+  items: T[], query: string,
+): T[] {
+  const normalized = query.trim().normalize("NFKC").toLowerCase();
+  const tokens = normalized.split(/\s+/);
+  const matches = items.flatMap((item) => {
+    const title = item.title.normalize("NFKC").toLowerCase();
+    const text = [title, item.group, item.subtitle, item.keywords].join(" ").normalize("NFKC").toLowerCase();
+    if (!tokens.every((word) => text.includes(word))) return [];
+    const rank = title === normalized ? 0 : title.startsWith(normalized) ? 1
+      : title.includes(normalized) ? 2 : item.group === "快捷操作" ? 3 : 4;
+    return [{ item, rank }];
+  });
+  return matches.sort((a, b) => a.rank - b.rank).map(({ item }) => item);
+}

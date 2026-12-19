@@ -9,6 +9,20 @@ export interface ExamSubject {
   fullScore: number;
 }
 
+export function displayExamCode(code: string) {
+  return /^(?:biz[12]|foreign)$/i.test(code) ? "" : code.trim();
+}
+
+export function examSubjectLabel(subject: Pick<ExamSubject, "code" | "name">) {
+  const code = displayExamCode(subject.code);
+  const name = subject.name.trim();
+  return code && !name.startsWith(code) ? `${code} ${name}` : name;
+}
+
+export function examGoalScore(fullScore: number, baseScore: number, safetyMargin: number) {
+  return Math.min(fullScore - 10, Math.round(baseScore + Math.max(0, safetyMargin)));
+}
+
 const comprehensiveCodes = /^(306|307|308|311|312|313|346|347|348|349|350|352|353)$/;
 const isManagementExam = (code: string) => /^125[1-8]/.test(code);
 

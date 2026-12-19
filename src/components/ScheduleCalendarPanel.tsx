@@ -5,7 +5,8 @@ import {
   Clock,
   Flag,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useTransientEscape } from "../hooks/useModalEscape";
 import { getTodayStr } from "../db/studySeed";
 import type {
   DailyTimeBlock,
@@ -20,6 +21,7 @@ interface ScheduleCalendarPanelProps {
   dailyBlocks: DailyTimeBlock[];
   tasks: ScheduleTask[];
   milestones: ExamMilestone[];
+  onMoveTask: (id: string, date: string) => void;
   onPickDateForTimeline: (dateStr: string) => void;
 }
 
@@ -51,10 +53,25 @@ export function ScheduleCalendarPanel({
   dailyBlocks,
   tasks,
   milestones,
+  onMoveTask,
   onPickDateForTimeline,
 }: ScheduleCalendarPanelProps) {
   const today = getTodayStr();
   const [anchorDate, setAnchorDate] = useState(selectedDate || today);
+
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const moving = tasks.find((task) => task.id === movingId);
+  useTransientEscape(() => setMovingId(null), Boolean(moving) && mode === "week");
+  const dragging = useRef<string | null>(null);
+  const [dropDate, setDropDate] = useState("");
+  const linked = useMemo(() => new Set(dailyBlocks.map((block) => block.linkedTaskId)), [dailyBlocks]);
+  const finishMove = (date?: string) => {
+    const id = dragging.current ?? movingId;
+    if (id && date) onMoveTask(id, date);
+    dragging.current = null;
+    setMovingId(null);
+    setDropDate("");
+  };
 
   // 按日期建立索引提高渲染效率
   const dataByDate = useMemo(() => {
@@ -135,7 +152,7 @@ export function ScheduleCalendarPanel({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs">
+    <div className="study-panel p-4">
       {/* 头部翻页条 */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
         <div className="flex items-center gap-2.5">
@@ -147,7 +164,7 @@ export function ScheduleCalendarPanel({
                 : `${monthCells.year}年${monthCells.month}月 · 考研月历视图`}
             </h2>
             <p className="text-xs text-slate-500">
-              选择日期可添加时间块、待办或查看时间轴
+              {mode === "week" ? "拖动待办改期，或先点待办再点目标日期。已排时间块的待办请在时间轴调整。" : "选择日期可添加时间块、待办或查看时间轴"}
             </p>
           </div>
         </div>
@@ -181,20 +198,35 @@ export function ScheduleCalendarPanel({
 
       {mode === "week" ? (
         /* 周视图 7 列网格 */
-        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-7">
+        <div className="mt-4 grid grid-cols-1 gap-2 md:grid-cols-7">
+          {moving && (
+            <div className="col-span-full flex items-center gap-2 rounded-xl bg-indigo-50 px-3 py-2 text-xs text-indigo-700">
+              <span className="min-w-0 flex-1 truncate" role="status">请选择目标日期 · {moving.title}</span>
+              <button type="button" className="font-semibold" onClick={() => finishMove()}>取消改期</button>
+            </div>
+          )}
           {weekDays.map((day) => {
             const dayBlocks = dataByDate.blocksMap.get(day.dateStr) ?? [];
             const dayTasks = dataByDate.tasksMap.get(day.dateStr) ?? [];
+            const blockLimit = dayTasks.some((task) => !task.completed) ? 2 : 4;
             const dayMilestones = dataByDate.msMap.get(day.dateStr) ?? [];
             const isToday = day.dateStr === today;
             const isSelected = day.dateStr === selectedDate;
             return (
-              <button
-                key={day.dateStr}
-                type="button"
-                aria-label={day.dateStr}
-                onClick={() => onPickDateForTimeline(day.dateStr)}
-                className={`flex min-h-[250px] cursor-pointer flex-col justify-between rounded-xl border p-3 text-left transition hover:border-indigo-300 ${
+              <div key={day.dateStr} data-day={day.dateStr}
+                onDragOver={(event) => {
+                  if (!dragging.current) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  setDropDate(day.dateStr);
+                }}
+                onDrop={(event) => {
+                  if (!dragging.current) return;
+                  event.preventDefault();
+                  finishMove(day.dateStr);
+                }}
+                className={`week-day relative flex min-w-0 flex-col rounded-xl border p-2 transition hover:border-indigo-300 md:min-h-[250px] ${
+                  dropDate === day.dateStr ? "border-indigo-500 bg-indigo-50 ring-2 ring-indigo-400" :
                   isToday
                     ? "border-indigo-400 bg-indigo-50/40"
                     : isSelected
@@ -202,8 +234,10 @@ export function ScheduleCalendarPanel({
                       : "border-slate-200/80 bg-white"
                 }`}
               >
-                <div>
-                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                <button type="button" aria-label={moving ? `移至 ${day.dateStr}` : day.dateStr}
+                  onClick={() => moving ? finishMove(day.dateStr) : onPickDateForTimeline(day.dateStr)}
+                  className="w-full text-left after:absolute after:inset-0 after:rounded-xl">
+                  <div className="flex flex-wrap items-center justify-between border-b border-slate-100 pb-2">
                     <div>
                       <div className="text-[11px] font-medium text-slate-400">
                         {day.weekday}
@@ -230,9 +264,35 @@ export function ScheduleCalendarPanel({
                     </div>
                   ))}
 
-                  {/* 时间块列表 */}
-                  <div className="mt-2 space-y-1.5">
-                    {dayBlocks.slice(0, 4).map((blk) => (
+                </button>
+                {/* 待办任务 */}
+                {dayTasks.length > 0 && (
+                  <div className="mt-2 space-y-1 text-[11px] text-slate-500">
+                    <div>待办 {dayTasks.filter((task) => task.completed).length}/{dayTasks.length} 项</div>
+                    {dayTasks.filter((task) => !task.completed).map((task) => (
+                      <button type="button" key={task.id} title={task.title}
+                        disabled={linked.has(task.id)} draggable={!linked.has(task.id)}
+                        aria-pressed={movingId === task.id}
+                        onClick={() => {
+                          if (moving && moving.date !== day.dateStr) finishMove(day.dateStr);
+                          else setMovingId(movingId === task.id ? null : task.id);
+                        }}
+                        onDragStart={(event) => {
+                          dragging.current = task.id;
+                          event.dataTransfer.setData("text/plain", task.title);
+                          event.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDragEnd={() => finishMove()}
+                        className="week-task relative block w-full rounded-lg bg-indigo-50 p-1.5 text-left text-indigo-700 disabled:bg-slate-100 disabled:text-slate-500">
+                        <span className="line-clamp-2 wrap-anywhere font-medium">{task.title}</span>
+                        <span className="text-[10px]">{linked.has(task.id) ? "已排 · " : ""}{task.estimatedMinutes} 分钟</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {/* 时间块列表 */}
+                <div className="pointer-events-none mt-2 space-y-1.5">
+                    {dayBlocks.slice(0, blockLimit).map((blk) => (
                       <div
                         key={blk.id}
                         className={`rounded-lg border px-2 py-1.5 text-[11px] ${
@@ -248,25 +308,16 @@ export function ScheduleCalendarPanel({
                         <div className="mt-0.5 line-clamp-1 font-medium">{blk.title}</div>
                       </div>
                     ))}
-                    {dayBlocks.length > 4 && (
+                    {dayBlocks.length > blockLimit && (
                       <div className="text-[10px] text-slate-400">
-                        +{dayBlocks.length - 4} 个时段...
+                        +{dayBlocks.length - blockLimit} 个时段...
                       </div>
                     )}
-                  </div>
-
-                  {/* 待办任务 */}
-                  {dayTasks.length > 0 && (
-                    <div className="mt-2 text-[11px] text-slate-500">
-                      待办：{dayTasks.filter((t) => t.completed).length}/{dayTasks.length} 项
-                    </div>
-                  )}
                 </div>
-
-                <div className="mt-3 pt-2 text-right text-[11px] font-semibold text-indigo-600">
-                  日期操作 →
+                <div className="pointer-events-none mt-auto pt-3 text-right text-[11px] font-semibold text-indigo-600">
+                  {moving ? "移到这里" : "日期操作 →"}
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>

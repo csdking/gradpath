@@ -1,3 +1,4 @@
+import { schoolProjects, type AdmissionProject } from "./admissionHistory";
 import {
   CHINA_UNIVERSITY_CATALOG,
   type CatalogUniversityEntry,
@@ -46,6 +47,8 @@ export interface SchoolMajorRecord {
   strengthLevel: MajorStrengthLevel;
   isExact: boolean;
   featureNote: string;
+  project?: AdmissionProject;
+  directorySource?: { label: string; url: string };
   tags: string[];
 }
 
@@ -158,7 +161,7 @@ const EXACT_SCHOOL_MAJOR_TUPLES: ExactSchoolMajorTuple[] = [
 
   ["中国科学技术大学", "081200", "计算机科学与技术", "计算机学院 / 先研院 / 苏研院", "学硕", "301 数学（一）", "408 计算机学科专业基础", "408 四件套 + 王道全套", 365, "王牌A+", "苏州高研院/先研院统考名额超充裕，408 透明极不歧视双非", ["A+王牌", "C9不歧视", "苏州高研院大招"]],
   ["中国科学技术大学", "085404", "计算机技术", "软件学院 / 大数据学院", "专硕", "302 数学（二）", "408 计算机学科专业基础", "408 四件套 + 机试练习", 356, "王牌A+", "软件学院考数二+408 且招生人数巨大，长三角/全国 C9 极佳跳板", ["C9名校", "408统考", "扩招大户"]],
-  ["合肥工业大学", "085404", "计算机技术", "计算机与信息学院", "专硕", "302 数学（二）", "850 计算机专业基础（数据结构+组成原理）", "严蔚敏《数据结构》、唐朔飞《计组》、合工大历年真题", 338, "学科强势", "老牌工科 211，专业课只考两科、合肥新能源/科创高地就业极稳", ["211工科", "只考两科"]],
+  ["合肥工业大学", "085404", "计算机技术", "计算机与信息学院", "专硕", "302 数学（二）", "408 计算机学科专业基础", "408 统考大纲、数据结构、计算机组成原理、操作系统、计算机网络", 338, "学科强势", "2026 年学院复试录取细则列明计算机技术初试统考科目 408。", ["211工科", "408统考"]],
 
   ["厦门大学", "025100", "金融", "经济学院 / 王亚南经济研究院", "专硕", "303 数学（三）", "431 金融学综合", "博迪《投资学》、罗斯《公司理财》、米什金《货币金融学》", 385, "王牌A+", "王亚南研究院计量/量化金融国内领先，全英文/双语培养实力强", ["A+王牌", "985商科"]],
   ["厦门大学", "120201", "会计学", "管理学院", "学硕", "303 数学（三）", "808 管理学与管理经济学（或 806）", "罗宾斯《管理学》、平狄克《微观经济学》、厦大历年 808 真题", 382, "王牌A+", "会计学全国开山鼻祖级强校（葛家澍流派），商界含金量极高", ["A+王牌", "会计鼻祖"]],
@@ -413,7 +416,7 @@ const PROFILE_MAJOR_CODES: Record<SchoolDisciplineProfile, string[]> = {
   comprehensive: [
     "085404", "081200", "085402", "085405", "085410", "085412", "085801", "085501", "085601", "085602", "085901",
     "025100", "025200", "020204", "020101", "035101", "030101", "030501",
-    "045400", "050105", "055200", "055101", "060200", "065100", "070104", "070200", "070300", "071000", "071400",
+    "045400", "050100", "050105", "055200", "055101", "060200", "065100", "070104", "070200", "070300", "071000", "071400",
     "105101", "105500", "125300", "120100", "120201", "120401", "135700", "140100",
   ],
   polytechnic: [
@@ -435,7 +438,7 @@ const PROFILE_MAJOR_CODES: Record<SchoolDisciplineProfile, string[]> = {
   ],
   normal: [
     "045101", "045103", "045104", "045108", "045115", "045116", "040100", "040200", "045400", "045300",
-    "050105", "055200", "055101", "060200", "065100", "030501", "035101", "070104", "070200", "070300", "070500", "071000", "085404", "135200", "135700",
+    "050100", "050105", "055200", "055101", "060200", "065100", "030501", "035101", "070104", "070200", "070300", "070500", "071000", "085404", "135200", "135700",
   ],
   medical: [
     "105101", "105111", "105102", "105115", "105118", "105123", "100201", "100104", "105200", "105300", "105400", "105500", "100701",
@@ -517,6 +520,23 @@ for (const tuple of MERGED_EXACT_TUPLES) {
   EXACT_BY_SCHOOL.set(tuple[0], list);
 }
 
+// 公开记录只证明对应年份的专业代码。科目未核实时保留待核标记，不当作完整校级档案。
+const SPECIALTY_SOURCES = new Map([
+  ["合肥工业大学:085404", { label: "2026 复试细则", url: "https://ci.hfut.edu.cn/info/1063/16362.htm" }],
+  ["南京航空航天大学:085404", { label: "2026 复试线", url: "https://www.graduate.nuaa.edu.cn/2026/0616/c13499a401776/page.htm" }],
+]);
+
+const ENERGY_DIRECTORY = new Map<string, [string, string, string, string?]>([
+  ["华北电力大学", ["能源动力与机械工程学院", "2026 统考规模", "https://yjsy.ncepu.edu.cn/docs/2026-03/bf7320b06be64fb2a8f7a0cd60a0fed5.pdf"]],
+  ["中国石油大学（北京）", ["机械与储运工程学院", "2026 复试要求", "https://grs.cup.edu.cn/wenku/www/202603/211858252q53.pdf"]],
+  ["北京化工大学", ["机电工程学院", "2027 招生目录", "https://graduate.buct.edu.cn/_upload/article/files/21/19/fbb62c2f45e09ff1f24f30c301f8/4a04cf1c-6d79-42ab-99a7-d5962b74b4aa.pdf", "830 材料力学"]],
+  ["合肥工业大学", ["汽车与交通工程学院", "2022 目录调整公告", "https://qjxy.hfut.edu.cn/info/1092/4966.htm"]],
+  ["东南大学", ["能源与环境学院", "2026 招生目录", "https://xxgk.seu.edu.cn/2025/1009/c10807a541449/page.htm"]],
+  ["东北大学", ["以当年目录为准", "2026 招生目录", "https://yz.neu.edu.cn/2025/1009/c5933a293436/pagem.htm", "826 热工学"]],
+  ["江苏大学", ["流体机械工程技术研究中心等", "2026 录取情况", "https://yz.ujs.edu.cn/info/1014/8467.htm"]],
+  ["上海交通大学", ["机械与动力工程学院", "2027 招生目录", "https://yzb.sjtu.edu.cn/post/3772", "812 工程热力学"]],
+]);
+
 const UNIVERSITY_MAJORS_CACHE = new Map<string, SchoolMajorRecord[]>();
 let ALL_CACHE_READY = false;
 
@@ -566,23 +586,42 @@ function buildRecordsForCatalogEntry(entry: CatalogUniversityEntry): SchoolMajor
       estimatedRetestScore,
       strengthLevel,
       isExact: true,
+      directorySource: SPECIALTY_SOURCES.get(`${entry.name}:${majorCode}`),
       featureNote,
       tags,
     });
   }
 
+  const energy = ENERGY_DIRECTORY.get(entry.name);
+  if (energy && !seenCodes.has("080700")) {
+    const [college, label, url, exam] = energy;
+    seenCodes.add("080700");
+    records.push({
+      schoolCode: entry.schoolCode, schoolName: entry.name, majorCode: "080700",
+      majorName: "动力工程及工程热物理", college, degreeType: "学硕",
+      examPolitics: "101 思想政治理论", examEnglish: "201 英语（一）", examMath: "301 数学（一）",
+      examMajor: exam ?? "专业课待核对", referenceBooks: "", retestSubjects: "以学院复试细则为准",
+      estimatedRetestScore: computeTierScoreDelta(entry, matchMajorKnowledge("080700", "学硕").baseRetestScore),
+      strengthLevel: "常规招生", isExact: false, directorySource: { label, url },
+      featureNote: label, tags: [entry.regionZone, ...entry.tags.slice(0, 2)],
+    });
+  }
+
   // 2. 按院校学科画像补齐常规开设专业代码
   const profileCodes = PROFILE_MAJOR_CODES[profile] ?? PROFILE_MAJOR_CODES.regional;
-  for (const code of profileCodes) {
+  const history = schoolProjects(entry.name);
+  for (const code of [...history.map(p => p.code), ...profileCodes]) {
     if (seenCodes.has(code)) continue;
     seenCodes.add(code);
 
-    const dirEntry = findMajorDirectoryEntry(code);
+    const published = history.find(p => p.code === code);
+    const match = findMajorDirectoryEntry(code);
+    const dirEntry = match?.code === code ? match : undefined;
     const knowledge = matchMajorKnowledge(
-      dirEntry ? `${dirEntry.code} ${dirEntry.name}` : code,
-      dirEntry?.degreeType,
+      published ? `${code} ${published.name}` : dirEntry ? `${dirEntry.code} ${dirEntry.name}` : code,
+      dirEntry?.degreeType ?? (published ? (Number(code[2]) >= 5 ? "专硕" : "学硕") : undefined),
     );
-    const majorName = dirEntry?.name ?? knowledge.name;
+    const majorName = published?.name ?? dirEntry?.name ?? knowledge.name;
     const degreeType = dirEntry?.degreeType ?? knowledge.degreeType;
     const estimatedScore = computeTierScoreDelta(entry, knowledge.baseRetestScore);
     const isTop =
@@ -599,7 +638,7 @@ function buildRecordsForCatalogEntry(entry: CatalogUniversityEntry): SchoolMajor
       schoolName: entry.name,
       majorCode: code,
       majorName,
-      college: knowledge.college,
+      college: published?.college ?? knowledge.college,
       degreeType,
       examPolitics: knowledge.examPolitics,
       examEnglish: knowledge.examEnglish,
@@ -610,13 +649,22 @@ function buildRecordsForCatalogEntry(entry: CatalogUniversityEntry): SchoolMajor
       estimatedRetestScore: estimatedScore,
       strengthLevel: isTop ? "学科强势" : "常规招生",
       isExact: false,
-      featureNote: `${entry.name}（${entry.tags.slice(0, 2).join(" / ")}）开设方向，建议结合该校最新专业目录核对当年自命题科目代码。`,
+      featureNote: published ? "有往年招录记录，初试科目和书目需核对当年目录。" : "按院校类型推测，尚未核实开设情况及科目。",
       tags: [entry.regionZone, ...(entry.tags.slice(0, 2))],
     });
   }
 
   UNIVERSITY_MAJORS_CACHE.set(entry.name, records);
   return records;
+}
+
+export function withPublishedProject(record: SchoolMajorRecord, project: AdmissionProject): SchoolMajorRecord {
+  const { source } = project.years[0];
+  return {
+    ...record, project, college: project.college, majorName: project.name,
+    directorySource: { label: `${source.year} ${source.label}`, url: source.url },
+    featureNote: "招录信息按院系和方向归档，考试科目与书目需核对当年目录。",
+  };
 }
 
 function ensureAllBuilt(): void {
@@ -662,7 +710,7 @@ export function findSchoolMajorRecord(
   if (records.length === 0) return null;
 
   const q = majorQuery.trim().toLowerCase();
-  const codeMatch = majorQuery.match(/\b(\d{6})\b/);
+  const codeMatch = majorQuery.toUpperCase().match(/\b(\d{4}[A-Z0-9]{2})\b/);
   const exactCode = codeMatch?.[1] ?? "";
   const groupCode = exactCode ? exactCode.slice(0, 4) : "";
   const discCode = exactCode ? exactCode.slice(0, 2) : "";
@@ -705,7 +753,7 @@ export function doesUniversityOfferMajor(
 
   const dirEntry = findMajorDirectoryEntry(majorQuery);
   const knowledge = matchMajorKnowledge(majorQuery);
-  const codeMatch = majorQuery.match(/\b(\d{6})\b/);
+  const codeMatch = majorQuery.toUpperCase().match(/\b(\d{4}[A-Z0-9]{2})\b/);
   const targetCode = codeMatch?.[1] ?? dirEntry?.code ?? knowledge.code;
   const targetGroup = targetCode.slice(0, 4);
   const targetDisc = targetCode.slice(0, 2);
@@ -724,6 +772,12 @@ export function doesUniversityOfferMajor(
   });
 }
 
+export function findSchoolsByMajorCode(code: string) {
+  return CHINA_UNIVERSITY_CATALOG.filter((entry) =>
+    buildRecordsForCatalogEntry(entry).some((record) => record.majorCode === code),
+  );
+}
+
 /** 根据 6 位专业代码或名称，反查全国开设该专业的高校列表（王牌与精确档案优先） */
 export function findUniversitiesOfferingMajor(
   majorCodeOrQuery: string,
@@ -731,7 +785,7 @@ export function findUniversitiesOfferingMajor(
 ): Array<{ university: CatalogUniversityEntry; record: SchoolMajorRecord }> {
   ensureAllBuilt();
 
-  const codeMatch = majorCodeOrQuery.match(/\b(\d{6})\b/);
+  const codeMatch = majorCodeOrQuery.toUpperCase().match(/\b(\d{4}[A-Z0-9]{2})\b/);
   const dirEntry = findMajorDirectoryEntry(majorCodeOrQuery);
   const targetCode = codeMatch?.[1] ?? dirEntry?.code ?? "";
   const targetGroup = targetCode.slice(0, 4);
@@ -750,11 +804,13 @@ export function findUniversitiesOfferingMajor(
 
     for (const r of records) {
       let score = 0;
+      if (codeMatch && r.majorCode !== targetCode) continue;
       if (targetCode && r.majorCode === targetCode) score += 200;
       else if (targetGroup && r.majorCode.slice(0, 4) === targetGroup) score += 90;
       else if (cleanName.length >= 2 && r.majorName.toLowerCase().includes(cleanName)) score += 70;
       else continue;
 
+      if (schoolProjects(univ.name, r.majorCode).length) score += 125;
       if (r.isExact) score += 60;
       if (r.strengthLevel === "王牌A+") score += 45;
       else if (r.strengthLevel === "学科强势") score += 25;

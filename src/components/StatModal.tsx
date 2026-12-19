@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useState } from "react";
+import { admissionRatio } from "../utils/universityComparison";
 import { generateId } from "../db/storage";
 import { useModalEscape } from "../hooks/useModalEscape";
 import type { AdmissionStat } from "../types/university";
@@ -7,6 +8,7 @@ import type { AdmissionStat } from "../types/university";
 interface StatModalProps {
   majorId: string;
   initial?: AdmissionStat;
+  existingStats: AdmissionStat[];
   onClose: () => void;
   onSave: (stat: AdmissionStat) => void;
 }
@@ -21,16 +23,12 @@ function toNullableInt(val: string): number | null {
   return Number.isNaN(n) ? null : n;
 }
 
-function calcRatioText(applicants: string, admitted: string): string {
-  const a = Number.parseFloat(applicants);
-  const b = Number.parseFloat(admitted);
-  if (!Number.isFinite(a) || !Number.isFinite(b) || b <= 0) return "";
-  return `${(a / b).toFixed(1)}:1`;
-}
-
-export function StatModal({ majorId, initial, onClose, onSave }: StatModalProps) {
+export function StatModal({ majorId, initial, existingStats, onClose, onSave }: StatModalProps) {
   const layer = useModalEscape<HTMLDivElement>(onClose);
-  const [year, setYear] = useState(String(initial?.year ?? 2025));
+  const currentYear = new Date().getFullYear();
+  const [year, setYear] = useState(() => initial ? String(initial.year)
+    : existingStats.some(s => s.year === currentYear) ? "" : String(currentYear));
+  const duplicate = existingStats.some(s => s.id !== initial?.id && s.year === Number(year));
   const [applicants, setApplicants] = useState(
     initial?.applicants !== null && initial?.applicants !== undefined
       ? String(initial.applicants)
@@ -44,8 +42,11 @@ export function StatModal({ majorId, initial, onClose, onSave }: StatModalProps)
       ? String(initial.exemptAdmitted)
       : "",
   );
-  const [applyAdmitRatio, setApplyAdmitRatio] = useState(initial?.applyAdmitRatio ?? "");
-  const [manualRatio, setManualRatio] = useState(Boolean(initial?.applyAdmitRatio));
+  // 旧记录没有来源标识。与人数计算结果不同的比值按手填保留。
+  const [manualRatio, setManualRatio] = useState(() =>
+    initial && initial.applyAdmitRatio !== admissionRatio(initial.applicants, initial.admitted)
+      ? initial.applyAdmitRatio : null);
+  const autoRatio = admissionRatio(toNullableInt(applicants), toNullableInt(admitted));
   const [retestEnterCount, setRetestEnterCount] = useState(
     initial?.retestEnterCount !== null && initial?.retestEnterCount !== undefined
       ? String(initial.retestEnterCount)
@@ -69,20 +70,10 @@ export function StatModal({ majorId, initial, onClose, onSave }: StatModalProps)
   const [singleSubjectLine, setSingleSubjectLine] = useState(initial?.singleSubjectLine ?? "");
   const [notes, setNotes] = useState(initial?.notes ?? "");
 
-  const handleApplicantsOrAdmittedChange = (nextApp: string, nextAdm: string) => {
-    setApplicants(nextApp);
-    setAdmitted(nextAdm);
-    if (!manualRatio) {
-      const auto = calcRatioText(nextApp, nextAdm);
-      if (auto) setApplyAdmitRatio(auto);
-    }
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const parsedYear = Number.parseInt(year, 10);
-    if (Number.isNaN(parsedYear)) return;
-    const autoRatio = calcRatioText(applicants, admitted);
+    if (Number.isNaN(parsedYear) || duplicate) return;
     onSave({
       id: initial?.id ?? generateId("stat"),
       majorId,
@@ -90,7 +81,7 @@ export function StatModal({ majorId, initial, onClose, onSave }: StatModalProps)
       applicants: toNullableInt(applicants),
       admitted: toNullableInt(admitted),
       exemptAdmitted: toNullableInt(exemptAdmitted),
-      applyAdmitRatio: applyAdmitRatio.trim() || autoRatio,
+      applyAdmitRatio: manualRatio?.trim() || autoRatio,
       retestEnterCount: toNullableInt(retestEnterCount),
       retestScore: toNullableInt(retestScore),
       minAdmitScore: toNullableInt(minAdmitScore),
@@ -129,21 +120,23 @@ export function StatModal({ majorId, initial, onClose, onSave }: StatModalProps)
               <input
                 type="number"
                 required
+                min={1900}
+                max={9999}
+                aria-invalid={duplicate}
                 value={year}
                 onChange={(e) => setYear(e.target.value)}
                 className={inputCls}
               />
+              {duplicate && <p role="alert" className="mt-1 text-xs text-rose-600">该专业已有 {year} 年记录，请编辑原记录或更换年份。</p>}
             </div>
             <div>
               <label className="text-xs font-medium text-slate-700">
                 报录比（填报考/录取可自动计算）
               </label>
               <input
-                value={applyAdmitRatio}
-                onChange={(e) => {
-                  setManualRatio(true);
-                  setApplyAdmitRatio(e.target.value);
-                }}
+                value={manualRatio ?? autoRatio}
+                onChange={(e) => setManualRatio(e.target.value)}
+                onBlur={() => { if (!manualRatio?.trim()) setManualRatio(null); }}
                 placeholder="例如：8.6:1"
                 className={inputCls}
               />
@@ -152,18 +145,20 @@ export function StatModal({ majorId, initial, onClose, onSave }: StatModalProps)
               <label className="text-xs font-medium text-slate-700">报考人数</label>
               <input
                 type="number"
+                min={0}
                 value={applicants}
-                onChange={(e) => handleApplicantsOrAdmittedChange(e.target.value, admitted)}
+                onChange={(e) => setApplicants(e.target.value)}
                 placeholder="例如：1200"
                 className={inputCls}
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-slate-700">统考拟录取人数</label>
+              <label className="text-xs font-medium text-slate-700">统考录取人数</label>
               <input
                 type="number"
+                min={0}
                 value={admitted}
-                onChange={(e) => handleApplicantsOrAdmittedChange(applicants, e.target.value)}
+                onChange={(e) => setAdmitted(e.target.value)}
                 placeholder="例如：120"
                 className={inputCls}
               />
@@ -245,8 +240,8 @@ export function StatModal({ majorId, initial, onClose, onSave }: StatModalProps)
               取消
             </button>
             <button
-              type="submit"
-              className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+              type="submit" disabled={duplicate}
+              className="disabled:opacity-50 rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
             >
               保存年份数据
             </button>

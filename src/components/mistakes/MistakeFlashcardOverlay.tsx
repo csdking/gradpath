@@ -39,6 +39,10 @@ interface FlashcardSession {
 }
 
 
+function fuzzyStage(stage: number) {
+  return Math.min(EBBINGHAUS_INTERVALS.length - 1, Math.max(1, stage + 1));
+}
+
 type Props = {
   mistakes: MistakeItem[];
   today: string;
@@ -115,10 +119,7 @@ export function useMistakeFlashcards({ mistakes, today, autoStartFlashcardToken,
       nextStage = 0;
       nextMastery = "unmastered";
     } else if (rating === "fuzzy") {
-      nextStage = Math.min(
-        EBBINGHAUS_INTERVALS.length - 1,
-        Math.max(1, curr.reviewStage + 1),
-      );
+      nextStage = fuzzyStage(curr.reviewStage);
       nextMastery = "reviewing";
     } else {
       nextStage = Math.min(
@@ -185,8 +186,11 @@ export function useMistakeFlashcards({ mistakes, today, autoStartFlashcardToken,
 
   const flashcardQueue = flashcardSession?.queue;
   useEffect(() => {
-    if (flashcardQueue) flashcardRegion.current?.focus({ preventScroll: true });
-  }, [flashcardQueue]);
+    if (flashcardQueue) {
+      flashcardRegion.current?.focus({ preventScroll: true });
+      flashcardRegion.current?.scrollIntoView({ block: "start" });
+    }
+  }, [flashcardQueue, flashcardSession?.index, flashcardSession?.finished]);
 
   useStudyShortcut(Boolean(flashcardSession), (event) => {
     if (shortcutsBlocked || previewImgUrl || event.repeat) return;
@@ -213,15 +217,16 @@ export function useMistakeFlashcards({ mistakes, today, autoStartFlashcardToken,
     }
   });
 
-  const overlay = flashcardSession && <MistakeFlashcardOverlay session={flashcardSession} mistakes={mistakes}
+  const overlay = flashcardSession && <MistakeFlashcardOverlay today={today} session={flashcardSession} mistakes={mistakes}
     region={flashcardRegion} setSession={setFlashcardSession} startFlashcardSession={startFlashcardSession}
     previewImgUrl={previewImgUrl} setPreviewImgUrl={setPreviewImgUrl} handleRateFlashcard={handleRateFlashcard}
     handleUndo={handleUndo} canUndo={undoStack.current.length > 0} />;
   return { overlay, startFlashcardSession };
 }
 
-function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: flashcardRegion, setSession: setFlashcardSession,
+function MistakeFlashcardOverlay({ today, session: flashcardSession, mistakes, region: flashcardRegion, setSession: setFlashcardSession,
   startFlashcardSession, previewImgUrl, setPreviewImgUrl, handleRateFlashcard, handleUndo, canUndo }: {
+  today: string;
   session: FlashcardSession;
   mistakes: MistakeItem[];
   region: React.RefObject<HTMLDivElement | null>;
@@ -233,22 +238,26 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
   handleUndo: () => void;
   canUndo: boolean;
 }) {
+    const answer = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+      if (flashcardSession.flipped) answer.current?.scrollIntoView({ block: "nearest" });
+    }, [flashcardSession.flipped, flashcardSession.index]);
     const rawCard = flashcardSession.queue[flashcardSession.index];
     const currCard = rawCard
       ? mistakes.find((m) => m.id === rawCard.id) ?? rawCard
       : null;
     const progressCount = flashcardSession.finished
       ? flashcardSession.queue.length
-      : flashcardSession.index + 1;
+      : flashcardSession.index;
     const progressPct = Math.round(
       (progressCount / Math.max(1, flashcardSession.queue.length)) * 100,
     );
 
     return (
-      <div ref={flashcardRegion} tabIndex={0} aria-label="错题翻卡" className="mx-auto max-w-4xl space-y-5 px-7 py-6 outline-none">
+      <div ref={flashcardRegion} tabIndex={0} aria-label="错题翻卡" className="flash-session mx-auto max-w-4xl space-y-4 px-3 py-5 outline-none sm:px-6">
         {/* 沉浸背诵顶栏 */}
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-5 py-3.5 shadow-xs">
-          <div className="flex items-center gap-3">
+        <div className="study-panel flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
+          <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
               onClick={() => setFlashcardSession(null)}
@@ -274,7 +283,7 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
 
           <div className="flex items-center gap-3">
             <span className="rounded-lg bg-indigo-50 px-2.5 py-1 font-mono text-xs font-bold text-indigo-700">
-              {progressCount} / {flashcardSession.queue.length}
+              已评 {progressCount} / {flashcardSession.queue.length}
             </span>
           </div>
         </div>
@@ -282,7 +291,7 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
         {/* 进度条 */}
         <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
           <div
-            className="h-full rounded-full bg-indigo-600 transition-all"
+            className="h-full rounded-full bg-linear-to-r from-indigo-500 to-violet-500 motion-safe:transition-[width]"
             style={{ width: `${progressPct}%` }}
           />
         </div>
@@ -346,7 +355,7 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
             </div>
           </div>
         ) : (
-          <div className="rounded-3xl border border-slate-200/90 bg-white p-7 shadow-sm">
+          <div key={currCard.id} className="study-panel flash-sheet p-4 sm:p-6">
             {/* 卡片元信息 */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -370,7 +379,7 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
                 <span
                   className={`rounded-full px-2 py-0.5 font-semibold ${MASTERY_META[currCard.mastery].cls}`}
                 >
-                  {MASTERY_META[currCard.mastery].label} · 第 {currCard.reviewCount} 次
+                  {MASTERY_META[currCard.mastery].label} · 已复习 {currCard.reviewCount} 次
                 </span>
               </div>
             </div>
@@ -382,7 +391,7 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
                   setFlashcardSession({ ...flashcardSession, flipped: true });
                 }
               }}
-              className={`mt-5 min-h-[160px] rounded-2xl border border-slate-200/80 bg-slate-50/70 p-5 ${
+              className={`flash-front mt-4 min-h-[145px] rounded-2xl border border-indigo-100 p-5 ${
                 !flashcardSession.flipped
                   ? "cursor-pointer transition hover:border-indigo-300"
                   : ""
@@ -424,7 +433,7 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
 
             {/* 背面或翻面提示 */}
             {!flashcardSession.flipped ? (
-              <div className="mt-6 flex flex-col items-center justify-center gap-2">
+              <div className="mt-5 flex flex-col items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={() =>
@@ -436,11 +445,11 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
                   翻看答案与解析（Space）
                 </button>
                 <span className="text-[11px] text-slate-400">
-                  也可直接点击上方题干区域翻面
+                  没记住 · 明天复习　模糊 · {calcNextReviewDate(fuzzyStage(currCard.reviewStage), today).slice(5)} 巩固　掌握 · 归档
                 </span>
               </div>
             ) : (
-              <div className="mt-5 space-y-4">
+              <div ref={answer} className="flash-back mt-4 space-y-4">
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
                   <div className="flex items-center justify-between text-xs font-bold text-emerald-800">
                     <span>{currCard.cardType === "memorize" ? "背诵卡背面" : "卡片背面 · 标准解析与反思"}</span>
@@ -466,7 +475,7 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
                 </div>
 
                 {/* 艾宾浩斯三档自评 */}
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="flash-ratings grid grid-cols-3 gap-2">
                   <button
                     type="button"
                     onClick={() => handleRateFlashcard("forgot")}
@@ -476,7 +485,7 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
                       1 · 没记住
                     </span>
                     <span className="mt-0.5 text-[11px] text-rose-600">
-                      重置为明日重刷（1 天后）
+                      {calcNextReviewDate(0, today).slice(5)} 重刷
                     </span>
                   </button>
                   <button
@@ -488,7 +497,7 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
                       2 · 模糊需巩固
                     </span>
                     <span className="mt-0.5 text-[11px] text-amber-700">
-                      推进 1 档艾宾浩斯间隔
+                      {calcNextReviewDate(fuzzyStage(currCard.reviewStage), today).slice(5)} 再巩固
                     </span>
                   </button>
                   <button
@@ -500,7 +509,7 @@ function MistakeFlashcardOverlay({ session: flashcardSession, mistakes, region: 
                       3 · 完全掌握
                     </span>
                     <span className="mt-0.5 text-[11px] text-emerald-600">
-                      标记为已攻克归档
+                      攻克归档
                     </span>
                   </button>
                 </div>

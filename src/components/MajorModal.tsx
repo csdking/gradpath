@@ -173,6 +173,7 @@ export function MajorModal({ universityId, initial, onClose, onSave }: MajorModa
               >
                 <option value="全日制">全日制</option>
                 <option value="非全日制">非全日制</option>
+                <option value="待核实">待核实</option>
               </select>
             </div>
             <div>

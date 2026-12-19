@@ -1,7 +1,10 @@
+import { examSubjectLabel } from "./examScheme";
 import type { MockExamRecord, PastPaperRecord, StudyState, SubjectCategory, SubjectItem } from "../types/study";
 import { aggregateExamScores, type ExamScoreRecord } from "./examScoreLedger";
 
 export type LedgerEntryType = "mock" | "past_paper" | "bank_exam";
+
+export type LedgerRequest = { create?: "mock" | "past_paper"; recordId?: string };
 
 export const LEDGER_ENTRY_LABELS: Record<LedgerEntryType, string> = {
   mock: "模考",
@@ -24,10 +27,8 @@ export interface LedgerDraft {
 type LedgerState = Pick<StudyState, "subjects" | "archivedExamSubjects" | "pastPapers">;
 
 export function getLedgerDefaults(subject: Pick<SubjectItem, "code" | "name" | "fullScore">, type: LedgerEntryType) {
-  const code = subject.code.trim();
-  const name = subject.name.trim();
   return {
-    title: `${code && !name.startsWith(code) ? `${code} ` : ""}${name} · ${LEDGER_ENTRY_LABELS[type]}`,
+    title: `${examSubjectLabel(subject)} · ${LEDGER_ENTRY_LABELS[type]}`,
     fullScore: subject.fullScore,
   };
 }

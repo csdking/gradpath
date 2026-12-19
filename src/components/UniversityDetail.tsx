@@ -4,6 +4,7 @@ import {
   BedDouble,
   BookOpen,
   Coins,
+  Copy,
   Edit3,
   ExternalLink,
   FileText,
@@ -22,6 +23,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { admissionFacts, findProject } from "../db/admissionHistory";
 import { openExternalUrl } from "../db/storage";
 import { goalNeedsPlanSync } from "../db/studySeed";
 import type { ActiveGoalLink } from "../types/study";
@@ -35,11 +37,13 @@ import {
 import { UniversityLogo } from "./UniversityLogo";
 
 interface UniversityDetailProps {
+  onShowAdmissions: (query: string) => void;
   university: University;
   activeGoal?: ActiveGoalLink | null;
   planBusy: boolean;
   onSetPrimaryGoal?: (university: University, major: Major) => void;
   onBack: () => void;
+  onNotify: (message: string) => void;
   onChangeTargetLevel: (level: TargetLevel) => void;
   onEditUniversity: () => void;
   onDeleteUniversity: () => void;
@@ -60,11 +64,13 @@ function getRatioBadgeClass(ratioStr: string): string {
 }
 
 export function UniversityDetail({
+  onShowAdmissions,
   university,
   activeGoal,
   planBusy,
   onSetPrimaryGoal,
   onBack,
+  onNotify,
   onChangeTargetLevel,
   onEditUniversity,
   onDeleteUniversity,
@@ -75,21 +81,14 @@ export function UniversityDetail({
   onEditStat,
   onDeleteStat,
 }: UniversityDetailProps) {
-  const [selectedMajorId, setSelectedMajorId] = useState<string>(
-    university.majors[0]?.id ?? "",
-  );
+  const [policiesOpen, setPoliciesOpen] = useState(university.majors.length === 0);
+  const goalId = activeGoal?.universityId === university.id ? activeGoal.majorId : undefined;
+  const [selectedMajorId, setSelectedMajorId] = useState(goalId);
+  useEffect(() => setSelectedMajorId(goalId), [goalId]);
+  const activeMajor = university.majors.find((major) => major.id === selectedMajorId)
+    ?? university.majors.find((major) => major.id === goalId) ?? university.majors[0];
 
-  useEffect(() => {
-    if (!university.majors.some((m) => m.id === selectedMajorId)) {
-      setSelectedMajorId(university.majors[0]?.id ?? "");
-    }
-  }, [university, selectedMajorId]);
-
-  const activeMajor = useMemo(
-    () => university.majors.find((m) => m.id === selectedMajorId) ?? university.majors[0],
-    [university.majors, selectedMajorId],
-  );
-
+  const project = activeMajor && findProject(university.name, activeMajor);
   const isCurrentGoalMajor = Boolean(
     activeMajor &&
       activeGoal &&
@@ -108,6 +107,27 @@ export function UniversityDetail({
   }, [activeMajor]);
 
   const latestStat = sortedStats[0];
+
+  const copyMajor = async () => {
+    if (!activeMajor) return;
+    const exams = [activeMajor.examPolitics, activeMajor.examEnglish, activeMajor.examMath, activeMajor.examMajor];
+    const lines = [
+      `${university.name} · ${activeMajor.code} ${activeMajor.name}`,
+      [activeMajor.college, activeMajor.degreeType, activeMajor.studyMode].filter(Boolean).join(" · "),
+      `初试科目：${exams.filter(Boolean).join(" / ") || "未记录"}`,
+      activeMajor.retestSubjects && `复试科目：${activeMajor.retestSubjects}`,
+      activeMajor.referenceBooks && `参考书目：${activeMajor.referenceBooks}`,
+      latestStat && `${latestStat.year} 年复试线：${latestStat.retestScore ?? "未记录"} · 报录比：${latestStat.applyAdmitRatio || "未记录"}`,
+      university.admissionGuideUrl || university.officialUrl,
+      "以院校最新招生简章为准。",
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.filter(Boolean).join("\n"));
+      onNotify("已复制专业信息");
+    } catch {
+      onNotify("无法复制，请检查剪贴板权限");
+    }
+  };
 
   const policyCards = [
     {
@@ -180,7 +200,7 @@ export function UniversityDetail({
 
         <div className="flex flex-wrap items-center gap-2">
           {/* 志愿梯队快捷切换 */}
-          <div className="flex items-center rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+          <div className="flex flex-wrap items-center rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
             {(["target", "reach", "safety", "none"] as TargetLevel[]).map((level) => {
               const meta = TARGET_LEVEL_META[level];
               const active = university.targetLevel === level;
@@ -220,7 +240,7 @@ export function UniversityDetail({
       </div>
 
       {/* 院校头部概览卡片 */}
-      <div className="mt-5 rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
+      <div className="study-panel mt-4 p-5">
         {needsGoalResync && activeMajor && onSetPrimaryGoal && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-900">
             <span>
@@ -296,13 +316,24 @@ export function UniversityDetail({
         </div>
       </div>
 
+      <div className="view-switch school-switch mt-4" role="group" aria-label="院校详情视图">
+        <button type="button" className="flex items-center justify-center gap-1.5 py-2 text-xs font-semibold"
+          aria-pressed={!policiesOpen} onClick={() => setPoliciesOpen(false)}>
+          <BookOpen size={15} />专业与报录比
+        </button>
+        <button type="button" className="flex items-center justify-center gap-1.5 py-2 text-xs font-semibold"
+          aria-pressed={policiesOpen} onClick={() => setPoliciesOpen(true)}>
+          <Scale size={15} />院校政策
+        </button>
+      </div>
+
       {/* 区块一：院校考研政策全景 */}
-      <section className="mt-6">
+      <section hidden={!policiesOpen} className="mt-4">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <h2 className="text-lg font-bold text-slate-900">院校考研政策全景</h2>
-            <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
-              复试线规则 · 学费奖助 · 住宿与保护
+            <span className="hidden rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500 sm:block">
+              复试规则 · 学费奖助 · 住宿与保护
             </span>
           </div>
           <button
@@ -321,7 +352,7 @@ export function UniversityDetail({
             return (
               <div
                 key={item.label}
-                className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs"
+                className="study-panel p-4"
               >
                 <div className="flex items-center gap-2">
                   <span
@@ -348,16 +379,20 @@ export function UniversityDetail({
       </section>
 
       {/* 区块二：目标专业、考试科目与历年报录比 */}
-      <section className="mt-7">
+      <section hidden={policiesOpen} className="mt-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <h2 className="text-lg font-bold text-slate-900">招生专业、考试科目与历年报录比</h2>
+            <h2 className="text-lg font-bold text-slate-900">招生专业</h2>
             <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs text-slate-500">
               共 {university.majors.length} 个专业
             </span>
           </div>
           <button
             type="button"
+            onClick={() => onShowAdmissions(university.name)}
+            className="rounded-xl border border-indigo-200 px-3 py-2 text-sm font-semibold text-indigo-600"
+          >查本校招录数据</button>
+          <button type="button"
             onClick={onAddMajor}
             className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
           >
@@ -389,6 +424,7 @@ export function UniversityDetail({
                   <button
                     key={m.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setSelectedMajorId(m.id)}
                     className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-medium transition ${
                       active
@@ -397,7 +433,8 @@ export function UniversityDetail({
                     }`}
                   >
                     <span className="font-mono text-xs opacity-80">{m.code}</span>
-                    <span>{m.name}</span>
+                    <span>{m.name}{university.majors.some(v => v.id !== m.id && v.code === m.code) && ` · ${m.college} · ${m.studyMode}`}</span>
+                    {m.id === goalId && <Target aria-label="主目标" size={14} />}
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                         active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"
@@ -411,7 +448,7 @@ export function UniversityDetail({
             </div>
 
             {activeMajor && (
-              <div className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-xs">
+              <div className="study-panel p-4 sm:p-5">
                 {/* 专业头部与编辑操作 */}
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
                   <div>
@@ -434,6 +471,10 @@ export function UniversityDetail({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <button type="button" onClick={() => void copyMajor()}
+                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100">
+                      <Copy size={14} />复制专业信息
+                    </button>
                     {onSetPrimaryGoal && (
                       <button
                         type="button"
@@ -524,6 +565,17 @@ export function UniversityDetail({
                     </button>
                   </div>
 
+                  {project && <div className="mt-3 space-y-2 rounded-xl bg-slate-50 p-3 text-xs">
+                    {project.years.map(row => (
+                      <div key={row.source.year} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600">
+                        <b>{row.source.year} 校方公示</b>
+                        {admissionFacts(row).map(([k,v]) => <span key={k}>{k} {v} 人</span>)}
+                        <button type="button" className="text-indigo-600" onClick={() => void openExternalUrl(row.source.url)}>{row.source.label} ↗</button>
+                        {row.source.planUrl && <button type="button" className="text-indigo-600" onClick={() => void openExternalUrl(row.source.planUrl!)}>招生计划 ↗</button>}
+                      </div>
+                    ))}
+                  </div>}
+
                   {/* 最新年份速览条 */}
                   {latestStat && (
                     <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -545,7 +597,7 @@ export function UniversityDetail({
                         </div>
                       </div>
                       <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
-                        <div className="text-[11px] text-slate-500">统考拟录取 / 推免</div>
+                        <div className="text-[11px] text-slate-500">统考录取 / 推免</div>
                         <div className="mt-0.5 text-xl font-bold text-slate-900">
                           {latestStat.admitted ?? "—"}
                           <span className="mx-1 text-sm font-normal text-slate-400">/</span>

@@ -48,7 +48,7 @@ import { DailyPlannerPanel, TimeBlockFormModal } from "./DailyPlannerPanel";
 import { ScheduleCalendarPanel } from "./ScheduleCalendarPanel";
 import { TaskScheduleAction } from "./TaskScheduleAction";
 import { ScheduleSubjectSelect } from "./ScheduleSubjectSelect";
-import { buildPlanningContext, buildWeeklyTasks, editLinkedScheduleTask, removeScheduleTask, updateScheduleBlocks, type PlanningData, type PlanningUpdate } from "../utils/schedulePlanning";
+import { movePendingTask, spreadOverdue, buildPlanningContext, buildWeeklyTasks, editLinkedScheduleTask, removeScheduleTask, updateScheduleBlocks, type PlanningData, type PlanningUpdate } from "../utils/schedulePlanning";
 
 interface ScheduleViewProps {
   tasks: ScheduleTask[];
@@ -180,6 +180,8 @@ export function ScheduleView({
   const [weeklyPlanOpen, setWeeklyPlanOpen] = useState(false);
 
   const planning = useMemo(() => buildPlanningContext(planningData, today), [planningData, today]);
+  const [spreadOpen, setSpreadOpen] = useState(false);
+  const spread = useMemo(() => spreadOverdue(planning, dailyBlocks), [planning, dailyBlocks]);
   const suggestions = useMemo(() => {
     let index = 0;
     return buildWeeklyTasks(planning, tasks, () => String(++index));
@@ -203,7 +205,25 @@ export function ScheduleView({
     });
   };
 
+  const applySpread = () => {
+    const dates = new Map(spread.flatMap((day) => day.tasks.map((task) => [task.id, day.date] as const)));
+    setSpreadOpen(false);
+    showPendingTasks();
+    onUpdatePlanning((state) => {
+      const linked = new Set(state.dailyBlocks.map((block) => block.linkedTaskId));
+      let count = 0;
+      const tasks = state.tasks.map((task) => {
+        const date = dates.get(task.id);
+        if (!date || task.completed || task.date >= today || linked.has(task.id)) return task;
+        count++;
+        return { ...task, date };
+      });
+      return { state: { ...state, tasks }, message: `已分摊 ${count} 条逾期待办` };
+    });
+  };
+
   const handleRescheduleOverdue = () => {
+    setSpreadOpen(false);
     showPendingTasks();
     onUpdatePlanning((state) => {
       const overdue = buildPlanningContext(state, today).overdueTasks;
@@ -303,11 +323,11 @@ export function ScheduleView({
             复习日程与专注计时
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            规划每日各科刷题待办、记录番茄专注时长（切页不断连），并把控全年考研关键时间节点
+            安排今日复习，跟踪全年关键节点。切换页面时，专注计时会继续。
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex shrink-0 flex-nowrap items-center overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <div className="flex max-w-full flex-nowrap items-center overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
             {[
               { key: "timeline", label: "每日安排表" },
               { key: "week", label: "周视图" },
@@ -343,7 +363,8 @@ export function ScheduleView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
             <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 font-bold text-indigo-700">
-              {planning.stage}阶段 · {planning.daysLeft === null ? "待设初试日期" : `距初试 ${planning.daysLeft} 天`}
+              {planning.daysLeft === 0 ? "已到初试日期，备考下一届请修改顶栏年份"
+                : `${planning.stage}阶段 · ${planning.daysLeft === null ? "待设初试日期" : `距初试 ${planning.daysLeft} 天`}`}
             </span>
             <span className="font-medium text-slate-700">
               薄弱科目 {planning.weakSubjects.slice(0, 2).map((entry) => entry.subject.name).join("、") || "暂无"}
@@ -353,6 +374,12 @@ export function ScheduleView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {spread.length > 0 && (
+              <button type="button" aria-expanded={spreadOpen} onClick={() => setSpreadOpen(!spreadOpen)}
+                className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700">
+                {spreadOpen ? "收起分摊预览" : "分摊逾期待办"}
+              </button>
+            )}
             {planning.overdueTasks.length > 0 && (
               <button type="button" onClick={handleRescheduleOverdue}
                 className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">
@@ -374,7 +401,8 @@ export function ScheduleView({
             <button
               type="button"
               onClick={handleGenerateWeeklyPlanTasks}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+              disabled={planning.daysLeft === 0}
+              className="disabled:opacity-50 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
             >
               <Sparkles className="h-3.5 w-3.5" />
               一键生成本周阶段任务
@@ -382,6 +410,25 @@ export function ScheduleView({
           </div>
         </div>
 
+        {spreadOpen && spread.length > 0 && (
+          <section aria-label="逾期分摊预览" className="mt-3 rounded-2xl bg-indigo-50 p-3 text-xs text-slate-700">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p>按优先级分配到今天起三天内负担较轻的日期。跳过初试当天及以后、已绑定时间块的任务。</p>
+              <button type="button" onClick={applySpread} className="rounded-xl bg-indigo-600 px-3 py-2 font-semibold text-white">确认分摊</button>
+            </div>
+            <div className="mt-2 grid gap-2 sm:grid-cols-3">
+              {spread.map((day) => (
+                <div key={day.date} className="rounded-xl bg-white p-3">
+                  <strong>{day.date.slice(5)} · 新增 {day.tasks.length} 项</strong>
+                  <p className="mt-1 text-slate-500">含原安排约 {day.minutes} 分钟</p>
+                  <ul className="mt-2 max-h-32 list-inside list-disc overflow-auto">
+                    {day.tasks.map((task) => <li key={task.id}>{task.title}</li>)}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
         {planning.milestones.length > 0 && (
           <p className="mt-2 text-xs text-slate-600">
             临近里程碑 · {planning.milestones.slice(0, 3).map((item) => `${item.date} ${item.title}`).join(" · ")}
@@ -417,6 +464,10 @@ export function ScheduleView({
             tasks={tasks}
             milestones={milestones}
             onPickDateForTimeline={setCalendarDate}
+            onMoveTask={(id, date) => onUpdatePlanning((state) => {
+              const next = movePendingTask(state, id, date);
+              return { state: next, message: next === state ? "待办未改期" : `已移至 ${date}` };
+            })}
           />
         </div>
       ) : (
@@ -649,7 +700,8 @@ export function ScheduleView({
 
             {/* 大号倒计时展示区 */}
             <div ref={timerCard} tabIndex={-1} aria-label="完整番茄钟"
-              className="mt-5 rounded-2xl bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-6 text-center text-white">
+              data-running={pomodoro.running}
+              className="focus-clock mt-5 rounded-2xl px-4 py-6 text-center text-white">
               <div className="text-xs font-medium text-indigo-200">
                 {pomodoro.running
                   ? `正在专注 · ${pomodoro.focusSubject}`
@@ -668,7 +720,7 @@ export function ScheduleView({
                 />
               </div>
 
-              <div className="mt-5 flex items-center justify-center gap-2.5">
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={pomodoro.toggleRunning}
@@ -707,7 +759,7 @@ export function ScheduleView({
               </div>
 
               {/* 到点提醒开关（铃声 + 桌面通知） */}
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px]">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/20 bg-white/10 px-2 py-2 text-[11px]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
@@ -859,7 +911,7 @@ export function ScheduleView({
               <div className="mt-1 text-xl font-bold text-slate-900">
                 {focusStats.totalSessions}
                 <span className="ml-1 text-xs font-normal text-slate-500">
-                  次（{Math.round(focusStats.totalMinutes / 60)}h）
+                  次（{focusStats.totalMinutes} 分钟）
                 </span>
               </div>
             </div>

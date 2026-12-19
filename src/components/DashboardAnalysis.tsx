@@ -1,6 +1,7 @@
+import { examSubjectLabel } from "../utils/examScheme";
 import { BookMarked, BookOpen, Brain, Timer, TrendingUp } from "lucide-react";
-import { useMemo } from "react";
-import { addDaysStr } from "../db/studySeed";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { focusCalendar } from "../utils/focusSession";
 import { MISTAKE_REASON_TAGS } from "../types/study";
 import { buildExamScoreTrend, EXAM_SCORE_ESTIMATE_FACTOR } from "../utils/examScoreLedger";
 import { buildQuestionAccuracy } from "../utils/questionReview";
@@ -12,6 +13,8 @@ type Props = Pick<DashboardViewProps, "subjects" | "examScores" | "mistakes" | "
   latestRetestScore: number | null;
   safetyTargetScore: number | null;
 };
+
+const dayOffsets: Record<string, number> = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 };
 
 function getHeatmapColor(minutes: number): string {
   if (minutes <= 0) return "bg-slate-100";
@@ -56,44 +59,20 @@ export default function DashboardAnalysis({
   );
 
   // 12 周（84天）热力图矩阵：12列 × 7行
-  const heatmapData = useMemo(() => {
-    const weeks: Array<Array<{ date: string; minutes: number }>> = [];
-    let last7DaysMin = 0;
-    let streak = 0;
-
-    for (let i = 0; i < 30; i++) {
-      const d = addDaysStr(-i);
-      const val = d === today ? Math.max(focusStats.todayMinutes, focusHistory[d] ?? 0) : (focusHistory[d] ?? 0);
-      if (val > 0) streak += 1;
-      else if (i > 0) break;
-    }
-
-    for (let i = 0; i < 7; i++) {
-      const d = addDaysStr(-i);
-      const val = d === today ? Math.max(focusStats.todayMinutes, focusHistory[d] ?? 0) : (focusHistory[d] ?? 0);
-      last7DaysMin += val;
-    }
-
-    for (let col = 0; col < 12; col++) {
-      const weekCol: Array<{ date: string; minutes: number }> = [];
-      for (let row = 0; row < 7; row++) {
-        const offset = (11 - col) * 7 + (6 - row);
-        const d = addDaysStr(-offset);
-        const minutes =
-          d === today
-            ? Math.max(focusStats.todayMinutes, focusHistory[d] ?? 0)
-            : (focusHistory[d] ?? 0);
-        weekCol.push({ date: d, minutes });
-      }
-      weeks.push(weekCol);
-    }
-
-    return { weeks, last7DaysMin, streak };
-  }, [focusHistory, focusStats.todayMinutes, today]);
+  const heatmapData = useMemo(() => focusCalendar(today, focusHistory, focusStats), [today, focusHistory, focusStats]);
+  const [pickedDay, setPickedDay] = useState(heatmapData.days.length - 1);
+  const selected = heatmapData.days[pickedDay];
+  const trendRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const chart = trendRef.current;
+    if (chart) chart.scrollLeft = chart.scrollWidth;
+  }, [mockTrendPoints.length]);
+  const dayLabels = "日一二三四五六";
+  const weekday = (date: string) => dayLabels[new Date(date + "T00:00:00Z").getUTCDay()];
 
   // SVG 模考折线图几何计算
   const chartGeometry = useMemo(() => {
-    const W = Math.max(560, mockTrendPoints.length * 62);
+    const W = Math.max(340, mockTrendPoints.length * 40 + 26);
     const H = 190;
     const padL = 42;
     const padR = 22;
@@ -229,10 +208,11 @@ export default function DashboardAnalysis({
               暂无模考记录，前往「考试科目」登记一次模考即可生成走势图
             </div>
           ) : (
-            <div className="mt-3 overflow-x-auto">
+            <div className="mt-3">
+              <div ref={trendRef} className="overflow-x-auto">
               <svg
                 viewBox={`0 0 ${chartGeometry.W} ${chartGeometry.H}`}
-                className="h-48 w-full min-w-[420px]"
+                className="h-48 w-full"
                 style={{ minWidth: chartGeometry.W }}
                 role="img"
                 aria-label="实考累计和折算总分走势"
@@ -360,6 +340,7 @@ export default function DashboardAnalysis({
                   </g>
                 ))}
               </svg>
+              </div>
               <p className="mt-2 text-[11px] text-slate-500">紫色实线为折算总分，灰色虚线为实考累计分。全科覆盖后两条线重合。</p>
               <details className="mt-2 text-xs text-slate-600">
                 <summary className="cursor-pointer font-semibold">查看各日期成绩</summary>
@@ -377,49 +358,52 @@ export default function DashboardAnalysis({
         </div>
 
         {/* 右：近 12 周专注学习热力图 */}
-        <div className="flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-5 shadow-xs lg:col-span-5">
+        <div className="study-panel flex min-w-0 flex-col justify-between p-4 lg:col-span-5">
           <div>
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-1">
               <h2 className="text-base font-bold text-slate-900">近 12 周专注热力图</h2>
               <span className="rounded-lg bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
                 近 7 天 {heatmapData.last7DaysMin} 分钟
               </span>
             </div>
             <p className="mt-0.5 text-xs text-slate-500">
-              每格代表一天，完成番茄专注自动点亮并累计当日学习时长
+              点击日期查看时长，方向键切换日期
             </p>
           </div>
 
-          <div className="my-4 flex items-center justify-center overflow-x-auto">
-            <div className="grid grid-flow-col gap-1.5">
-              {heatmapData.weeks.map((week, colIdx) => (
-                <div key={colIdx} className="grid grid-rows-7 gap-1.5">
-                  {week.map((cell) => (
-                    <div
-                      key={cell.date}
-                      title={`${cell.date}：专注 ${cell.minutes} 分钟`}
-                      className={`h-4 w-4 rounded-xs transition hover:ring-2 hover:ring-indigo-400 ${getHeatmapColor(cell.minutes)} ${
-                        cell.date === today ? "ring-1 ring-slate-900" : ""
-                      }`}
-                    />
-                  ))}
-                </div>
-              ))}
-            </div>
+          <div className="focus-grid" role="group" aria-label="每日专注时长">
+            {heatmapData.days.slice(0, 7).map(({ date }) => (
+              <span key={date} className="text-center text-[10px] text-slate-500">{weekday(date)}</span>
+            ))}
+            {heatmapData.days.map((cell, i) => (
+              <button key={cell.date} type="button" tabIndex={pickedDay === i ? 0 : -1}
+                title={`${cell.date} · ${cell.minutes} 分钟`}
+                aria-label={`${cell.date} 周${weekday(cell.date)} 专注 ${cell.minutes} 分钟`}
+                aria-pressed={pickedDay === i} onClick={() => setPickedDay(i)}
+                onKeyDown={(event) => {
+                  const offset = dayOffsets[event.key];
+                  if (!offset) return;
+                  event.preventDefault();
+                  const next = Math.min(heatmapData.days.length - 1, Math.max(0, i + offset));
+                  setPickedDay(next);
+                  event.currentTarget.parentElement?.querySelectorAll("button")[next].focus();
+                }}
+                className={getHeatmapColor(cell.minutes)} />
+            ))}
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-slate-400">
-            <span>12 周前</span>
+          <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+            <span>{heatmapData.days[0].date.slice(5)}</span>
             <div className="flex items-center gap-1">
-              <span>少</span>
-              <span className="h-3 w-3 rounded-xs bg-slate-100" />
-              <span className="h-3 w-3 rounded-xs bg-indigo-100" />
-              <span className="h-3 w-3 rounded-xs bg-indigo-300" />
-              <span className="h-3 w-3 rounded-xs bg-indigo-500" />
-              <span className="h-3 w-3 rounded-xs bg-indigo-700" />
-              <span>多</span>
+              少 {[0, 1, 45, 90, 150].map((minutes) => (
+                <span key={minutes} className={`h-3 w-3 rounded-sm ${getHeatmapColor(minutes)}`} />
+              ))} 多
             </div>
-            <span>今天 ({today.slice(5)})</span>
+            <button type="button" onClick={() => setPickedDay(heatmapData.days.length - 1)} className="text-indigo-600">今天 {today.slice(5)}</button>
+          </div>
+          <div role="status" className="mt-3 flex items-center justify-between rounded-xl bg-indigo-50 px-3 py-2 text-xs text-indigo-700">
+            <span>{selected.date} · 周{weekday(selected.date)}</span>
+            <strong>{selected.minutes ? `专注 ${selected.minutes} 分钟` : "暂无专注记录"}</strong>
           </div>
         </div>
       </div>
@@ -478,7 +462,7 @@ export default function DashboardAnalysis({
                           style={{ backgroundColor: sub.color }}
                         />
                         <span className="text-xs font-bold text-slate-900">
-                          {sub.code} {sub.name}
+                          {examSubjectLabel(sub)}
                         </span>
                         <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
                           {sub.stage}

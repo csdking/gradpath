@@ -1,5 +1,5 @@
 import type { StudyState, SubjectCategory } from "../types/study";
-import { setBlockCompleted } from "./scheduleTimeline";
+import { dateNumber, setBlockCompleted, shiftPlanningDate } from "./scheduleTimeline";
 
 export interface FocusBlockBinding {
   blockId: string;
@@ -58,4 +58,20 @@ export function finishFocusSession(
   const task = next.tasks.find((item) => item.id === block.linkedTaskId && item.completed);
   const wasDone = recorded.tasks.some((item) => item.id === block.linkedTaskId && item.completed);
   return { state: next, checked: task && !wasDone ? [block.title, task.title] : [block.title] };
+}
+
+export function focusCalendar(today: string, history: StudyState["focusHistory"], stats: StudyState["focusStats"]) {
+  const minutesOn = (date: string) => Math.max(history[date] ?? 0, stats.todayDate === date ? stats.todayMinutes : 0);
+  const days = Array.from({ length: 84 }, (_, i) => {
+    const date = shiftPlanningDate(today, i - 83);
+    return { date, minutes: minutesOn(date) };
+  });
+  // A streak ending yesterday still counts until today is over.
+  let streak = 0;
+  const end = minutesOn(today) > 0 ? today : shiftPlanningDate(today, -1);
+  if (dateNumber(end) !== null) {
+    while (minutesOn(shiftPlanningDate(end, -streak)) > 0) streak++;
+  }
+  const last7DaysMin = days.slice(-7).reduce((sum, day) => sum + day.minutes, 0);
+  return { days, streak, last7DaysMin };
 }

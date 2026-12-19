@@ -2,7 +2,7 @@ import { findAttempt, wasAnsweredWrong } from "./questionAttempts";
 import type { BankQuestion, QuestionAttempt, QuestionBankPack } from "../types/questionBank";
 
 export const PRACTICE_DRAFT_KEY = "gradpath.practice-draft.v1";
-const MODES = ["sequential", "random", "wrong_only", "second_round", "mock_exam"] as const;
+const MODES = ["sequential", "random", "unseen", "wrong_only", "second_round", "mock_exam"] as const;
 export type PracticeMode = typeof MODES[number];
 
 export function extractChoiceLetters(answer: string): string {
@@ -36,8 +36,18 @@ export interface PracticeDraft {
   flaggedIds: Record<string, boolean>;
   notes: Record<string, string>;
   startedAt: number;
+  finishedAt?: number;
   examEndAt: number | null;
   timeLimitSec: number | null;
+}
+
+export function hasPracticeAnswer(draft: Pick<PracticeDraft, "answers" | "shortMastered">, id: string) {
+  return Boolean(draft.answers[id]?.trim()) || typeof draft.shortMastered[id] === "boolean";
+}
+
+export function needsShortReview(draft: Pick<PracticeDraft, "answers" | "shortMastered">, question: BankQuestion) {
+  return question.type === "short" && draft.shortMastered[question.id] === undefined
+    && hasPracticeAnswer(draft, question.id);
 }
 
 export function selectPracticeQuestions(
@@ -47,8 +57,9 @@ export function selectPracticeQuestions(
   shuffle = mode === "random",
 ): BankQuestion[] {
   const list = pack.questions.filter((question) => {
-    if (mode !== "wrong_only" && mode !== "second_round") return true;
+    if (mode !== "unseen" && mode !== "wrong_only" && mode !== "second_round") return true;
     const attempt = findAttempt(attempts, pack.id, question.id).item;
+    if (mode === "unseen") return !attempt?.attemptCount;
     if (mode === "second_round") return wasAnsweredWrong(attempt);
     return attempt?.bankId === pack.id && attempt.attemptCount > 0 && attempt.isCorrect === false;
   });
@@ -82,9 +93,9 @@ export function applyPracticeEdit<T extends PracticeDraft>(previous: T, next: T,
 
 export function serializePracticeDraft(draft: PracticeDraft): string {
   const { id, bankId, mode, questionIds, currentIndex, instantFeedback, answers,
-    checkedIds, shortMastered, flaggedIds, notes, startedAt, examEndAt, timeLimitSec, examSubjectId, examFullScore } = draft;
+    checkedIds, shortMastered, flaggedIds, notes, startedAt, finishedAt, examEndAt, timeLimitSec, examSubjectId, examFullScore } = draft;
   return JSON.stringify({ id, bankId, mode, questionIds, currentIndex, instantFeedback, answers,
-    checkedIds, shortMastered, flaggedIds, notes, startedAt, examEndAt, timeLimitSec, examSubjectId, examFullScore });
+    checkedIds, shortMastered, flaggedIds, notes, startedAt, finishedAt, examEndAt, timeLimitSec, examSubjectId, examFullScore });
 }
 
 function parsePracticeDraft(raw: string): PracticeDraft | null {
@@ -103,6 +114,8 @@ function parsePracticeDraft(raw: string): PracticeDraft | null {
     } else if (value.examEndAt !== null || value.timeLimitSec !== null) {
       return null;
     }
+    if (value.finishedAt !== undefined && (!Number.isFinite(value.finishedAt) || value.finishedAt < value.startedAt
+      || (value.examEndAt !== null && value.finishedAt > value.examEndAt))) return null;
     return value;
   } catch {
     return null;

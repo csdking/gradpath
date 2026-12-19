@@ -40,11 +40,12 @@ import { applySubjectChanges } from "../src/utils/subjectLifecycle";
 import { applyMistakeReview, applyQuestionAttempts, buildQuestionAccuracy, editMistakeBatch, getMistakeMasteredAt, undoMistakeReview, updateMistakes, updateQuestionBanks } from "../src/utils/questionReview";
 import { nativeSaveFile } from "../src/utils/nativeSaveFile";
 import { renameSubjectTopic } from "../src/utils/subjectTopics";
-import { searchCommandPaletteDirectory } from "../src/utils/commandPaletteDirectory";
-import { selectUniversityComparisonMajor } from "../src/utils/universityComparison";
+import { filterCommandItems, searchCommandPaletteDirectory } from "../src/utils/commandPaletteDirectory";
+import { admissionProjects, admissionRows, assessProject, projectStats, schoolProjects, selectProject, unifiedRatio } from "../src/db/admissionHistory";
+import { admissionRatio, sameProgram, supplementProgram, selectUniversityComparisonMajor } from "../src/utils/universityComparison";
 import { requestHttpStream, requestHttpText } from "../src/utils/runtimeHttp";
 import { createCredentialStore, getCredentials, saveCredentialSetting, useCredentialsForRedaction, restoreLocalCredentials, stripCredentials } from "../src/utils/credentialStore";
-import { applyDailySchedulePreview, buildLocalDailySchedule, callAiJson, dailyScheduleConstraints, generateDailySchedule, streamChatCompletion, testAiConnection, type DailyScheduleRequest } from "../src/utils/aiClient";
+import { acquireTargetUniversityInfo, applyDailySchedulePreview, buildLocalDailySchedule, callAiJson, dailyScheduleConstraints, generateDailySchedule, streamChatCompletion, testAiConnection, type DailyScheduleRequest } from "../src/utils/aiClient";
 import { redactCredentialText } from "../src/utils/errorMessage";
 import { createSeedStudyState } from "../src/db/studyDemo";
 import { SEED_UNIVERSITIES } from "../src/db/seed";
@@ -64,11 +65,11 @@ import {
   saveUniversities,
 } from "../src/db/storage";
 import { getChangedSerializedEntries } from "../src/db/writeQueue";
-import { addFocusSession, claimCompletedPomodoro, finishFocusSession, getPomodoroSecondsLeft } from "../src/utils/focusSession";
+import { focusCalendar, addFocusSession, claimCompletedPomodoro, finishFocusSession, getPomodoroSecondsLeft } from "../src/utils/focusSession";
 import {
   applyGeneratedSchedule, blockMinutes, blockRange, buildDailyTemplate, buildPlanningContext, buildWeeklyTasks,
-  copyPreviousSchedule, editLinkedScheduleTask, getPlanningStage, recommendScheduleIntensity, resolvePlanningSubject, overlaps, removeScheduleTask, replaceWithNearestBlocks,
-  scheduleTaskInFirstSlot, setBlockCompleted, setTaskCompleted, shiftPlanningDate, updateScheduleBlocks,
+  copyPreviousSchedule, earliestStudyMinute, editLinkedScheduleTask, getPlanningStage, recommendScheduleIntensity, resolvePlanningSubject, overlaps, removeScheduleTask, replaceWithNearestBlocks,
+  movePendingTask, spreadOverdue, scheduleTaskInFirstSlot, setBlockCompleted, setTaskCompleted, shiftPlanningDate, updateScheduleBlocks,
 } from "../src/utils/schedulePlanning";
 import { buildStudyDiagnosticContext, MAX_COPILOT_STUDY_CONTEXT, parseCopilotReply, previewCopilotReply, runCopilotTurn } from "../src/utils/aiCopilot";
 import {
@@ -83,13 +84,15 @@ import {
 } from "../src/utils/appUpdater";
 import { buildSyncEnvelope, getPulledSyncConfig, loadRollbackSnapshot, parseBackupImport, parseSyncPayload, prepareRestoredWorkspace, pullWorkspaceFromSync, pushWorkspaceToSync, sanitizeWorkspaceForSync, saveRollbackSnapshot, stageRollbackSnapshot } from "../src/utils/cloudSync";
 import { composeExtractedMockPaper, type TaggedExamQuestion } from "../src/utils/examPaperComposer";
-import { downloadRemoteBankPack, fetchRemoteManifest, parseExistingQuestionsFromText, parseImportedBankJson } from "../src/utils/questionBankGenerator";
+import { downloadRemoteBankPack, fetchRemoteManifest, generateBankFromMaterial, parseExistingQuestionsFromText, parseImportedBankJson } from "../src/utils/questionBankGenerator";
 import { aggregateExamScores, buildExamScoreTrend, findSubjectInCategory, getRetestSchemeScores, getRetestScoreRows, latestRetestExamScores, saveRetestSchemeScores, summarizeRetestScores } from "../src/utils/examScoreLedger";
 import {
   applyPracticeEdit,
   clearPracticeDraftForBank,
   extractChoiceLetters,
   getPracticeClock,
+  hasPracticeAnswer,
+  needsShortReview,
   keepFirstChoice,
   PRACTICE_DRAFT_KEY,
   readPracticeDraft,
@@ -123,6 +126,7 @@ import {
 import {
   doesUniversityOfferMajor,
   findSchoolMajorRecord,
+  findSchoolsByMajorCode,
   getUndergradMajorsByUniversity,
   getUniversityMajorDbStats,
   getUniversityMajorRecords,
@@ -135,7 +139,7 @@ import {
   parseGaokaoPcSpecialPayload,
   type OfflineUndergradMajorCatalog,
 } from "../src/utils/schoolMajorLiveSync";
-import { applyBackgroundProfileChange, deriveStep2FromProfile, resetProfileGoalToAutomatic } from "../src/utils/schoolRecommender";
+import { applyBackgroundProfileChange, buildUniversityFromRecommendation, deriveStep2FromProfile, generateSchoolRecommendations, resetProfileGoalToAutomatic } from "../src/utils/schoolRecommender";
 
 import { buildMajorExamScheme, examSubjectKey, EXAM_FULL_SCORE_OPTIONS, inferMajorFullScore, resolveBankExam, resolveRetestExamScheme, splitExamSubject } from "../src/utils/examScheme";
 import { applyMilestoneEdit, buildOfficialMilestones, countMissingOfficialMilestones, cycleExamTarget, defaultExamTarget, editExamTargetDate, editExamTargetLabel, examCohortFromDate, officialMilestoneKey, recentExamTargets, syncExamMilestones } from "../src/utils/examMilestones";
@@ -1368,9 +1372,42 @@ test("wrong_only 只选同一题库已作答且上次答错的题，并支持空
   };
   assert.deepEqual(selectPracticeQuestions(bank, attempts, "wrong_only").map((q) => q.id), ["wrong"]);
   assert.deepEqual(selectPracticeQuestions(bank, {}, "wrong_only"), []);
-  for (const mode of ["sequential", "random", "wrong_only", "mock_exam"] as const) {
+  assert.deepEqual(selectPracticeQuestions(bank, attempts, "unseen").map((q) => q.id), ["new", "zero", "other-bank"]);
+  for (const mode of ["sequential", "random", "unseen", "wrong_only", "mock_exam"] as const) {
     assert.deepEqual(selectPracticeQuestions(practiceBank([]), attempts, mode), []);
   }
+});
+
+test("交卷核对不把空答算成已做，简答题自评为未掌握也算已做", () => {
+  const draft = { answers: { blank: "  ", first: "A" }, shortMastered: { short: false } };
+  assert.equal(hasPracticeAnswer(draft, "blank"), false);
+  assert.equal(hasPracticeAnswer(draft, "missing"), false);
+  assert.equal(hasPracticeAnswer(draft, "short"), true);
+  assert.equal(hasPracticeAnswer(draft, "first"), true);
+});
+
+test("交卷后仅等待已作答且尚未自评的简答题", () => {
+  const short = practiceQuestion("short", { type: "short" });
+  const draft = { answers: { short: "思路" }, shortMastered: {} };
+  assert.equal(needsShortReview(draft, short), true);
+  assert.equal(needsShortReview(draft, practiceQuestion("short")), false);
+  assert.equal(needsShortReview({ ...draft, answers: { short: " " } }, short), false);
+  for (const result of [true, false]) {
+    assert.equal(needsShortReview({ ...draft, shortMastered: { short: result } }, short), false);
+  }
+});
+
+test("新题练习恢复原题序、标记和草稿进度", () => {
+  const bank = practiceBank(["a", "b", "c"].map((id) => practiceQuestion(id)));
+  const draft: PracticeDraft = {
+    id: "session", bankId: bank.id, mode: "unseen", startedAt: 100,
+    examEndAt: null, timeLimitSec: null, instantFeedback: true,
+    questionIds: ["b", "c"], currentIndex: 1, answers: { b: "B" }, checkedIds: { b: true },
+    flaggedIds: { c: true }, shortMastered: {}, notes: {},
+  };
+  const restored = readPracticeDraft(serializePracticeDraft(draft), [bank]);
+  assert.deepEqual(restored?.draft, draft);
+  assert.deepEqual(restored?.questions.map((q) => q.id), ["b", "c"]);
 });
 
 test("模考草稿往返、按绝对时间到期，并在题目被删时恢复有效题序和进度", () => {
@@ -1386,6 +1423,9 @@ test("模考草稿往返、按绝对时间到期，并在题目被删时恢复�
   assert.deepEqual(readPracticeDraft(raw, [bank])?.draft, draft);
   assert.deepEqual(getPracticeClock(draft, 1_299_500), { elapsedSec: 299, remainingSec: 1, expired: false });
   assert.deepEqual(getPracticeClock(draft, 1_400_000), { elapsedSec: 300, remainingSec: 0, expired: true });
+  const review = { ...draft, finishedAt: draft.startedAt + 42_000 };
+  assert.deepEqual(readPracticeDraft(serializePracticeDraft(review), [bank])?.draft, review);
+  assert.equal(readPracticeDraft(serializePracticeDraft({ ...review, finishedAt: 1_300_001 }), [bank]), null);
   const trimmed = readPracticeDraft(raw, [practiceBank([bank.questions[0], bank.questions[2]])]);
   assert.deepEqual(trimmed?.draft.questionIds, ["first", "third"]);
   assert.equal(trimmed?.draft.currentIndex, 1);
@@ -2015,6 +2055,13 @@ test("专注完成累加日期、总量和当前科目，旧备份恢复后仍�
   assert.deepEqual(normalizeStudyState(legacy).focusMinutesBySubject, {});
 });
 
+test("切题保留单字符选项，只对缺失的选项提示查看原图", () => {
+  const result = parseExistingQuestionsFromText(
+    "1. 下列哪项为零？\nA. 0\nB. 1\nC. π\nD.\n答案：A", "数学",
+  );
+  assert.deepEqual(result.questions[0].options, ["A. 0", "B. 1", "C. π", "D. （公式详见上方原题图）"]);
+});
+
 test("parseExistingQuestionsFromText: 行内答案解析不截断后续题目，且支持文末集中答案", () => {
   const inlineText = `
 1. 快速排序平均时间复杂度是（）
@@ -2332,7 +2379,7 @@ test("schoolRecommender: 第 2 步专业推荐均附带推荐理由、参考书�
   for (const g of res.suggestedGroups) {
     assert.ok((g.recommendReason ?? "").trim().length >= 8, `${g.label} 缺少推荐理由`);
     assert.ok((g.recommendedBooksBrief ?? "").trim().length >= 4, `${g.label} 缺少参考书预览`);
-    assert.ok(typeof g.offeringSchoolCount === "number" && g.offeringSchoolCount > 0);
+    assert.equal(g.offeringSchoolCount, findSchoolsByMajorCode(g.query.slice(0, 6)).length);
   }
 
   // 验证 30 项细分专业背景均不被前面大类关键词遮蔽
@@ -2693,7 +2740,7 @@ test("调剂目录排序分清六位、四位、门类、院校画像与缺资�
   assert.match(verifyAdjustmentMajor({ name: "计算机技术" }, rows[6])!.label, /名称相近/);
 });
 
-test("画像仅因本科专业实际变化而安全预填，手选目标及偏好优先", () => {
+test("换本科专业自动切换手选和旧档目标，其他背景变动保留选择", () => {
   const profile = createEmptyStudyState().userProfile;
   const auto = applyBackgroundProfileChange(profile, { undergradMajor: "会计学" });
   assert.ok(auto.targetMajorQuery);
@@ -2702,13 +2749,49 @@ test("画像仅因本科专业实际变化而安全预填，手选目标及偏�
   for (const key of ["targetMajorQuery", "degreePreference", "mathPreference"] as const) assert.equal(unchanged[key], auto[key]);
   const autoChanged = applyBackgroundProfileChange(auto, { undergradMajor: "临床医学" });
   assert.notEqual(autoChanged.targetMajorQuery, auto.targetMajorQuery);
-  const manual = applyManualProfileChange(auto, { targetMajorQuery: auto.targetMajorQuery, degreePreference: "academic", mathPreference: "avoid_math" });
+  const manual = applyManualProfileChange(auto, { targetMajorQuery: "081200 计算机科学与技术", degreePreference: "academic", mathPreference: "hardcore_math1_408" });
+  assert.equal(applyBackgroundProfileChange(manual, { undergradSchool: "南京大学" }).targetMajorQuery, manual.targetMajorQuery);
+  assert.equal(applyBackgroundProfileChange(manual, { undergradMajor: " 会计学 " }).targetMajorQuery, manual.targetMajorQuery);
   const manualChanged = applyBackgroundProfileChange(manual, { undergradMajor: "临床医学" });
-  assert.equal(manualChanged.targetMajorQuery, auto.targetMajorQuery);
-  assert.equal(manualChanged.degreePreference, "academic");
-  assert.equal(manualChanged.mathPreference, "avoid_math");
+  assert.deepEqual(manualChanged, autoChanged);
   const old = { ...profile, undergradMajor: "法学", targetMajorQuery: "140100 集成电路科学与工程", mathPreference: "avoid_math" as const };
-  assert.equal(applyBackgroundProfileChange(old, { undergradMajor: "会计" }).targetMajorQuery, old.targetMajorQuery);
+  assert.equal(applyBackgroundProfileChange(old, { undergradMajor: "会计" }).targetMajorQuery, auto.targetMajorQuery);
+});
+
+test("跨考模式和旧档自动联动，切换时目标、学位、考纲和首张推荐卡一致", () => {
+  const initial = applyBackgroundProfileChange(createEmptyStudyState().userProfile, { undergradMajor: "软件工程" });
+  const cross = applyBackgroundProfileChange(initial, { crossMajorMode: "cross" });
+  const details = deriveStep2FromProfile(cross);
+  assert.notEqual(cross.targetMajorQuery, initial.targetMajorQuery);
+  assert.equal(cross.targetMajorQuery, details.suggestedGroups[0].query);
+  assert.equal(cross.degreePreference, details.suggestedGroups[0].recommendedDegree);
+  assert.equal(cross.mathPreference, details.suggestedGroups[0].recommendedMath);
+  assert.deepEqual(deriveStep2FromProfile(cross, false).suggestedGroups.map(g => g.examBrief),
+    details.suggestedGroups.map(g => g.examBrief));
+
+  const pinned = applyManualProfileChange(initial, { targetMajorQuery: "081200 计算机科学与技术" });
+  assert.deepEqual(applyBackgroundProfileChange(pinned, { crossMajorMode: "cross" }), cross);
+  const old = { ...initial, automaticGoal: undefined };
+  const changed = applyBackgroundProfileChange(old, { undergradMajor: "能源与动力工程" });
+  assert.match(changed.targetMajorQuery, /085802/);
+  assert.equal(applyBackgroundProfileChange(changed, { undergradMajor: "软件工程" }).targetMajorQuery, initial.targetMajorQuery);
+});
+
+test("本地择校按指定的六位代码匹配，院校不足时不混入其他专业和 408", async () => {
+  const state = createEmptyStudyState();
+  const recommend = (targetMajorQuery: string) => generateSchoolRecommendations({
+    ...state, preferAi: false,
+    profile: { ...state.userProfile, targetMajorQuery, mathPreference: "hardcore_math1_408" },
+  });
+  const control = await recommend("085406 控制工程");
+  assert.ok(control.recommendations.length > 0);
+  assert.ok(control.recommendations.every(r => r.majorCode === "085406" && !r.examMajor.includes("408")));
+  const sparse = await recommend("080700 动力工程及工程热物理");
+  assert.ok(sparse.recommendations.length > 0);
+  assert.ok(sparse.recommendations.every(r => r.majorCode === "080700" && !r.examMajor.includes("408")));
+  const missing = await recommend("999999 不存在的专业");
+  assert.equal(missing.recommendations.length, 0);
+  assert.match(missing.warnings.join(""), /999999/);
 });
 
 test("跨页搜索使用显式院校，手动可清除或重选主目标", () => {
@@ -2919,6 +3002,17 @@ test("综合大学目录覆盖有限时保留 01/09/11，明确单科院校才�
   assert.equal(verifyAdjustmentMajor({ code: "090100" }, sports, "sport"), null);
 });
 
+test("命令搜索支持旧名称、全角字符和多关键词，优先匹配完整标题", () => {
+  const items = [
+    { group: "目标院校", title: "示例学校", subtitle: "计算机 408", keywords: "数学" },
+    { group: "学习资料", title: "408", subtitle: "数学", keywords: "计算机" },
+    { group: "快捷操作", title: "真题与模考台账", subtitle: "成绩", keywords: "历年真题台账" },
+  ];
+  assert.deepEqual(filterCommandItems(items, "４０８"), [items[1], items[0]]);
+  assert.deepEqual(filterCommandItems(items, "历年真题台账"), [items[2]]);
+  assert.deepEqual(filterCommandItems(items, "计算机   学校"), [items[0]]);
+});
+
 test("命令面板使用全国学校与标准专业代码，支持别名、数字前缀及每组截断", () => {
   assert.equal(CHINA_UNIVERSITY_CATALOG.length, 573);
   assert.equal(FLAT_MAJOR_DIRECTORY.length, 833);
@@ -3048,6 +3142,56 @@ function planningBlock(id: string, startTime: string, endTime: string, overrides
   return { id, date: planningDate, title: id, startTime, endTime, subjectCategory: "数学",
     source: "manual", completed: false, note: "", ...overrides };
 }
+
+test("周视图只移动未完成且未绑定的待办，保留原内容和时间块", () => {
+  const state = {
+    tasks: [planningTask("open"), planningTask("done", { completed: true }), planningTask("linked")],
+    dailyBlocks: [planningBlock("block", "09:00", "10:00", { linkedTaskId: "linked" })],
+  };
+  const tomorrow = shiftPlanningDate(planningDate, 1);
+  for (const id of ["missing", "linked", "done"]) assert.equal(movePendingTask(state, id, tomorrow), state);
+  assert.equal(movePendingTask(state, "open", "2026-02-30"), state);
+  const next = movePendingTask(state, "open", tomorrow);
+  assert.deepEqual(next.tasks[0], { ...state.tasks[0], date: tomorrow });
+  assert.equal(state.tasks[0].date, planningDate);
+  assert.equal(next.dailyBlocks, state.dailyBlocks);
+});
+
+test("逾期任务按优先级分摊，考虑已有负担并避开初试及绑定任务", () => {
+  const date = shiftPlanningDate(planningDate, -1);
+  const tomorrow = shiftPlanningDate(planningDate, 1);
+  const tasks = [
+    planningTask("low", { date, priority: "low" }),
+    planningTask("high", { date, estimatedMinutes: 90 }),
+    planningTask("linked", { date }),
+    planningTask("done", { date, completed: true }),
+    planningTask("today", { estimatedMinutes: 20 }),
+  ];
+  const dailyBlocks = [planningBlock("b", "08:00", "09:00", { linkedTaskId: "linked" })];
+  const plan = (days: number) => buildPlanningContext({ tasks, subjects: [], dailyBlocks,
+    examTarget: { label: "初试", date: shiftPlanningDate(planningDate, days) } }, planningDate);
+  assert.deepEqual(spreadOverdue(plan(2), dailyBlocks).map((day) =>
+    [day.date, day.minutes, day.tasks.map((task) => task.id)]), [
+    [planningDate, 125, ["low"]], [tomorrow, 90, ["high"]],
+  ]);
+  assert.deepEqual(spreadOverdue(plan(0), dailyBlocks), []);
+  assert.equal(spreadOverdue(plan(1), dailyBlocks)[0].tasks.length, 2);
+});
+
+test("专注日历跨年连续超过 30 天，不重复累计当日记录，不把昨日时长计入今天", () => {
+  const today = "2027-01-01";
+  const history = Object.fromEntries(Array.from({ length: 93 }, (_, i) => [shiftPlanningDate(today, -i - 1), 10]));
+  const stats = { todayDate: "2026-12-31", todayMinutes: 15, totalSessions: 100, totalMinutes: 1000 };
+  const calendar = focusCalendar(today, history, stats);
+  assert.equal(calendar.streak, 93);
+  assert.equal(calendar.days.length, 84);
+  assert.deepEqual(calendar.days.at(-1), { date: today, minutes: 0 });
+  assert.equal(calendar.last7DaysMin, 65);
+  const active = focusCalendar(today, { ...history, [today]: 20 }, { ...stats, todayDate: today });
+  assert.equal(active.streak, 94);
+  assert.equal(active.last7DaysMin, 80);
+  assert.equal(focusCalendar(today, { ...history, "2026-12-30": 0 }, stats).streak, 1);
+});
 
 function planningRequest(overrides: Partial<DailyScheduleRequest> = {}): DailyScheduleRequest {
   return { date: planningDate, wakeTime: "07:30", sleepTime: "23:00", lunchBreakStart: "12:15", lunchBreakEnd: "13:45",
@@ -4456,4 +4600,335 @@ test("周报排除重开与降级卡片，撤回评分恢复原攻克日期", ()
   const undone = undoMistakeReview(rated.state, rated.undo);
   assert.equal(undone.mistakes[1].masteredAt, masteredAt);
   assert.equal(count(undone), 2);
+});
+
+test("211 均衡择校以同层为主，本校优先但不降线，拒绝跨多档凑数", async () => {
+  const state = createEmptyStudyState();
+  const recommend = (undergradSchool: string) => generateSchoolRecommendations({
+    ...state, preferAi: false, profile: { ...state.userProfile, undergradTier: "211", undergradSchool, targetMajorQuery: "085404 计算机技术" },
+  });
+  const { recommendations: list } = await recommend("合工大");
+  assert.ok(list.length >= 16);
+  assert.equal(new Set(list.map(r => r.universityName)).size, list.length);
+  const peers = list.filter(r => r.tags.includes("211") && !r.tags.includes("985"));
+  assert.ok(peers.length >= 10);
+  assert.ok(peers.filter(r => r.tier === "target").length >= 8);
+  assert.ok(list.every(r => r.tags.some(tag => ["985", "211", "双一流", "双非强势"].includes(tag))));
+  assert.ok(list.every(r => !["清华大学", "北京大学", "浙江大学"].includes(r.universityName)));
+  assert.equal(list[0].universityName, "合肥工业大学");
+  assert.ok(list[0].specialBadges.includes("本校"));
+  assert.equal(list[0].publishedLine, 358);
+  assert.equal(list[0].publishedLine, (await recommend("")).recommendations.find(r => r.universityName === list[0].universityName)?.publishedLine);
+  assert.ok(list[0].risks.some(r => r.includes("同比上升 32")));
+  assert.ok(list.every(r => r.estimatedRetestScore === null && (r.tier === "reference" || r.publishedYear === 2026)));
+  const hot = (await recommend("北京邮电大学")).recommendations.find(r => r.universityName === "北京邮电大学");
+  assert.equal(hot?.tier, "reference");
+  assert.equal(hot?.publishedLine, undefined);
+  assert.equal(buildUniversityFromRecommendation(hot!).targetLevel, "none");
+  assert.ok(list.some(r => r.tier === "reach" && r.tags.includes("985")));
+  assert.ok(hot?.specialBadges.includes("本校"));
+  assert.ok(!(await recommend("北京")).recommendations.some(r => r.specialBadges.includes("本校")));
+});
+
+test("本校和同档推荐仍受分区、专业代码约束，意向区域可改变排序", async () => {
+  const state = createEmptyStudyState();
+  const recommend = (targetMajorQuery: string, preferredRegions: string[]) => generateSchoolRecommendations({
+    ...state, preferAi: false, profile: { ...state.userProfile, undergradTier: "211", undergradSchool: "云南大学",
+      regionZonePreference: "a_only", targetMajorQuery, preferredRegions },
+  });
+  for (const region of ["yangtze", "beijing_tianjin"]) {
+    const { recommendations: list } = await recommend("计算机技术", [region]);
+    assert.ok(list[0].inPreferredRegion);
+    assert.ok(list.every(r => r.regionZone === "A区" && r.majorCode === "085404"));
+  }
+  const { recommendations: energy } = await recommend("080700", []);
+  assert.ok(energy.length >= 6 && energy.every(r => r.majorCode === "080700" && !r.examMajor.includes("408")));
+  assert.ok(energy.some(r => r.universityName === "华北电力大学" && r.tier === "target"));
+  const { recommendations: empty } = await recommend("999999 计算机技术", []);
+  assert.equal(empty.length, 0);
+});
+
+test("AI 仅能在已有候选中排序，不覆盖分区、本校、分档或专业；备份和导入保留来源和公示年份", async t => {
+  const state = createEmptyStudyState();
+  const profile = { ...state.userProfile, undergradSchool: "合肥工业大学", undergradTier: "211" as const,
+    regionZonePreference: "a_only" as const, targetMajorQuery: "085404 计算机技术" };
+  const aiConfig = { ...state.aiConfig, enabled: true, baseUrl: "https://example.test/v1", model: "fixture", apiKey: "test-secret" };
+  const payload = [
+    { universityName: "云南大学", reason: "区外" },
+    { universityName: "南京航空航天大学", tier: "safety", majorCode: "999999", reason: "对照真题" },
+    { universityName: "南京航空航天大学", reason: "重复" },
+    { universityName: "合肥工业大学", tier: "safety", reason: "专项练习" },
+  ];
+  withGlobals(t, { fetch: async () => new Response(JSON.stringify({
+    choices: [{ message: { content: JSON.stringify({ recommendations: payload }) } }],
+  })) });
+  const { recommendations, engine } = await generateSchoolRecommendations({ ...state, profile, aiConfig, preferAi: true });
+  assert.equal(engine, "ai");
+  assert.equal(recommendations[0].universityName, "合肥工业大学");
+  assert.match(recommendations[0].examMajor, /408/);
+  assert.equal(recommendations[1].universityName, "南京航空航天大学");
+  assert.equal(recommendations[1].tier, "target");
+  assert.equal(recommendations.filter(r => r.universityName === "南京航空航天大学").length, 1);
+  assert.ok(recommendations.every(r => r.majorCode === "085404" && r.regionZone === "A区"));
+  const restored = validateBackupWorkspace({ ...state, universities: [], recommendations });
+  assert.ok(restored?.recommendations[0].directorySource?.url.includes("hfut.edu.cn"));
+  const imported = buildUniversityFromRecommendation(recommendations[0]);
+  assert.deepEqual(imported.majors[0].stats.map(s => [s.year, s.retestScore, s.admitted]), [[2026, 358, null], [2025, 326, null]]);
+  assert.match(imported.majors[0].stats[0].notes, /统考计划41人/);
+  assert.equal(restored?.recommendations[0].publishedLine, 358);
+  assert.ok(!recommendations.some(r => r.universityName === "上海大学"));
+  payload.length = 0;
+  const fallback = await generateSchoolRecommendations({ ...state, profile, aiConfig, preferAi: true });
+  assert.equal(fallback.engine, "offline");
+  assert.equal(fallback.recommendations.length, recommendations.length);
+});
+
+test("不同本科层次、备考情况、风险及分区偏好影响梯队，稀缺方向不调换梯队凑数", async () => {
+  const state = createEmptyStudyState();
+  const recommend = async (patch: Partial<typeof state.userProfile>) => (await generateSchoolRecommendations({
+    ...state, preferAi: false, profile: { ...state.userProfile, targetMajorQuery: "085404", undergradTier: "211", ...patch },
+  })).recommendations;
+  const first = await recommend({ undergradTier: "985" });
+  assert.ok(first.slice(0, 3).every(r => r.tier === "target" && r.tags.includes("985") && r.publishedYear));
+  assert.ok(first.filter(r => r.tags.includes("985")).length >= 8);
+  const normal = await recommend({ undergradTier: "public_first" });
+  assert.ok(normal.every(r => !r.tags.includes("985")));
+  const aggressive = await recommend({ riskPreference: "aggressive", gpaRank: "top10", englishLevel: "cet6_550" });
+  const conservative = await recommend({ riskPreference: "conservative", gpaRank: "after50", crossMajorMode: "cross" });
+  assert.ok(aggressive.filter(r => r.tier === "reach").length > conservative.filter(r => r.tier === "reach").length);
+  assert.equal(aggressive.find(r => r.universityName === "合肥工业大学")?.tier, "target");
+  assert.equal(conservative.find(r => r.universityName === "合肥工业大学")?.tier, "reach");
+  assert.ok(conservative.every(r => r.tier !== "safety"));
+  const west = await recommend({ regionZonePreference: "b_preferred" });
+  assert.ok(west.slice(0, 2).every(r => r.regionZone === "B区" && r.publishedYear === 2026 && r.tier === "target"));
+  assert.ok(west.every(r => r.regionZone !== "B区" || r.publishedYear || r.tier === "reference"));
+  const sparse = await recommend({ targetMajorQuery: "080700", undergradTier: "public_first" });
+  assert.ok(sparse.length < 10 && sparse.every(r => r.tier !== "safety"));
+});
+
+test("招录库每条公示可追溯、同项目年度唯一，每个项目都能精确定位院校和专业", () => {
+  assert.ok(admissionRows.length >= 2562);
+  assert.ok(admissionRows.filter(r => r.admitted != null || r.total != null).length >= 846);
+  for (const p of admissionProjects) {
+    assert.ok(p.college && p.name && getUniversityMajorRecords(p.school).some(r => r.majorCode === p.code), p.key);
+    assert.equal(new Set(p.years.map(r => r.source.year)).size, p.years.length, p.key);
+    for (const r of p.years) {
+      for (const url of [r.source.url, r.source.planUrl].filter(Boolean)) {
+        assert.ok(new URL(url!).hostname.endsWith(".edu.cn"));
+      }
+      assert.ok(r.line == null || (r.line >= 100 && r.line <= 500), p.key);
+      if (r.first != null && r.transfer != null) assert.equal(r.total, r.first + r.transfer + (r.exempt ?? 0));
+    }
+  }
+});
+
+test("相同专业分院系、学习方式及方向，名额少、计划下调、跨年缺口均不评保底", () => {
+  const projects = schoolProjects("南京航空航天大学", "081200").filter(p => p.years[0].source.year === 2026);
+  assert.deepEqual(projects.map(p => p.years[0].line).sort(), [264, 267, 340]);
+  assert.equal(selectProject(projects, "全日制", "no")?.years[0].line, 340);
+  const hfut = schoolProjects("合肥工业大学", "085404");
+  assert.equal(hfut.length, 2);
+  assert.ok(hfut.every(p => !assessProject(p).canBeSafety));
+  const [main, small] = hfut;
+  assert.ok(assessProject(small).warnings.some(s => s.includes("仅 8 人")));
+  const [latest, previous] = main.years;
+  const stable = { ...main, years: [{ ...latest, line: previous.line }, previous] };
+  assert.ok(assessProject(stable).canBeSafety);
+  assert.ok(!assessProject({ ...stable, years: [{ ...stable.years[0], plan: 20 }, previous] }).canBeSafety);
+  assert.ok(!assessProject({ ...stable, years: [latest] }).canBeSafety);
+  assert.ok(!assessProject({ ...stable, years: [{ ...latest, plan: 0 }] }).canRate);
+  const sh = schoolProjects("上海大学", "085404");
+  assert.equal(selectProject(sh, "全日制", "yes"), undefined);
+  assert.equal(selectProject(sh, "非全日制", "yes")?.years[0].plan, 80);
+});
+
+test("只用统考口径计算报录比，区分未公布、录取总数和零录取", () => {
+  const ujs = schoolProjects("江苏大学", "085404");
+  const full = selectProject(ujs, "全日制", "no")!;
+  const part = selectProject(ujs, "非全日制", "no")!;
+  assert.equal(unifiedRatio(full.years[0]), "6.5:1");
+  assert.equal(part.years[0].admitted, 5);
+  assert.equal(unifiedRatio({ ...full.years[0], admitted: 0 }), "");
+  const njupt = selectProject(schoolProjects("南京邮电大学", "085404"), "全日制", "no")!;
+  const stat = projectStats(njupt, "m", () => "s")[0];
+  assert.equal(stat.admitted, null);
+  assert.equal(stat.applyAdmitRatio, "");
+  assert.equal(stat.exemptAdmitted, 27);
+  assert.match(stat.notes, /录取人数243人/);
+});
+
+test("重复导入仅补年度，保留手工分数和原专业标识，院系和学习方式不同分开入库", async () => {
+  const state = createEmptyStudyState();
+  const { recommendations } = await generateSchoolRecommendations({
+    ...state, preferAi: false, profile: { ...state.userProfile, undergradSchool: "合工大", undergradTier: "211", targetMajorQuery: "085404" },
+  });
+  const incoming = buildUniversityFromRecommendation(recommendations[0]).majors[0];
+  const mine = { ...incoming, id: "saved", notes: "手记", stats: [{ ...incoming.stats[0], majorId: "saved", retestScore: 357 }] };
+  assert.ok(sameProgram(mine, incoming));
+  assert.ok(!sameProgram(mine, { ...incoming, college: "卓越工程师学院" }));
+  assert.ok(!sameProgram(mine, { ...incoming, studyMode: "非全日制" }));
+  const updated = supplementProgram(mine, incoming);
+  assert.deepEqual(updated.stats.map(s => s.retestScore), [357, 326]);
+  assert.equal(updated.notes, "手记");
+  assert.ok(updated.stats.every(s => s.majorId === "saved"));
+  assert.deepEqual(supplementProgram(updated, incoming), updated);
+});
+
+test("海南大学的拟录取汇总与实际录取分开，广西大学按培养方式区分复试线", () => {
+  const projects = schoolProjects("海南大学", "085404");
+  assert.deepEqual(projects[0].years.map(r => [r.source.year, r.provisional]), [[2026, 28], [2025, 10]]);
+  const stat = projectStats(projects[0], "m", () => "s")[0];
+  assert.equal(stat.admitted, null);
+  assert.equal(stat.retestEnterCount, 37);
+  assert.match(stat.notes, /拟录取（不含推免）28人/);
+  assert.match(stat.notes, /计划含推免30人/);
+  for (const [year, count] of [[2025, 3757], [2026, 3777]]) {
+    const summary = admissionRows.filter(r => r.source.school === "海南大学" && r.source.year === year);
+    assert.equal(summary.reduce((total, r) => total + (r.provisional ?? 0), 0), count);
+  }
+  const gx = schoolProjects("广西大学", "085801");
+  assert.equal(selectProject(gx, "全日制", "yes")?.years[0].line, 270);
+  assert.equal(selectProject(gx, "非全日制", "yes")?.years[0].line, 254);
+});
+
+test("意向院校离线生成和无原文的 AI 补全不写入历史估分，简章提取只保留可查数值", async t => {
+  const state = createEmptyStudyState();
+  const input = { universityName: "合肥工业大学", majorQuery: "085404 计算机技术" };
+  const offline = await acquireTargetUniversityInfo(input, { ...state.aiConfig, enabled: false });
+  assert.deepEqual(offline.university.majors[0].stats, []);
+  assert.equal(offline.university.majors[0].studyMode, "待核实");
+  const aiConfig = { ...state.aiConfig, enabled: true, baseUrl: "https://example.test/v1", model: "fixture", apiKey: "test-secret" };
+  const payload = { stats: [{ year: 2025, retestScore: 326 }, { year: 2024, retestScore: 377 },
+    { year: 2026, retestScore: 358, admitted: 42, applyAdmitRatio: "8:1" }, { year: 2026, retestScore: 380 }] };
+  withGlobals(t, { fetch: async () => new Response(JSON.stringify({
+    choices: [{ message: { content: JSON.stringify(payload) } }],
+  })) });
+  const knowledge = await acquireTargetUniversityInfo(input, aiConfig);
+  assert.equal(knowledge.sourceMode, "ai_knowledge");
+  assert.deepEqual(knowledge.university.majors[0].stats, []);
+  const guide = await acquireTargetUniversityInfo({
+    ...input, rawGuideText: "计算机技术复试线，2025 年 326 分，2026 年 358 分。",
+  }, aiConfig);
+  assert.equal(guide.sourceMode, "guide_ai");
+  assert.deepEqual(guide.university.majors[0].stats.map(s => [s.year, s.retestScore, s.admitted, s.applyAdmitRatio]),
+    [[2026, 358, null, ""], [2025, 326, null, ""]]);
+});
+
+test("报录比随人数重算，缺项与零录取清空，拒绝联培时排除中外合作项目", () => {
+  assert.equal(admissionRatio(489, 50), "9.8:1");
+  assert.equal(admissionRatio(489, 0), "");
+  assert.equal(admissionRatio(489, null), "");
+  const programs = schoolProjects("杭州电子科技大学", "085400");
+  assert.match(selectProject(programs, "全日制", "yes")!.college, /中外合作/);
+  assert.equal(selectProject(programs, "全日制", "no"), undefined);
+});
+
+test("离线自动切分一两道原题，单题行内答案不会被当作文末答案表", async () => {
+  const first = "1. 以下哪种数据结构遵循先进先出原则？\nA. 栈\nB. 队列\nC. 树\nD. 图\n答案：B\n解析：队列先进先出。";
+  const second = "2. 二分查找的时间复杂度是？\nA. O(1)\nB. O(n)\nC. O(log n)\n答案：C";
+  const generate = (referenceText: string) => generateBankFromMaterial({
+    title: "随测", subjectCategory: "专业课", sourceSummary: "", selectedChapters: [], referenceText,
+    referenceImages: [], questionCount: 10, types: ["single"], difficulty: "medium",
+    aiConfig: createEmptyStudyState().aiConfig, preferAi: false,
+  });
+  const one = await generate(first);
+  assert.deepEqual(one.pack.questions.map(q => q.answer), ["B"]);
+  assert.equal(one.pack.questions[0].analysis, "队列先进先出。");
+  const two = await generate(first + "\n" + second);
+  assert.deepEqual(two.pack.questions.map(q => q.answer), ["B", "C"]);
+  for (const answer of ["", "答案：F"]) {
+    const missing = await generate(second.replace("答案：C", answer));
+    const [q] = missing.pack.questions;
+    assert.equal(q.type, "short");
+    assert.match(q.stem, /C\. O\(log n\)/);
+    assert.match(q.answer, /自评/);
+    assert.match(missing.warnings.join(""), /自评/);
+  }
+});
+
+test("同步后各科合计等于目标总分，自动书单覆盖所有考试类别，旧简称书目不会再次导入", () => {
+  const university = { ...SEED_UNIVERSITIES[0], name: "合肥工业大学", shortName: "合工大" };
+  const stat = SEED_UNIVERSITIES.flatMap(u => u.majors).flatMap(m => m.stats)[0];
+  const major = targetMajor("085404", { referenceBooks: "408 统考大纲", stats: [{ ...stat, year: 2026, retestScore: 358 }] });
+  const { subjects, materials } = buildSyncedPlanForGoal({
+    university, major, currentStudyState: createEmptyStudyState(), safetyMargin: 15, regenerateTodayBlocks: false,
+  }).nextStudyState;
+  assert.equal(subjects.reduce((sum, s) => sum + s.targetScore, 0), 373);
+  assert.deepEqual(new Set(materials.map(m => m.subjectCategory)), new Set(["政治", "英语", "数学", "专业课"]));
+  const book = materials.find(m => m.title.includes("参考书目："))!;
+  assert.ok(book.title.startsWith(university.name));
+  assert.doesNotMatch(book.note, /指定书目/);
+  const old = { ...book, title: book.title.replace(university.name, university.shortName).replace("参考书目：", "指定参考书：") };
+  const imported = buildStudyMaterialsFromMajor({ ...getGoalMaterialParameters(university.name, major), existingMaterials: [old] });
+  assert.ok(!imported.some(m => m.title === book.title));
+});
+
+test("当日待办、模板和智能排程避开已过时段，次日不受影响，同章节只安排一次", () => {
+  const now = new Date(2026, 11, 4, 21, 18);
+  const notBefore = earliestStudyMinute(planningDate, now);
+  assert.equal(notBefore, 1280);
+  assert.equal(earliestStudyMinute("2026-12-05", now), 0);
+  const [subject] = syncSubjectsForMajor(targetMajor("085404"), []).subjects;
+  const title = subject.name + " · " + subject.topics[0].title;
+  const task = planningTask("today", { title, subjectId: subject.id, subjectCategory: subject.category });
+  const state = { tasks: [task], dailyBlocks: [] };
+  const scheduled = scheduleTaskInFirstSlot(state, task.id, planningDate, planId(), notBefore);
+  assert.equal(scheduled.kind, "created");
+  assert.equal(scheduled.block.startTime, "21:20");
+  const template = planningBlock("early", "08:00", "08:45");
+  assert.equal(replaceWithNearestBlocks([], planningDate, [template], notBefore).blocks[0].startTime, "21:20");
+  const request = planningRequest({ subjects: [subject], tasks: [task] });
+  const blocks = buildLocalDailySchedule(request).blocks;
+  assert.equal(blocks.filter(b => b.title === title).length, 1);
+  assert.equal(blocks.find(b => b.title === title)?.linkedTaskId, task.id);
+  assert.equal(buildLocalDailySchedule({ ...request, notBefore }).blocks[0].startTime, "21:20");
+  const late = buildLocalDailySchedule({ ...request, notBefore: 1430 });
+  assert.equal(late.blocks.length, 0);
+  assert.match(late.warning ?? "", /明天/);
+});
+
+test("换专业后智能排程不再推荐归档章节，保留手动任务和原时间块", () => {
+  const archived = syncSubjectsForMajor(targetMajor("085404"), []).subjects.find(s => s.category === "数学")!;
+  const subjects = syncSubjectsForMajor(targetMajor("125300"), []).subjects;
+  const title = archived.name + " · " + archived.topics[0].title;
+  const old = planningTask("old", { title });
+  const manual = planningTask("manual", { title: "整理初等数学笔记" });
+  const request = planningRequest({ subjects, archivedExamSubjects: [archived], tasks: [old, manual],
+    dailyBlocks: [planningBlock("earlier", "08:00", "08:45", { title })] });
+  const { blocks } = buildLocalDailySchedule(request);
+  assert.ok(blocks.some(b => b.linkedTaskId === manual.id));
+  assert.ok(!blocks.some(b => b.linkedTaskId === old.id));
+  assert.equal(request.dailyBlocks?.[0].title, title);
+});
+
+test("考试当天新建工作区默认下一届，周任务只安排在初试之前", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 11, 19, 9) });
+  const fresh = createEmptyStudyState();
+  assert.deepEqual(fresh.examTarget, defaultExamTarget(2028));
+  assert.equal(fresh.examMilestoneDate, fresh.examTarget.date);
+  const subjects = syncSubjectsForMajor(targetMajor("125300"), []).subjects;
+  const makeTasks = (date: string) => buildWeeklyTasks(buildPlanningContext({
+    subjects, tasks: [], examTarget: defaultExamTarget(2027),
+  }, date), [], planId());
+  const lastWeek = makeTasks("2026-12-17");
+  assert.ok(lastWeek.length > 0 && lastWeek.every(task => task.date < "2026-12-19"));
+  assert.deepEqual(makeTasks("2026-12-19"), []);
+  assert.deepEqual(makeTasks("2026-12-20"), []);
+});
+
+test("中文和新闻本专业分开推荐，历史分数标年份，院校画像不充当招录证据", async () => {
+  const state = createEmptyStudyState();
+  const profile = applyBackgroundProfileChange(state.userProfile, {
+    undergradSchool: "安徽师范大学", undergradTier: "public_first", undergradMajor: "汉语言文学",
+  });
+  assert.match(profile.targetMajorQuery, /^050100/);
+  assert.match(applyBackgroundProfileChange(profile, { undergradMajor: "新闻学" }).targetMajorQuery, /^055200/);
+  const { recommendations } = await generateSchoolRecommendations({ ...state, preferAi: false, profile });
+  assert.ok(recommendations.length > 1 && recommendations.every(item => item.majorCode === "050100"));
+  assert.equal(recommendations.find(item => item.schoolMatch === "home")?.tier, "reference");
+  const jiangsu = recommendations.find(item => item.universityName === "江苏大学")!;
+  assert.equal(jiangsu.publishedYear, 2026);
+  assert.equal(jiangsu.publishedLine, undefined);
+  assert.match(jiangsu.reasons.join(" "), /2025 年复试线 380 分/);
+  assert.equal(getLedgerDefaults({ code: "biz1", name: "业务课一", fullScore: 150 }, "mock").title, "业务课一 · 模考");
 });

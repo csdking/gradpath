@@ -1,5 +1,5 @@
 import { DEFAULT_SCHEDULE_PREFERENCES, isSchedulePreferences } from "../utils/studyPreferences";
-import { recommendScheduleIntensity } from "../utils/schedulePlanning";
+import { earliestStudyMinute, recommendScheduleIntensity } from "../utils/schedulePlanning";
 import {
   AlertTriangle,
   Bot,
@@ -40,8 +40,8 @@ interface AiScheduleModalProps {
 }
 
 const QUICK_NOTES = [
-  "下午 14:00-16:00 有专业课，其他时间重点排数学和英语",
-  "今天重点攻克 408/专业课薄弱章节与真题复盘",
+  "下午 14:00-16:00 有专业课，其他时间优先复习外语",
+  "今天重点复习专业课薄弱章节，复盘真题",
   "晚上参加模拟测试，白天轻量保持各科手感",
 ];
 
@@ -108,6 +108,7 @@ export function AiScheduleModal({
     activeRequest.current = token;
     const request: DailyScheduleRequest = {
       ...planningData,
+      notBefore: earliestStudyMinute(date),
       date, wakeTime, sleepTime, lunchBreakStart: lunchStart, lunchBreakEnd: lunchEnd,
       intensity, userNote, activeGoalInfo, applyMode,
     };
@@ -151,7 +152,7 @@ export function AiScheduleModal({
               <p className="text-xs text-slate-500">
                 {activeGoalInfo
                   ? `结合主目标「${activeGoalInfo}」权重与你的作息动态规划`
-                  : "结合你当前的科目章节进度与今日待办动态规划"}
+                  : "结合你当前的科目章节进度与当天待办动态规划"}
               </p>
             </div>
           </div>
@@ -305,7 +306,7 @@ export function AiScheduleModal({
 
             <div>
               <label className="text-xs font-semibold text-slate-700">
-                个性要求与占用时段（如课程时间、今日想重点突击的科目）
+                个性要求与占用时段（如课程时间、当天想重点突击的科目）
               </label>
               <textarea
                 rows={2}
@@ -346,7 +347,7 @@ export function AiScheduleModal({
                   ? "正在排程..."
                   : previewBlocks
                     ? "重新生成方案"
-                    : "生成今日排程方案"}
+                    : "生成当天排程方案"}
               </button>
             </div>
             </fieldset>

@@ -299,7 +299,7 @@ export type SkillRating = 1 | 2 | 3 | 4 | 5;
 
 export type RiskPreference = "aggressive" | "balanced" | "conservative";
 
-export type RecommendationTier = "reach" | "target" | "safety";
+export type RecommendationTier = "reach" | "target" | "safety" | "reference";
 
 export interface UserProfile {
   undergradSchool: string;
@@ -362,13 +362,17 @@ export interface SchoolRecommendation {
   examMajor: string;
   examSummary: string;
   referenceBooks?: string;
+  publishedLine?: number;
+  publishedYear?: number;
   estimatedScoreRange: string;
-  estimatedRetestScore: number;
+  estimatedRetestScore: number | null;
   matchScore: number;
   difficultyLabel: string;
   reasons: string[];
   risks: string[];
   specialBadges: string[];
+  schoolMatch?: "home" | "peer" | "higher" | "lower";
+  directorySource?: { label: string; url: string };
   inPreferredRegion: boolean;
   source: "offline" | "ai";
 }

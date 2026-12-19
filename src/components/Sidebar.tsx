@@ -152,13 +152,13 @@ export function Sidebar({
 
   return (
     <aside
-      className={`flex h-screen shrink-0 flex-col border-r border-slate-200/80 bg-white transition-[width] duration-200 ${
+      className={`study-nav flex h-dvh shrink-0 flex-col max-md:fixed max-md:z-50 motion-safe:transition-[width] duration-200 ${
         collapsed ? "w-[68px]" : "w-56"
       }`}
     >
       {/* 品牌标识（与顶栏 h-14 等高对齐） */}
       <div
-        className={`flex h-14 shrink-0 items-center border-b border-slate-100 ${
+        className={`flex h-14 shrink-0 items-center ${
           collapsed ? "justify-center px-2" : "gap-2.5 px-4"
         }`}
       >
@@ -171,10 +171,9 @@ export function Sidebar({
         {!collapsed && (
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
-              <span className="text-sm font-bold tracking-tight text-slate-900">研路</span>
-              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-600">v{appVersion}</span>
+              <span className="text-lg font-bold tracking-tight text-slate-900">研路</span>
+              <span className="text-sm font-semibold text-indigo-600">GradPath</span>
             </div>
-            <p className="truncate text-[11px] text-slate-400">GradPath 工作台</p>
           </div>
         )}
       </div>
@@ -184,7 +183,7 @@ export function Sidebar({
         {navGroups.map((group) => (
           <div key={group.title} className="space-y-0.5">
             {!collapsed ? (
-              <div className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+              <div className="px-2.5 pb-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase">
                 {group.title}
               </div>
             ) : (
@@ -197,6 +196,7 @@ export function Sidebar({
                 <button
                   key={item.id}
                   type="button"
+                  aria-current={active ? "page" : undefined}
                   onClick={() => onSelectTab(item.id)}
                   title={
                     collapsed
@@ -207,23 +207,23 @@ export function Sidebar({
                     collapsed ? "justify-center px-2 py-2.5" : "justify-between px-2.5 py-2"
                   } ${
                     active
-                      ? "bg-indigo-50 text-indigo-700"
-                      : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                      ? "nav-active"
+                      : "text-slate-600 hover:bg-indigo-50/70 hover:text-indigo-700"
                   }`}
                 >
                   <span className={`flex items-center ${collapsed ? "" : "min-w-0 gap-2.5"}`}>
                     <Icon
                       className={`h-4 w-4 shrink-0 ${
-                        active ? "text-indigo-600" : "text-slate-400"
+                        active ? "text-white" : "text-slate-500"
                       }`}
                     />
                     {!collapsed && <span className="truncate">{item.label}</span>}
                   </span>
 
-                  {!collapsed && item.badge !== undefined && (
+                  {!collapsed && item.badge !== undefined && item.badge > 0 && (
                     <span
                       className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none ${
-                        active ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"
+                        active ? "bg-white/20 text-white" : "bg-indigo-100/50 dark:bg-indigo-400/15 text-slate-600"
                       }`}
                     >
                       {item.badge}
@@ -233,7 +233,7 @@ export function Sidebar({
                   {collapsed && item.badge !== undefined && item.badge > 0 && (
                     <span
                       className={`absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full ${
-                        active ? "bg-indigo-600" : "bg-indigo-400"
+                        active ? "bg-white" : "bg-indigo-400"
                       }`}
                     />
                   )}
@@ -245,15 +245,17 @@ export function Sidebar({
 
       </nav>
 
-      <div className="border-t border-slate-100 p-2.5">
+      {!collapsed && <div className="nav-landscape" aria-hidden="true" />}
+      <div className="p-2.5">
         <div
           title={isTauri ? "SQLite 本地库已连接" : "浏览器预览存储已连接"}
-          className={`flex items-center rounded-lg bg-slate-50 text-[11px] text-slate-500 ${collapsed ? "mx-auto h-7 w-8 justify-center" : "justify-between px-2.5 py-1.5"}`}
+          className={`flex items-center rounded-xl text-[11px] text-slate-500 ${collapsed ? "mx-auto h-7 w-8 justify-center" : "justify-between px-2.5 py-1.5"}`}
         >
           <span className="flex items-center gap-1.5">
             <Database className="h-3.5 w-3.5 text-emerald-600" />
             {!collapsed && (isTauri ? "SQLite 本地库" : "浏览器预览存储")}
           </span>
+          {!collapsed && <span>v{appVersion}</span>}
           {!collapsed && <span className="h-2 w-2 rounded-full bg-emerald-500" />}
         </div>
       </div>

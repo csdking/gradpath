@@ -114,7 +114,7 @@ const LOCAL_FEATURE_RULES: LocalRule[] = [
   {
     keywords: ["复试", "调剂", "查分", "国家线", "导师", "自我介绍"],
     reply:
-      "在左侧栏点击「复试与调剂」，可以录入初试四科成绩自动对比 A/B 区参考国家线与目标校线，勾选复试资格审查清单、一键生成联系导师自荐信与英文自我介绍，还能直接筛选 B 区调剂备选高校。",
+      "在「复试与调剂」中，可以录入初试各科成绩自动对比 A/B 区参考国家线与目标校线，勾选复试资格审查清单、一键生成联系导师自荐信与英文自我介绍，还能直接筛选 B 区调剂备选高校。",
     actions: [{ kind: "tab", tab: "retest", label: "前往复试与调剂" }],
   },
   {
@@ -418,6 +418,7 @@ export function parseCopilotReply(text: string, secrets: string[], truncated = f
 }
 
 export async function runCopilotTurn(params: {
+  activeTab?: NavTab;
   userInput: string;
   history: Array<{ role: "user" | "assistant"; content: string }>;
   studyState: StudyState;
@@ -634,8 +635,10 @@ export async function runCopilotTurn(params: {
   for (const rule of LOCAL_FEATURE_RULES) {
     if (rule.keywords.some((kw) => lower.includes(kw))) {
       return {
-        reply: rule.reply,
-        actions: rule.actions,
+        reply: params.activeTab === "retest" && lower.includes("调剂")
+          ? "先在本页录入初试成绩，逐科核对总分和单科线。再到调剂选校区筛选备选院校，逐一核对专业代码、初试科目和调剂公告，记录开放时间。"
+          : rule.reply,
+        actions: rule.actions.filter(action => action.kind !== "tab" || action.tab !== params.activeTab),
         sourceBadge: "local_guide",
       };
     }

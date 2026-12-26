@@ -628,7 +628,7 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
       {confirmSubmit && (
         <ConfirmModal
           title={`还有 ${unanswered.length} 道题未答`}
-          description="交卷后无法继续作答，未答题按零分计算。取消后可点「下一道未答」定位漏题。"
+          description="交卷后无法继续作答，未答题按零分计算。取消后可点「跳至未答题」定位漏题。"
           confirmText="仍然交卷"
           danger={false}
           onCancel={() => setConfirmSubmit(false)}
@@ -712,6 +712,9 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
             ))}
           </div>
 
+          {session.questions.length < 10 && onRecordMockExamPaper && !session.bank.topicPracticeScope && (
+            <p className="mt-3 text-xs text-amber-800">本次仅练习 {session.questions.length} 道题，折算分仅供参考，不建议计入整卷模考台账。</p>
+          )}
           {/* 闭环快捷操作：批量导错题 + 记入台账 */}
           <div className="mt-4 flex flex-wrap items-center gap-2.5 border-t border-indigo-100 pt-3">
             {onBatchAddMistakes && wrongQuestions.length > 0 && (
@@ -811,7 +814,7 @@ function BankPracticeRunner({ session, now, subjects, mistakes, practiceRegion, 
             {unanswered.length > 0 && <button type="button"
               onClick={() => jumpNext((q) => !hasPracticeAnswer(session, q.id))}
               className="rounded-lg bg-indigo-50 px-2.5 py-1.5 font-semibold text-indigo-700">
-              下一道未答 · {unanswered.length}
+              跳至未答题（剩 {unanswered.length} 道）
             </button>}
             {flaggedCount > 0 && <button type="button"
               onClick={() => jumpNext((q) => Boolean(session.flaggedIds[q.id]))}

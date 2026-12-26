@@ -266,6 +266,7 @@ export function AiCopilotDrawer({
 
     try {
       const turn = await runCopilotTurn({
+        activeTab,
         userInput: rawText,
         history: nextHistory
           .filter((m) => m.id !== "welcome" && m.id !== userMsg.id && !m.localOnly)

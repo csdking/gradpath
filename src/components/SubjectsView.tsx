@@ -1,4 +1,4 @@
-import { displayExamCode, examSubjectLabel } from "../utils/examScheme";
+import { displayExamCode, examSubjectLabel, examSubjectName } from "../utils/examScheme";
 import { useCommandTarget, type CommandTarget } from "../hooks/useCommandTarget";
 import { ExamLedgerPanel } from "./ExamLedgerPanel";
 import type { LedgerDraft, LedgerRequest } from "../utils/examLedgerEditing";
@@ -469,10 +469,10 @@ export function SubjectsView({
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-mono text-xs font-bold text-white"
                         style={{ backgroundColor: sub.color }}
                       >
-                        {displayExamCode(sub.code) || "待核"}
+                        {examSubjectName(sub) !== sub.name ? sub.category : displayExamCode(sub.code) || "待核"}
                       </span>
                       <div>
-                        <div className="text-sm font-bold text-slate-900">{sub.name}</div>
+                        <div className="text-sm font-bold text-slate-900">{examSubjectName(sub)}</div>
                         <div className="mt-0.5 text-xs text-slate-500">
                           {sub.category} · 目标 {sub.targetScore}/{sub.fullScore} 分
                         </div>
@@ -513,10 +513,10 @@ export function SubjectsView({
                       className="flex h-12 w-12 items-center justify-center rounded-xl font-mono text-sm font-bold text-white"
                       style={{ backgroundColor: activeSubject.color }}
                     >
-                      {displayExamCode(activeSubject.code) || "待核"}
+                      {examSubjectName(activeSubject) !== activeSubject.name ? activeSubject.category : displayExamCode(activeSubject.code) || "待核"}
                     </div>
                     <div>
-                      <h2 className="text-lg font-bold text-slate-900">{activeSubject.name}</h2>
+                      <h2 className="text-lg font-bold text-slate-900">{examSubjectName(activeSubject)}</h2>
                       <p className="text-xs text-slate-500">
                         科目分类：{activeSubject.category} · 满分 {activeSubject.fullScore} 分 ·
                         个人目标 <strong className="text-indigo-700">{activeSubject.targetScore} 分</strong>

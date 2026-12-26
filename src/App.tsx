@@ -20,7 +20,6 @@ import { saveCredentialSetting, stripCredentials } from "./utils/credentialStore
 import { redactCredentialText } from "./utils/errorMessage";
 import {
   applyMilestoneEdit,
-  countMissingOfficialMilestones,
   officialMilestoneKey,
   syncExamMilestones,
 } from "./utils/examMilestones";
@@ -1466,7 +1465,7 @@ export function App() {
     });
   };
 
-  const handleLoadDemoData = (askConfirm: boolean) => {
+  const handleLoadDemoData = () => {
     if (!workspaceReady.current || workspaceReplacing.current) return;
     const run = () => {
       void replaceWorkspace(() => createDemoWorkspaceData(studyRef.current), "dashboard",
@@ -1474,14 +1473,10 @@ export function App() {
         .then((replaced) => { if (replaced) closeSettings(); })
         .catch((error) => showToast(errorMessage("加载示范数据失败", error)));
     };
-    if (!askConfirm) {
-      run();
-      return;
-    }
     setConfirmState({
-      title: "加载 408 完整示范体验数据",
+      title: "加载计算机 408 示范档案",
       description:
-        "该操作将加载一套虚拟的计算机 408 备考示例（含模拟成绩、科目与日程），用于体验完整功能；会覆盖您当前的工作台记录。",
+        "示范档案包含模拟成绩、考试科目和日程。加载会覆盖当前工作台和未保存的建档内容，请先备份已有资料。体验后可在设置中清空个人数据，重新建档。",
       confirmText: "确认加载示范数据",
       danger: true,
       onConfirm: () => {
@@ -1492,9 +1487,6 @@ export function App() {
   };
 
   const aiReady = isAiReady(studyState.aiConfig);
-  const guideIncomplete = !studyState.activeGoal || !studyState.subjects.length
-    || countMissingOfficialMilestones(studyState.milestones) > 0
-    || !studyState.materials.length || !studyState.questionBanks.length || !studyState.tasks.length;
   const settingsRoute = getDefaultSettingsTab({
     syncPending: hasRemoteSyncUpdate,
     syncError: studyState.syncConfig.mode !== "off" && syncCheckFailed,
@@ -1617,7 +1609,6 @@ export function App() {
           }
           activeGoalSummary={activeGoalSummary}
           aiEnabled={aiReady}
-          guideIncomplete={guideIncomplete}
           settingsNotice={settingsRoute.notice}
           onOpenSettings={() => openSettings(settingsRoute.tab)}
           copilotOpen={copilotOpen}
@@ -1763,7 +1754,7 @@ export function App() {
             onApplySingleRecommendation={handleApplySingleRecommendation}
             onOpenAiConfig={() => openSettings("ai")}
             onSkipOnboarding={() => setActiveTab("dashboard")}
-            onLoadDemoData={() => handleLoadDemoData(false)}
+            onLoadDemoData={handleLoadDemoData}
             replacingWorkspace={replacingWorkspace}
             planBusy={planBusy}
             canUseWorkspace={isCurrentWorkspace}
@@ -1832,7 +1823,7 @@ export function App() {
               planBusy={planBusy || replacingWorkspace}
               onMergeSeedUniversities={() => reportWrite(handleMergeSeedUniversities())}
               onOpenDirectory={() => setActiveTab("directory")}
-              onLoadDemo={() => handleLoadDemoData(true)}
+              onLoadDemo={handleLoadDemoData}
             />
           )
         ) : activeTab === "directory" ? (
@@ -2343,7 +2334,7 @@ export function App() {
               onClearRemoteUpdateFlag: () => setHasRemoteSyncUpdate(false),
               onDownloadFile: handleDownloadBackupFile,
               onImportText: handleImportBackupText,
-              onRequestLoadDemo: () => handleLoadDemoData(true),
+              onRequestLoadDemo: handleLoadDemoData,
               onRequestReset: handleRequestResetSeed,
               confirmationOpen: Boolean(confirmState),
               replacingWorkspace: replacingWorkspace,

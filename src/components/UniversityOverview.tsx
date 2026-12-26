@@ -1,3 +1,4 @@
+import { admissionSummary } from "../utils/universityComparison";
 import {
   ArrowRight,
   BarChart3,
@@ -374,7 +375,7 @@ export function UniversityOverview({
 
                   {/* 层次标签 */}
                   <div className="mt-3.5 flex flex-wrap gap-1.5">
-                    {u.tags.map((tag) => (
+                    {u.tags.filter(tag => tag !== "双非强势" || !u.tags.includes("双一流")).map((tag) => (
                       <span
                         key={tag}
                         className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700"
@@ -406,7 +407,7 @@ export function UniversityOverview({
                   {highlight ? (
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                       <span className="rounded-md bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700">
-                        {highlight.stat.year} 报录比 {highlight.stat.applyAdmitRatio || "—"}
+                        {highlight.stat.year} {admissionSummary(highlight.stat)}
                       </span>
                       {highlight.stat.retestScore && (
                         <span className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">

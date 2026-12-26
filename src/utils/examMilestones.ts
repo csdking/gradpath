@@ -23,6 +23,12 @@ export function calcDaysUntilExam(dateStr: string, now = new Date()): number | n
   return (target.getTime() - today.getTime()) / 86_400_000;
 }
 
+export function milestoneCountdown(days: number | null) {
+  if (days === null) return "日期无效";
+  if (days === 0) return "今天";
+  return days > 0 ? `还有 ${days} 天` : `已过 ${Math.abs(days)} 天`;
+}
+
 export function examCohortFromDate(value: string): number | undefined {
   const date = parseLocalExamDate(value);
   return date ? date.getFullYear() + 1 : undefined;

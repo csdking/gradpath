@@ -1019,12 +1019,23 @@ export function getUndergradMajorsByUniversity(
   return out;
 }
 
+// 本科与研究生代码体系不同。只提供参考方向，不据此推断本校开设情况。
+export const UNDERGRAD_DIRECTIONS = new Map([
+  ["电子科学与技术", "080900"],
+  ["广播电视工程", "081000"],
+  ["应用物理学", "070200"],
+  ["物理学", "070200"],
+  ["信息与计算科学", "070100"],
+  ["数学与应用数学", "070100"],
+]);
+
 function buildOfficialUndergradOption(
   item: OfficialUndergradMajorItem,
   source: "live" | "official_offline",
   exactMatch?: SchoolUndergradMajorOption,
 ): SchoolUndergradMajorOption {
-  if (exactMatch) {
+  const direction = UNDERGRAD_DIRECTIONS.get(item.name);
+  if (exactMatch && (!direction || exactMatch.majorCode === direction)) {
     return {
       ...exactMatch,
       disciplineName: item.disciplineName || exactMatch.disciplineName,
@@ -1043,10 +1054,9 @@ function buildOfficialUndergradOption(
     };
   }
 
-  const dirHit = findMajorDirectoryEntry(item.name);
-  const knowledge = matchMajorKnowledge(item.name);
-  const resolvedCode = dirHit?.code ?? knowledge.code;
-  const resolvedPostgrad = dirHit?.name ?? knowledge.name;
+  const dirHit = direction ? findMajorDirectoryEntry(direction) : null;
+  const resolvedCode = dirHit?.code ?? "";
+  const resolvedPostgrad = dirHit?.name ?? "";
 
   return {
     name: item.name,

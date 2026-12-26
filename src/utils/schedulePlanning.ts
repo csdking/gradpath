@@ -1,3 +1,4 @@
+import { examSubjectName } from "./examScheme";
 import {
   blockMinutes, blockRange, buffered, earliestStudyMinute, dateNumber, DAY_MS, DAY_WINDOW, findTimeSlot, MEALS, minutesToTime,
   overlaps, shiftPlanningDate, taskMinutes, timeToMinutes,
@@ -164,7 +165,10 @@ export function buildPlanningContext(data: PlanningData, date: string) {
       focusMinutes: subjects.filter((item) => item.category === subject.category).length === 1
         ? focusMinutesBySubject[subject.category] ?? 0 : null };
   });
-  const weakSubjects = bySubject.filter((entry) => entry.weakness > 0).sort((a, b) => b.weakness - a.weakness);
+  const weakSubjects = bySubject.filter(entry => entry.weakness > 0 && (
+    entry.mastered + entry.inProgress > 0 || entry.dueMistakes > 0 || (entry.scoreGap ?? 0) > 0 ||
+    (entry.accuracy !== null && entry.accuracy < 1)
+  )).sort((a, b) => b.weakness - a.weakness);
   const overdueTasks = tasks.filter((task) => !task.completed && dateNumber(task.date) !== null && task.date < date)
     .sort(compareTaskPriority);
   return {
@@ -251,7 +255,7 @@ export const DAILY_TEMPLATES: { id: DailyTemplate; label: string; desc: string }
 ];
 
 export function subjectStudyTitle(entry: PlanningContext["bySubject"][number]) {
-  return entry.subject.name + " · " + (entry.nextTopic?.title ?? (entry.maintain ? "保温巩固" : "梳理考试章节"));
+  return examSubjectName(entry.subject) + " · " + (entry.nextTopic?.title ?? (entry.maintain ? "保温巩固" : "梳理考试章节"));
 }
 
 export function preferredSubjectWindow(subject: SubjectItem): WindowPreference {
@@ -275,8 +279,8 @@ export function buildDailyTemplate(context: PlanningContext, template: DailyTemp
     });
 }
 
-export function replaceWithNearestBlocks(existing: DailyTimeBlock[], date: string, candidates: DailyTimeBlock[], notBefore = earliestStudyMinute(date)) {
-  const retained = retainedScheduleBlocks(existing, date, "replace_uncompleted");
+export function replaceWithNearestBlocks(existing: DailyTimeBlock[], date: string, candidates: DailyTimeBlock[], notBefore = earliestStudyMinute(date), mode: ScheduleApplyMode = "replace_uncompleted") {
+  const retained = retainedScheduleBlocks(existing, date, mode);
   const completed = retained.filter((block) => block.date === date);
   const occupied = [...MEALS, ...completed.map(blockRange)].map((range) => buffered(range));
   const accepted: DailyTimeBlock[] = [];
@@ -304,7 +308,7 @@ export function copyPreviousSchedule(blocks: DailyTimeBlock[], date: string, id:
   return replaceWithNearestBlocks(blocks, date, copies);
 }
 
-export function buildWeeklyTasks(context: PlanningContext, tasks: ScheduleTask[], id: BlockId): ScheduleTask[] {
+export function buildWeeklyTasks(context: PlanningContext, tasks: ScheduleTask[], id: BlockId, notBefore = earliestStudyMinute(context.date)): ScheduleTask[] {
   if (context.daysLeft === 0) return [];
   const loads = context.days.slice(0, Math.min(7, context.daysLeft ?? 7)).map((day) => ({
     date: day.date,
@@ -321,17 +325,22 @@ export function buildWeeklyTasks(context: PlanningContext, tasks: ScheduleTask[]
     if (keys.has(key) || existing.some((item) => !item.subjectId && item.subjectCategory === task.subjectCategory &&
         item.title.trim() === task.title)) return;
     keys.add(key);
-    const day = [...loads].sort((a, b) => a.minutes - b.minutes || a.date.localeCompare(b.date))[0];
+    const day = loads.filter(item => item.date !== context.date || notBefore + task.estimatedMinutes <= DAY_WINDOW.end)
+      .sort((a, b) => a.minutes - b.minutes || a.date.localeCompare(b.date))[0];
+    if (!day) return;
     day.minutes += task.estimatedMinutes + 10;
     result.push({ ...task, id: id(), date: day.date, completed: false });
   };
-  for (const entry of context.bySubject) {
+  const orderedSubjects = context.stage === "基础"
+    ? [...context.bySubject].sort((a, b) => Number(a.subject.category === "政治") - Number(b.subject.category === "政治"))
+    : context.bySubject;
+  for (const entry of orderedSubjects) {
     add({ title: subjectStudyTitle(entry), subjectId: entry.subject.id, subjectCategory: entry.subject.category,
       estimatedMinutes: entry.subject.fullScore >= 150 ? 65 : 45,
       priority: entry.maintain ? "low" : "medium", note: entry.nextTopic?.note || context.stage + "阶段复习" });
   }
   for (const entry of context.weakSubjects.slice(0, 2)) {
-    add({ title: entry.subject.name + " · 薄弱项强化", subjectId: entry.subject.id, subjectCategory: entry.subject.category,
+    add({ title: examSubjectName(entry.subject) + " · 薄弱项强化", subjectId: entry.subject.id, subjectCategory: entry.subject.category,
       estimatedMinutes: 45, priority: "high", note: entry.scoreGap !== null && entry.scoreGap > 0
         ? "最近折算分距目标 " + entry.scoreGap + " 分" : entry.nextTopic?.title ?? "回顾未掌握考点" });
   }

@@ -40,6 +40,9 @@ import { BankGeneratePanel } from "./questionBank/BankGeneratePanel";
 import { BankSyncPanel, useBankPackExport } from "./questionBank/BankSyncPanel";
 import { BankActionModals, type MockSetup, type PdfSetup } from "./questionBank/BankActionModals";
 import { getRecommendedMockMinutes, ORIGIN_META } from "./questionBank/bankPresentation";
+import { createSeedQuestionBanks } from "../db/questionBankSeed";
+import { generateId } from "../db/storage";
+
 export type { BankSubTab } from "./questionBank/bankTypes";
 
 export function QuestionBankView({
@@ -299,6 +302,21 @@ export function QuestionBankView({
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
               <p className="text-sm font-semibold text-slate-700">{questionBanks.length ? "没有匹配的题库" : "还没有题库"}</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {!questionBanks.length && (
+                  <button type="button" className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 font-semibold text-indigo-700"
+                    onClick={() => {
+                      const sample = createSeedQuestionBanks().find(pack => pack.subjectCategory === "英语")!;
+                      const pack: QuestionBankPack = {
+                        ...sample, id: generateId("sample"), title: "英语 · 5 道体验样题",
+                        description: "练习作答、交卷和错题复盘。可随时删除此题库。",
+                        questions: sample.questions.slice(0, 5).map(question => ({ ...question, id: generateId("sample-q") })),
+                      };
+                      resetFilters();
+                      onChangeQuestionBanks(current => current.length ? current : [pack], "已加入 5 道英语样题，点击题库开始练习");
+                    }}>
+                    加载 5 道体验样题
+                  </button>
+                )}
                 {hasFilter && <button type="button" onClick={resetFilters} className="rounded-xl border border-slate-200 px-3 py-2">显示全部题库</button>}
                 <button type="button" onClick={() => openStudio("generate")} className="rounded-xl bg-indigo-600 px-3 py-2 text-white">从资料制题</button>
                 <button type="button" onClick={() => setSubTab("sync")} className="rounded-xl border border-slate-200 px-3 py-2">导入题库</button>

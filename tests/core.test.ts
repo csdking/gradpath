@@ -30,7 +30,7 @@ import { searchAdjustmentCandidates, verifyAdjustmentMajor } from "../src/utils/
 import { getBuildAppVersion } from "../src/utils/appUpdateSettings";
 import { applyManualProfileChange } from "../src/utils/profileOptions";
 import { resolveUniversityLogoCandidates, normalizeUniversityLogoUrl } from "../src/db/universityLogos";
-import { calcDaysUntilExam } from "../src/utils/examMilestones";
+import { calcDaysUntilExam, milestoneCountdown } from "../src/utils/examMilestones";
 import { compressImageToDataUrl } from "../src/utils/imageCompression";
 import { compressMaterialImage } from "../src/utils/materialExtractor";
 import { CHAT_STORAGE_KEY, loadWorkspaceAndClearDrafts } from "../src/utils/workspaceReplacement";
@@ -42,7 +42,7 @@ import { nativeSaveFile } from "../src/utils/nativeSaveFile";
 import { renameSubjectTopic } from "../src/utils/subjectTopics";
 import { filterCommandItems, searchCommandPaletteDirectory } from "../src/utils/commandPaletteDirectory";
 import { admissionProjects, admissionRows, assessProject, projectStats, schoolProjects, selectProject, unifiedRatio } from "../src/db/admissionHistory";
-import { admissionRatio, sameProgram, supplementProgram, selectUniversityComparisonMajor } from "../src/utils/universityComparison";
+import { admissionSummary, admissionRatio, sameProgram, supplementProgram, selectUniversityComparisonMajor } from "../src/utils/universityComparison";
 import { requestHttpStream, requestHttpText } from "../src/utils/runtimeHttp";
 import { createCredentialStore, getCredentials, saveCredentialSetting, useCredentialsForRedaction, restoreLocalCredentials, stripCredentials } from "../src/utils/credentialStore";
 import { acquireTargetUniversityInfo, applyDailySchedulePreview, buildLocalDailySchedule, callAiJson, dailyScheduleConstraints, generateDailySchedule, streamChatCompletion, testAiConnection, type DailyScheduleRequest } from "../src/utils/aiClient";
@@ -141,7 +141,7 @@ import {
 } from "../src/utils/schoolMajorLiveSync";
 import { applyBackgroundProfileChange, buildUniversityFromRecommendation, deriveStep2FromProfile, generateSchoolRecommendations, resetProfileGoalToAutomatic } from "../src/utils/schoolRecommender";
 
-import { buildMajorExamScheme, examSubjectKey, EXAM_FULL_SCORE_OPTIONS, inferMajorFullScore, resolveBankExam, resolveRetestExamScheme, splitExamSubject } from "../src/utils/examScheme";
+import { buildMajorExamScheme, examSubjectName, examSubjectKey, EXAM_FULL_SCORE_OPTIONS, inferMajorFullScore, resolveBankExam, resolveRetestExamScheme, splitExamSubject } from "../src/utils/examScheme";
 import { applyMilestoneEdit, buildOfficialMilestones, countMissingOfficialMilestones, cycleExamTarget, defaultExamTarget, editExamTargetDate, editExamTargetLabel, examCohortFromDate, officialMilestoneKey, recentExamTargets, syncExamMilestones } from "../src/utils/examMilestones";
 import { classifyMaterialLocation, recommendedMaterialSource } from "../src/utils/materialLocation";
 import { buildExamSearchQuery, executeResourceSearch, resolveSearchSchool, summarizeSearchResultsWithAi } from "../src/utils/resourceSearch";
@@ -3015,7 +3015,7 @@ test("命令搜索支持旧名称、全角字符和多关键词，优先匹配�
 
 test("命令面板使用全国学校与标准专业代码，支持别名、数字前缀及每组截断", () => {
   assert.equal(CHINA_UNIVERSITY_CATALOG.length, 573);
-  assert.equal(FLAT_MAJOR_DIRECTORY.length, 833);
+  assert.equal(FLAT_MAJOR_DIRECTORY.length, 834);
   assert.deepEqual(searchCommandPaletteDirectory("大"), { schools: [], majors: [] });
   assert.deepEqual(searchCommandPaletteDirectory("  "), { schools: [], majors: [] });
   assert.ok(searchCommandPaletteDirectory("pku").schools.some((school) => school.name === "北京大学"));
@@ -4931,4 +4931,85 @@ test("中文和新闻本专业分开推荐，历史分数标年份，院校画�
   assert.equal(jiangsu.publishedLine, undefined);
   assert.match(jiangsu.reasons.join(" "), /2025 年复试线 380 分/);
   assert.equal(getLedgerDefaults({ code: "biz1", name: "业务课一", fullScore: 150 }, "mock").title, "业务课一 · 模考");
+});
+
+test("本科快选与目标方向一致，学校名和未识别输入不生成虚构考纲", () => {
+  const profile = createEmptyStudyState().userProfile;
+  const directions = [["电子科学与技术", "080900"], ["广播电视工程", "081000"],
+    ["应用物理学", "070200"], ["信息与计算科学", "070100"]];
+  const catalog = mergeSchoolUndergradMajors("南京邮电大学", {
+    offlineMajors: directions.map(([name]) => ({ name, disciplineName: "", categoryName: "", categoryCode: "", isFeatured: false })),
+  });
+  for (const [name, code] of directions) {
+    assert.equal(catalog.find(item => item.name === name)?.majorCode, code);
+    const auto = applyBackgroundProfileChange(profile, { undergradMajor: name });
+    assert.equal(auto.targetMajorQuery.slice(0, 6), code);
+    assert.equal(auto.degreePreference, "academic");
+  }
+  const valid = applyBackgroundProfileChange(profile, { undergradMajor: "软件工程" });
+  for (const undergradMajor of ["南京邮电大学", "南京软件学院", "随意填写", "计算机测试abc", ""]) {
+    const invalid = applyBackgroundProfileChange(valid, { undergradMajor });
+    assert.equal(invalid.targetMajorQuery, "");
+    if (undergradMajor) assert.deepEqual(deriveStep2FromProfile(invalid).suggestedGroups, []);
+    assert.equal(applyBackgroundProfileChange(invalid, { undergradMajor: "软件工程" }).targetMajorQuery, valid.targetMajorQuery);
+  }
+});
+
+test("多代码科目保留旧成绩标识，GitHub 首词无结果时再查第二门", async t => {
+  const subject = "811 数据结构 / 812 操作系统";
+  const paper = { ...splitExamSubject(subject, "biz2"), category: "专业课" as const, fullScore: 150 };
+  assert.equal(examSubjectName(paper), subject);
+  assert.equal(examSubjectKey(paper), "811:数据结构/812操作系统");
+  const params = { subject, category: "past_paper", yearRange: "all", onlyTrusted: false, preferPdf: false } as const;
+  assert.equal(buildExamSearchQuery({ ...params, subject: "811数据结构或812操作系统" }, "github"), "数据结构 考研");
+  assert.equal(buildExamSearchQuery({ ...params, subject: "408 计算机" }, "github"), "408 计算机 考研 真题");
+  const queries: string[] = [];
+  withGlobals(t, {
+    window: { __TAURI_INTERNALS__: {} },
+    __gradpathTestSqlite: { invoke: async (_command: string, args: { req: { url: string } }) => {
+      queries.push(new URL(args.req.url).searchParams.get("q")!);
+      return { ok: true, status: 200, body: JSON.stringify({ items: [] }) };
+    } },
+  });
+  await executeResourceSearch({ ...createEmptyStudyState().searchConfig, provider: "github", apiKey: "" }, params);
+  assert.deepEqual(queries, ["数据结构 考研", "操作系统 考研"]);
+});
+
+test("零进度不推断弱项，基础期周计划优先安排非政治科目，深夜改排保留明天原计划", () => {
+  const subjects = syncSubjectsForMajor(targetMajor("085404"), []).subjects;
+  const ctx = buildPlanningContext({ subjects, tasks: [], examTarget: { date: "2027-12-18", label: "初试" } }, planningDate);
+  assert.deepEqual(ctx.weakSubjects, []);
+  const tasks = buildWeeklyTasks(ctx, [], planId(), 0);
+  const late = buildWeeklyTasks(ctx, [], planId(), 1430);
+  assert.equal(late.length, tasks.length);
+  assert.ok(late.every(task => task.date > planningDate));
+  assert.deepEqual(buildWeeklyTasks({ ...ctx, daysLeft: 1 }, [], planId(), 1430), []);
+  assert.notEqual(tasks[0].subjectCategory, "政治");
+  assert.ok(tasks.some(item => item.subjectCategory === "政治"));
+  const candidates = buildDailyTemplate(ctx, "balanced", planId());
+  assert.equal(replaceWithNearestBlocks([], planningDate, candidates, 1430).added, 0);
+  const existing = planningBlock("saved", "08:00", "09:00");
+  const result = replaceWithNearestBlocks([existing], planningDate, candidates, 0, "append");
+  assert.ok(result.added > 0);
+  assert.ok(result.blocks.includes(existing));
+  assertNonOverlapping(result.blocks);
+  assert.equal(milestoneCountdown(0), "今天");
+});
+
+test("志愿池展示原表录取人数，不用总录取人数折算统考报录比", () => {
+  const stat = { applicants: 1496, admitted: null, applyAdmitRatio: "", notes: "校方公示 · 录取人数243人 · 参考" };
+  assert.equal(admissionSummary(stat), "报 1496 / 录 243");
+  assert.equal(admissionSummary({ ...stat, admitted: 160 }), "报 1496 / 统考录 160");
+  assert.equal(admissionSummary({ ...stat, applyAdmitRatio: "9.4:1" }), "报录比 9.4:1");
+});
+
+test("副驾在复试页就地解释调剂流程，其他页面仍提供跳转", async () => {
+  const state = createEmptyStudyState();
+  const params = { userInput: "如何制定调剂预案？", history: [], studyState: state,
+    aiConfig: state.aiConfig, searchConfig: state.searchConfig };
+  const here = await runCopilotTurn({ ...params, activeTab: "retest" });
+  assert.match(here.reply, /调剂公告/);
+  assert.deepEqual(here.actions, []);
+  const other = await runCopilotTurn({ ...params, activeTab: "schedule" });
+  assert.ok(other.actions.some(a => a.kind === "tab" && a.tab === "retest"));
 });

@@ -1,3 +1,4 @@
+import { examSubjectName } from "./examScheme";
 import type { StudyState } from "../types/study";
 import type { University } from "../types/university";
 import { buildExamScoreTrend, type ExamScoreRecord } from "./examScoreLedger";
@@ -100,7 +101,7 @@ export function buildWeeklyReport(data: ReportData, examScores: ExamScoreRecord[
     const score = examRecords.filter((row) => row.subjectId === subject.id).sort((a, b) =>
       b.date.localeCompare(a.date) || (b.localMock?.recordedAt ?? b.pastPaper?.recordedAt ?? "")
         .localeCompare(a.localMock?.recordedAt ?? a.pastPaper?.recordedAt ?? ""))[0];
-    return score ? [{ subjectName: subject.name, score: score.score, fullScore: score.fullScore,
+    return score ? [{ subjectName: examSubjectName(subject), score: score.score, fullScore: score.fullScore,
       scaled: score.fullScore > 0 && subject.fullScore > 0 ? Math.round(score.score / score.fullScore * subject.fullScore) : score.score,
       scaledFull: subject.fullScore, date: recordedDay(score.date) }] : [];
   });
@@ -110,18 +111,18 @@ export function buildWeeklyReport(data: ReportData, examScores: ExamScoreRecord[
   const priorities = redTopics.map(({ subject, topic, practiced, unmastered }) => {
     const action = unmastered ? `先复盘 ${Math.min(3, unmastered)} 张未攻克错题卡，再做 15 分钟定向补漏小卷`
       : "做一份 15 分钟定向补漏小卷，交卷后逐题订正";
-    return `${subject.name} · ${topic.title}：${action}。已练 ${practiced} 题。`;
+    return `${examSubjectName(subject)} · ${topic.title}：${action}。已练 ${practiced} 题。`;
   });
   const weak = [...missed.entries()].filter(([, row]) => row.correct / row.total < .8)
     .sort(([, a], [, b]) => a.correct / a.total - b.correct / b.total || b.total - a.total);
   for (const [name, row] of weak) {
-    if (redTopics.some(({ subject }) => subject.name === name)) continue;
+    if (redTopics.some(({ subject }) => examSubjectName(subject) === name)) continue;
     priorities.push(`${name}：用 20 分钟二刷本周曾错题（本周 ${row.correct}/${row.total} 答对），写下每道题的错因。`);
   }
   const weakScores = actualScores.filter((row) => row.fullScore > 0 && row.score / row.fullScore < .8)
     .sort((a, b) => a.score / a.fullScore - b.score / b.fullScore);
   for (const row of weakScores) {
-    if (redTopics.some(({ subject }) => subject.name === row.subjectName) || weak.some(([name]) => name === row.subjectName)) continue;
+    if (redTopics.some(({ subject }) => examSubjectName(subject) === row.subjectName) || weak.some(([name]) => name === row.subjectName)) continue;
     priorities.push(`${row.subjectName}：复盘最近一套模考（${row.score}/${row.fullScore}），挑两个失分知识点各重做一题。`);
   }
   if (!latest) priorities.push("录入一场已完成的模考及单科满分，建立复试线对比基线。");

@@ -5,6 +5,14 @@ export function admissionRatio(applicants?: number | null, admitted?: number | n
     ? `${(applicants / admitted).toFixed(1)}:1` : "";
 }
 
+export function admissionSummary(stat: Pick<AdmissionStat, "applyAdmitRatio" | "applicants" | "admitted" | "notes">) {
+  if (stat.applyAdmitRatio) return "报录比 " + stat.applyAdmitRatio;
+  // 历史导入的原表总录取人数只存于来源备注，不能当作统考名额计算报录比。
+  const total = stat.notes.match(/(?:^| · )录取人数(\d+)人(?: · |$)/)?.[1];
+  const admitted = stat.admitted != null ? "统考录 " + stat.admitted : total ? "录 " + total : "";
+  return [stat.applicants != null ? "报 " + stat.applicants : "", admitted].filter(Boolean).join(" / ") || "暂无报录数据";
+}
+
 export function selectUniversityComparisonMajor(university: University, majorId?: string) {
   const major = university.majors.find((item) => item.id === majorId) ??
     university.majors[0] ?? null;

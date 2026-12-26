@@ -144,18 +144,24 @@ export function DailyPlannerPanel({
     });
   };
 
-  const handleApplyTemplate = (template: DailyTemplate) => {
+  const [deferred, setDeferred] = useState<{ today: string; template: DailyTemplate } | null>(null);
+  const handleApplyTemplate = (template: DailyTemplate, tomorrow = false) => {
+    const date = tomorrow ? shiftPlanningDate(today, 1) : selectedDate;
+    if (tomorrow) setSelectedDate(date);
     const prefix = generateId("blk");
     onUpdatePlanning((state) => {
       let nextId = 0;
-      const context = buildPlanningContext(state, selectedDate);
+      const context = buildPlanningContext(state, date);
       const candidates = buildDailyTemplate(context, template, () => `${prefix}-${++nextId}`);
-      const result = replaceWithNearestBlocks(state.dailyBlocks, selectedDate, candidates);
+      const result = replaceWithNearestBlocks(state.dailyBlocks, date, candidates, undefined, tomorrow ? "append" : "replace_uncompleted");
+      setDeferred(date === today && candidates.length && !result.added ? { today, template } : null);
+      if (!result.added) {
+        return { state, message: candidates.length ? "剩余时间不足，未调整现有日程" : "请先设置考试科目，再套用模板" };
+      }
       const label = DAILY_TEMPLATES.find((item) => item.id === template)?.label;
       return {
         state: updateScheduleBlocks(state, result.blocks),
-        message: candidates.length ? `「${label}」已安排 ${result.added} 个时段${result.skipped ? `，空档不足跳过 ${result.skipped} 个` : ""}`
-          : "请先设置考试科目，再套用模板",
+        message: `「${label}」已安排 ${result.added} 个时段${result.skipped ? `，空档不足跳过 ${result.skipped} 个` : ""}`,
       };
     });
   };
@@ -269,6 +275,15 @@ export function DailyPlannerPanel({
 
       </div>
 
+      {deferred?.today === today && selectedDate === today && (
+        <div role="status" className="mt-3 flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          今日剩余时间不足，已保留原日程。明天只填补空档。
+          <button type="button" className="font-semibold underline" onClick={() => handleApplyTemplate(deferred.template, true)}>
+            改排明天（{shiftPlanningDate(today, 1)}）
+          </button>
+          <button type="button" onClick={() => setDeferred(null)}>取消</button>
+        </div>
+      )}
       {/* 时间冲突警告 */}
       {conflictIds.size > 0 && (
         <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-xs text-amber-800">

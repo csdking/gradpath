@@ -1,5 +1,6 @@
 import { admissionFacts, assessProject, findProject, projectStats, schoolProjects, selectProject } from "../db/admissionHistory";
 import {
+  COMMON_UNDERGRAD_MAJORS,
   REGION_GROUPS,
   UNDERGRAD_TIER_OPTIONS,
   ENGLISH_LEVEL_OPTIONS,
@@ -15,17 +16,18 @@ import {
   CHINA_UNIVERSITY_CATALOG,
   findExactCatalogUniversity,
   inferTierFromCatalog,
-  matchMajorRule,
   type CatalogUniversityEntry,
 } from "../db/chinaUniversityCatalog";
 import { findMajorDirectoryEntry } from "../db/majorDirectory";
 import { matchMajorKnowledge } from "../db/majorKnowledgeBase";
 import {
+  UNDERGRAD_DIRECTIONS,
   findSchoolMajorRecord,
   findUniversitiesOfferingMajor,
   findSchoolsByMajorCode,
   withPublishedProject,
 } from "../db/universityMajorDb";
+import { getLoadedOfflineCatalog } from "./schoolMajorLiveSync";
 import { generateId } from "../db/storage";
 import { getTodayStr } from "../db/studySeed";
 import type {
@@ -475,16 +477,16 @@ export function buildUniversityFromRecommendation(rec: SchoolRecommendation): Un
     officialUrl: rec.officialUrl,
     admissionGuideUrl: rec.admissionGuideUrl,
     policy: {
-      retestRatio: "一般 1:1.2 ~ 1:1.5（以学院复试细则为准）",
-      scoreWeight: "常见 初试 60%~70% + 复试 30%~40%",
+      retestRatio: "通用参考 · 一般 1:1.2 ~ 1:1.5（以学院复试细则为准）",
+      scoreWeight: "通用参考 · 常见 初试 60%~70% + 复试 30%~40%",
       tuitionPolicy: major.tuition,
-      scholarshipPolicy: "含国家助学金及分等级学业奖学金",
-      dormitoryPolicy: "全日制校本部通常提供宿舍；专硕及异地联合培养请以当年简章为准",
+      scholarshipPolicy: "通用参考 · 请核对学校奖助学金细则",
+      dormitoryPolicy: "通用参考 · 全日制校本部通常提供宿舍；专硕及异地联合培养请以当年简章为准",
       transferPolicy: rec.specialBadges.includes("保护一志愿")
         ? "往年一志愿保护相对友好（仍以当年目录为准）"
         : "是否接受或开放校内外调剂请核对当年研招网公告",
       crossMajorPolicy: "跨专业报考请核对学院是否需同等学力或跨考加试",
-      englishRequirement: "复试含英文自我介绍与专业外语问答，四六级通过有助于导师印象",
+      englishRequirement: "通用参考 · 复试可能含英文自我介绍与专业外语问答，四六级通过有助于导师印象",
       specialNotes: `由「我的信息 · 智能择校」自动导入（梯队：${RECOMMENDATION_TIER_META[rec.tier].label}${rec.tier === "reference" ? "" : `，匹配度 ${rec.matchScore} 分`}）`,
     },
     majors: [major],
@@ -1997,8 +1999,14 @@ export function deriveStep2FromProfile(
   const majorText = profile.undergradMajor.trim();
   const lowerMajor = majorText.toLowerCase();
 
+  const direction = UNDERGRAD_DIRECTIONS.get(majorText);
   const matchedTrack = (() => {
-    if (lowerMajor.length === 0) return null;
+    if (direction) return UNDERGRAD_TRACK_RULES.find(t => t.id === (direction.startsWith("08") ? "ee" : "math_stat"));
+    // 先确认本科专业或常用简称，避免将“XX软件学院”等误识别为专业。
+    const known = COMMON_UNDERGRAD_MAJORS.includes(majorText) ||
+      UNDERGRAD_TRACK_RULES.some(t => t.keywords.includes(majorText)) ||
+      getLoadedOfflineCatalog()?.majors.some(([name]) => name === majorText);
+    if (!known) return null;
     let best: TrackRuleConfig | null = null;
     let bestScore = 0;
     for (const t of UNDERGRAD_TRACK_RULES) {
@@ -2015,27 +2023,7 @@ export function deriveStep2FromProfile(
         best = t;
       }
     }
-    if (best) return best;
-
-    // 针对全量库中的冷门细分本科专业，借助 833 目录门类前两位兜底映射到相近考研轨道
-    const dirHit = findMajorDirectoryEntry(majorText);
-    const discFallbackMap: Record<string, string> = {
-      "01": "history_phil",
-      "02": "finance_econ",
-      "03": "law",
-      "04": "edu_psych",
-      "05": "humanities",
-      "06": "history_phil",
-      "07": "math_stat",
-      "08": "mech_civil",
-      "09": "agri_bio",
-      "10": "medicine",
-      "12": "mgmt_acct",
-      "13": "art_design",
-      "14": "cs",
-    };
-    const fallbackId = dirHit ? discFallbackMap[dirHit.disciplineCode] : undefined;
-    return fallbackId ? UNDERGRAD_TRACK_RULES.find((t) => t.id === fallbackId) ?? null : null;
+    return best;
   })();
 
   const isAcademicStrong =
@@ -2054,6 +2042,15 @@ export function deriveStep2FromProfile(
 
     if (profile.crossMajorMode === "same") {
       suggestedGroups = [...matchedTrack.sameGroups];
+      if (direction === "070200") {
+        suggestedGroups = [{
+          query: "070200 物理学", label: "070200 物理学（学硕）", tag: "物理学方向",
+          examBrief: "英一 · 量子力学 / 普通物理等院校自命题",
+          recommendedDegree: "academic", recommendedMath: "avoid_math",
+        }];
+      } else if (direction) {
+        suggestedGroups.sort((a, b) => Number(b.query.startsWith(direction)) - Number(a.query.startsWith(direction)));
+      }
       if (matchedTrack.id === "humanities" && /汉语言|中国语言文学|中文/.test(majorText)) {
         suggestedGroups.sort((a, b) => Number(b.query.startsWith("050100")) - Number(a.query.startsWith("050100")));
       }
@@ -2065,33 +2062,7 @@ export function deriveStep2FromProfile(
       suggestedGroups = [...matchedTrack.crossGroups];
       defaultMathPreference = matchedTrack.crossGroups[0]?.recommendedMath ?? "avoid_math";
     }
-  } else if (majorText.length >= 2) {
-    detectedTrackLabel = `「${majorText}」及关联方向`;
-    if (profile.crossMajorMode === "same") {
-      const rule = matchMajorRule(majorText, isAcademicStrong ? "学硕" : "专硕");
-      const takesMath =
-        (rule.examMath.includes("数学（") ||
-          rule.examMath.includes("301") ||
-          rule.examMath.includes("302") ||
-          rule.examMath.includes("303")) &&
-        !rule.examMath.includes("不考数学");
-      defaultMathPreference = takesMath ? "balanced_math2_self" : "avoid_math";
-      suggestedGroups = [
-        {
-          query: `${rule.code} ${majorText}`,
-          label: `${rule.code} ${majorText}（本专业深造）`,
-          tag: "贴合本科专业",
-          examBrief: `${rule.examEnglish.split(" ")[0]} · ${rule.examMath.split("（")[0]} · ${rule.examMajor.split("（")[0]}`,
-          recommendedDegree: isAcademicStrong ? "academic" : "professional",
-          recommendedMath: defaultMathPreference,
-        },
-        ...CROSS_HOT_GROUPS.slice(0, 5),
-      ];
-    } else {
-      suggestedGroups = [...CROSS_HOT_GROUPS];
-      defaultMathPreference = CROSS_HOT_GROUPS[0].recommendedMath;
-    }
-  } else {
+  } else if (!majorText) {
     suggestedGroups = [
       ...UNDERGRAD_TRACK_RULES[0].sameGroups.slice(0, 3),
       ...CROSS_HOT_GROUPS.slice(0, 3),
@@ -2124,7 +2095,7 @@ export function deriveStep2FromProfile(
   const summaryHint = matchedTrack
     ? `已根据「${schoolDesc} · ${majorDesc}」匹配【${detectedTrackLabel}】的「${modeDesc}」专业组${isAcademicStrong ? "（检测到科研/高绩点背景，已优先提升学硕权重）" : ""}`
     : majorText
-      ? `已围绕「${majorDesc}（${modeDesc}）」生成适配专业组与常见热门方向`
+      ? "暂未匹配该本科专业，请从本科专业列表选择，或手动填写意向考研专业。"
       : "填写或点选第 1 步本科专业后，此处将自动刷新专属专业组";
 
   // 只有展开推荐理由时才需要统计开设院校、匹配书目。
@@ -2136,7 +2107,7 @@ export function deriveStep2FromProfile(
     detectedTrackId,
     detectedTrackLabel,
     summaryHint,
-    defaultMajorQuery: groups[0]?.query ?? "085404 计算机技术",
+    defaultMajorQuery: groups[0]?.query ?? "",
     defaultDegreePreference,
     defaultMathPreference,
     suggestedGroups: groups,
@@ -2156,6 +2127,9 @@ export function resetProfileGoalToAutomatic(profile: UserProfile): UserProfile {
 export function applyBackgroundProfileChange(profile: UserProfile, patch: Partial<UserProfile>): UserProfile {
   const merged = { ...profile, ...patch };
   const major = merged.undergradMajor.trim();
+  if (!major && profile.undergradMajor.trim() && profile.automaticGoal?.targetMajorQuery === profile.targetMajorQuery) {
+    return { ...merged, targetMajorQuery: "", automaticGoal: undefined };
+  }
   if (!major || (major === profile.undergradMajor.trim() && merged.crossMajorMode === profile.crossMajorMode)) return merged;
   return resetProfileGoalToAutomatic(merged);
 }

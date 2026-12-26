@@ -1,3 +1,4 @@
+import { admissionSummary } from "../utils/universityComparison";
 import {
   ArrowLeft,
   Award,
@@ -117,7 +118,7 @@ export function UniversityDetail({
       `初试科目：${exams.filter(Boolean).join(" / ") || "未记录"}`,
       activeMajor.retestSubjects && `复试科目：${activeMajor.retestSubjects}`,
       activeMajor.referenceBooks && `参考书目：${activeMajor.referenceBooks}`,
-      latestStat && `${latestStat.year} 年复试线：${latestStat.retestScore ?? "未记录"} · 报录比：${latestStat.applyAdmitRatio || "未记录"}`,
+      latestStat && `${latestStat.year} 年复试线：${latestStat.retestScore ?? "未记录"} · ${admissionSummary(latestStat)}`,
       university.admissionGuideUrl || university.officialUrl,
       "以院校最新招生简章为准。",
     ];
@@ -581,10 +582,10 @@ export function UniversityDetail({
                     <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
                       <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-3">
                         <div className="text-[11px] text-indigo-600">
-                          {latestStat.year} 最新报录比
+                          {latestStat.year} 报考与录取
                         </div>
                         <div className="mt-0.5 text-xl font-bold text-indigo-900">
-                          {latestStat.applyAdmitRatio || "—"}
+                          {admissionSummary(latestStat)}
                         </div>
                       </div>
                       <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">

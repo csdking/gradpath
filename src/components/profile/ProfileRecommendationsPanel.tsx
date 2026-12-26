@@ -53,32 +53,34 @@ export function ProfileRecommendationsPanel({ onShowAdmissions, activeGoal, univ
   mounted, generatingMode, backgroundLoading, applicationBusy, setApplyingNow, handleRunRecommend, selectedIds,
   setSelectedIds, warnings }: Props) {
   const [tierFilter, setTierFilter] = useState<"all" | "peer" | "home" | RecommendationTier>("all");
-  const [onlyPreferredRegion, setOnlyPreferredRegion] = useState(false);
+  const hasRegionPreference = recommendations.some(r => r.inPreferredRegion === false);
+  const [onlyPreferredRegion, setOnlyPreferredRegion] = useState(hasRegionPreference);
+  const regionPool = useMemo(() => onlyPreferredRegion ? recommendations.filter(r => r.inPreferredRegion) : recommendations,
+    [recommendations, onlyPreferredRegion]);
   const [importingBatch, setImportingBatch] = useState(false);
   const [applyingRecKey, setApplyingRecKey] = useState<string | null>(null);
 
   const home = recommendations.find(r => r.schoolMatch === "home");
   const sameLevel = (rec: SchoolRecommendation) => rec.schoolMatch === "peer" || rec.schoolMatch === "home" && rec.specialBadges.includes("本科同档");
   const filteredRecommendations = useMemo(() => {
-    return recommendations.filter((rec) => {
+    return regionPool.filter((rec) => {
       if (tierFilter === "peer" ? !sameLevel(rec)
         : tierFilter === "home" ? rec.schoolMatch !== "home"
         : tierFilter !== "all" && rec.tier !== tierFilter) return false;
-      if (onlyPreferredRegion && !rec.inPreferredRegion) return false;
       return true;
     });
-  }, [recommendations, tierFilter, onlyPreferredRegion]);
+  }, [regionPool, tierFilter]);
 
   const tierCounts = useMemo(() => {
     return {
-      all: recommendations.length,
-      reference: recommendations.filter(r => r.tier === "reference").length,
-      peer: recommendations.filter(sameLevel).length,
-      reach: recommendations.filter((r) => r.tier === "reach").length,
-      target: recommendations.filter((r) => r.tier === "target").length,
-      safety: recommendations.filter((r) => r.tier === "safety").length,
+      all: regionPool.length,
+      reference: regionPool.filter(r => r.tier === "reference").length,
+      peer: regionPool.filter(sameLevel).length,
+      reach: regionPool.filter((r) => r.tier === "reach").length,
+      target: regionPool.filter((r) => r.tier === "target").length,
+      safety: regionPool.filter((r) => r.tier === "safety").length,
     };
-  }, [recommendations]);
+  }, [regionPool]);
 
   const toggleSelectId = (id: string) => {
     setSelectedIds((prev) =>
@@ -215,7 +217,7 @@ export function ProfileRecommendationsPanel({ onShowAdmissions, activeGoal, univ
                           )}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1">
-                          {rec.tags.map((t) => (
+                          {rec.tags.filter(tag => tag !== "双非强势" || !rec.tags.includes("双一流")).map((t) => (
                             <span
                               key={t}
                               className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
@@ -400,14 +402,14 @@ export function ProfileRecommendationsPanel({ onShowAdmissions, activeGoal, univ
           <div className="study-panel px-4 py-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900">
-                {recommendations[0].majorCode} {recommendations[0].majorName} · {tierCounts.all} 所候选
+                {recommendations[0].majorCode} {recommendations[0].majorName} · {recommendations.length} 所候选{onlyPreferredRegion && `，区内 ${tierCounts.all} 所`}
               </h3>
               <button type="button" onClick={() => onShowAdmissions(recommendations[0].majorCode)}
                 className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white">查招录数据 · 跨校对比</button>
               {home && <button type="button" aria-pressed={tierFilter === "home"}
                 className="rounded-lg bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700"
                 onClick={() => {
-                  setOnlyPreferredRegion(false);
+                  if (!home.inPreferredRegion) setOnlyPreferredRegion(false);
                   setTierFilter(tierFilter === "home" ? "all" : "home");
                 }}>
                 {tierFilter === "home" ? "返回全部" : `本校 · ${home.universityName} · ${RECOMMENDATION_TIER_META[home.tier].shortLabel}`}
@@ -447,7 +449,7 @@ export function ProfileRecommendationsPanel({ onShowAdmissions, activeGoal, univ
                 </button>
               ))}
 
-              <label className="ml-2 flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-600">
+              {hasRegionPreference && <label className="ml-2 flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-slate-600">
                 <input
                   type="checkbox"
                   checked={onlyPreferredRegion}
@@ -455,7 +457,7 @@ export function ProfileRecommendationsPanel({ onShowAdmissions, activeGoal, univ
                   className="h-3.5 w-3.5 rounded accent-indigo-600"
                 />
                 仅看意向区域内
-              </label>
+              </label>}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -485,10 +487,14 @@ export function ProfileRecommendationsPanel({ onShowAdmissions, activeGoal, univ
             </div>
           </div>
 
+          {!tierCounts.safety && tierFilter === "all" && regionPool.length > 0 && (
+            <p className="text-xs text-slate-500">当前范围内暂无招录依据充分的稳妥院校。可查看待核线索{onlyPreferredRegion && "或取消区域限制"}。</p>
+          )}
           {/* 分梯队渲染 */}
           {filteredRecommendations.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
-              当前筛选下没有候选院校，可切换梯队或查看全部区域。
+              {tierFilter === "safety" ? "当前范围内没有招录依据充分、难度较低的院校，建议查看待核线索。" : "当前筛选下没有候选院校，可切换梯队。"}
+              {onlyPreferredRegion && <button type="button" className="ml-2 font-semibold text-indigo-700" onClick={() => setOnlyPreferredRegion(false)}>查看全部区域</button>}
             </div>
           ) : (
             <div className="space-y-6">

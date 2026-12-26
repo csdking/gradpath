@@ -118,7 +118,7 @@ export function BeginnerGuideModal({
       {
         step: 1,
         title: "评估个人背景，筛选冲 / 稳 / 保梯队院校",
-        desc: "在「我的信息」填写本科层次、英语/数学水平、意向区域与跨考态度，系统即刻生成多梯队推荐；若已有心仪院校，也可直接点击「设定意向院校」。",
+        desc: "在「我的信息」填写本科层次、英语/数学水平、意向区域与跨考态度，系统即刻生成多梯队推荐；若已有心仪院校，也可直接点击「设定主目标」。",
         done: hasGoal,
         doneLabel: "已设定主目标院校",
         ctaLabel: "去填写我的信息",
@@ -183,7 +183,7 @@ export function BeginnerGuideModal({
       {
         step: 5,
         title: "按备考阶段自动周规划 + 番茄钟每日打卡",
-        desc: "在「复习日程」一键按剩余天数生成基础/强化/真题/冲刺周任务，搭配左侧番茄钟与白噪音自习室稳步推进。",
+        desc: "在「复习日程」一键按剩余天数生成基础/强化/真题/冲刺周任务，搭配日程页的番茄钟与白噪音自习室稳步推进。",
         done: taskCount > 0,
         doneLabel: `已有 ${taskCount} 条日程任务`,
         ctaLabel: "进入复习日程",
@@ -343,7 +343,7 @@ export function BeginnerGuideModal({
                     >
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-xs font-bold text-slate-900">{item.name}</span>
-                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
+                        <span className="shrink-0 whitespace-nowrap rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700">
                           {item.score}
                         </span>
                       </div>

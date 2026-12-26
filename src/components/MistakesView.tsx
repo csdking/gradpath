@@ -341,7 +341,7 @@ export function MistakesView({
                 type="button"
                 disabled={filteredMistakes.length === 0}
                 onClick={() => startFlashcardSession(filteredMistakes, "当前筛选卡片")}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-600 bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Brain className="h-4 w-4" />
                 { `沉浸翻卡 (${filteredMistakes.length})` }
@@ -358,8 +358,17 @@ export function MistakesView({
                   <BookMarked className="h-4 w-4" />
                   生成错题重练包
                 </button>
-              <ExamExportButtons busy={exportingPdf} disabled={filteredQuestionCards.length === 0}
-                onExport={(format) => void handleExportMistakeReviewPdf(format)} />
+              <details className="relative" onBlur={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+              }} onKeyDown={event => { if (event.key === "Escape") event.currentTarget.open = false; }}>
+                <summary className="cursor-pointer rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold">
+                  {exportingPdf ? "正在导出…" : "导出 / 打印"}
+                </summary>
+                <div className="absolute right-0 z-20 mt-1 w-52 rounded-xl border border-slate-200 bg-white p-2 shadow-lg">
+                  <ExamExportButtons busy={exportingPdf} disabled={filteredQuestionCards.length === 0}
+                    onExport={(format) => void handleExportMistakeReviewPdf(format)} />
+                </div>
+              </details>
               {onPushDueMistakesToSchedule && dueMistakeList.length > 0 && (
                 <button
                   type="button"

@@ -19,6 +19,11 @@ export function examSubjectLabel(subject: Pick<ExamSubject, "code" | "name">) {
   return code && !name.startsWith(code) ? `${code} ${name}` : name;
 }
 
+// 多选一的科目保留首个代码，存储名称和既有成绩键保持不变。
+export function examSubjectName(subject: Pick<ExamSubject, "code" | "name">) {
+  return /[/／或]\s*[1-9]\d{2}(?!\d)/.test(subject.name) ? examSubjectLabel(subject) : subject.name;
+}
+
 export function examGoalScore(fullScore: number, baseScore: number, safetyMargin: number) {
   return Math.min(fullScore - 10, Math.round(baseScore + Math.max(0, safetyMargin)));
 }

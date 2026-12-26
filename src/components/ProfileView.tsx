@@ -77,6 +77,11 @@ import { ProfileRecommendationsPanel } from "./profile/ProfileRecommendationsPan
 import type { ActiveGoalLink, AiConfig, PastPaperRecord, SchoolRecommendation, SubjectItem } from "../types/study";
 import type { University } from "../types/university";
 
+async function loadProfileRecommender() {
+  const [module] = await Promise.all([import("../utils/schoolRecommender"), loadOfflineUndergradMajorCatalog()]);
+  return module;
+}
+
 export type ProfileDraft = { profile: UserProfile; draft: UserProfile; pendingMajor: boolean; typedSchool: string };
 
 interface ProfileViewProps {
@@ -234,7 +239,7 @@ export function ProfileView({
   useEffect(() => {
     if (!showDirectionSuggestions || recommender || backgroundLoading || step2Failed) return;
     let cancelled = false;
-    void import("../utils/schoolRecommender").then((module) => {
+    void loadProfileRecommender().then((module) => {
       if (cancelled) return;
       setRecommender(module);
       if (pendingBackground.current) {
@@ -272,7 +277,7 @@ export function ProfileView({
     matchedUndergradSchool?.name ?? draft.undergradSchool.trim();
 
   useEffect(() => {
-    if (offlineCatalogReady || !effectiveSchoolName) return;
+    if (offlineCatalogReady || (!effectiveSchoolName && !hasMajor)) return;
     let cancelled = false;
     void loadOfflineUndergradMajorCatalog().then((cat) => {
       if (!cancelled && cat) {
@@ -282,7 +287,7 @@ export function ProfileView({
     return () => {
       cancelled = true;
     };
-  }, [effectiveSchoolName, offlineCatalogReady]);
+  }, [effectiveSchoolName, hasMajor, offlineCatalogReady]);
 
   const liveSchoolMajorEntry = useMemo(
     () => (effectiveSchoolName ? getLiveCachedSchoolMajors(effectiveSchoolName) : null),
@@ -352,20 +357,22 @@ export function ProfileView({
       .filter(
         (item) =>
           item.name.toLowerCase().includes(q) ||
-          item.postgradName.toLowerCase().includes(q) ||
-          item.majorCode.toLowerCase().includes(q) ||
-          item.college.toLowerCase().includes(q) ||
-          item.aliases.some((a) => a.toLowerCase().includes(q)),
+          item.categoryName?.toLowerCase().includes(q),
       )
       .slice(0, 10);
   }, [schoolUndergradMajors, draft.undergradMajor]);
 
-  const undergradMajorSuggestions = useMemo<FlatMajorDirectoryItem[]>(() => {
-    const q = draft.undergradMajor.trim();
-    if (!q || !majorDirectory) return [];
-    const schoolNames = new Set(filteredSchoolUndergradMajors.map((x) => x.name));
-    return majorDirectory.searchMajorDirectory(q, 10).filter((item) => !schoolNames.has(item.name)).slice(0, 8);
-  }, [draft.undergradMajor, filteredSchoolUndergradMajors, majorDirectory]);
+  const undergradMajorSuggestions = useMemo(() => {
+    const q = draft.undergradMajor.trim().toLowerCase();
+    if (!q || !offlineCatalogReady) return [];
+    const seen = new Set(schoolUndergradMajors.map(item => item.name));
+    if (seen.has(draft.undergradMajor.trim())) return [];
+    return (getLoadedOfflineCatalog()?.majors ?? []).filter(([name]) => {
+      if (!name.toLowerCase().includes(q) || seen.has(name)) return false;
+      seen.add(name);
+      return true;
+    }).slice(0, 8);
+  }, [draft.undergradMajor, schoolUndergradMajors, offlineCatalogReady]);
 
   const majorCount = useMemo(() => majorDirectory?.getMajorDirectoryStats().majorCount, [majorDirectory]);
 
@@ -420,13 +427,16 @@ export function ProfileView({
       setDraft((prev) => recommender.applyBackgroundProfileChange(prev, nextPatch));
       return;
     }
-    setDraft((prev) => ({ ...prev, ...nextPatch }));
+    setDraft((prev) => ({
+      ...prev, ...nextPatch,
+      ...(prev.automaticGoal?.targetMajorQuery === prev.targetMajorQuery ? { targetMajorQuery: "", automaticGoal: undefined } : {}),
+    }));
     const nextMajor = patch.undergradMajor.trim();
     if (!nextMajor) return;
     setStep2Failed(false);
     pendingBackground.current = true;
     setBackgroundLoading(true);
-    void import("../utils/schoolRecommender").then((module) => {
+    void loadProfileRecommender().then((module) => {
       if (!mounted.current || request !== backgroundRequest.current) return;
       setRecommender(module);
       setDraft((current) => current.undergradMajor.trim() === nextMajor
@@ -526,7 +536,7 @@ export function ProfileView({
             ? `已结合 ${aiConfig.providerLabel} 建议排序，共 ${res.recommendations.length} 所候选院校`
             : `已通过本地智能择校引擎生成 ${res.recommendations.length} 个候选院校`,
         );
-        const defaults = res.recommendations.filter(r => r.tier !== "reference" && (r.schoolMatch === "home" || r.tier === "target"));
+        const defaults = res.recommendations.filter(r => r.inPreferredRegion && r.tier !== "reference" && (r.schoolMatch === "home" || r.tier === "target"));
         defaults.sort((a, b) => Number(b.schoolMatch === "home") - Number(a.schoolMatch === "home"));
         setSelectedIds(defaults.slice(0, 6).map(r => r.id));
       } catch (error) {
@@ -553,7 +563,7 @@ export function ProfileView({
             .join(" / ");
 
   const showOnboardingBanner =
-    draft.completedSteps === 0 && !draft.updatedAt && recommendations.length === 0;
+    profile.completedSteps === 0 && !profile.updatedAt && recommendations.length === 0;
 
   return (
     <div className="mx-auto max-w-7xl space-y-3 px-4 py-4 lg:px-7">
@@ -565,7 +575,7 @@ export function ProfileView({
             </button>}
             {onLoadDemoData && <button type="button" disabled={replacingWorkspace} onClick={onLoadDemoData}
               className="glass-action inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold disabled:opacity-50">
-              <Database size={14} />{replacingWorkspace ? "正在加载示范数据…" : "加载 408 示范数据"}
+              <Database size={14} />{replacingWorkspace ? "正在加载示范数据…" : "体验示范档案（计算机 408）"}
             </button>}
         </StudyBanner>
       ) : <h1 className="text-2xl font-bold">我的备考档案</h1>}
@@ -689,7 +699,7 @@ export function ProfileView({
                                     )}
                                   </span>
                                   <span className="max-w-[52%] shrink-0 truncate text-[10px] text-slate-500">
-                                    {item.college} · {item.majorCode} {item.postgradName}
+                                    {item.categoryName || item.disciplineName}
                                   </span>
                                 </button>
                               ))}
@@ -698,24 +708,24 @@ export function ProfileView({
                           {undergradMajorSuggestions.length > 0 && (
                             <>
                               <div className="border-y border-slate-100 bg-slate-50 px-3 py-1.5 text-[10px] font-semibold text-slate-400">
-                                全国 {majorCount} 专业目录补充（如本校未收录或交叉方向）
+                                全国本科专业参考 · 不代表本校开设
                               </div>
-                              {undergradMajorSuggestions.map((item) => (
+                              {undergradMajorSuggestions.map(([name, discipline, category]) => (
                                 <button
-                                  key={`dir-${item.code}-${item.name}`}
+                                  key={`dir-${discipline}-${name}`}
                                   type="button"
                                   onMouseDown={(e) => {
                                     e.preventDefault();
-                                    applyStep1Change({ undergradMajor: item.name });
+                                    applyStep1Change({ undergradMajor: name });
                                     setUndergradMajorSuggestOpen(false);
                                   }}
                                   className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-indigo-50"
                                 >
                                   <span className="font-semibold text-slate-900">
-                                    {item.name}
+                                    {name}
                                   </span>
                                   <span className="shrink-0 text-[10px] text-slate-500">
-                                    {item.disciplineName} · {item.groupName}
+                                    {discipline} · {category}
                                   </span>
                                 </button>
                               ))}
@@ -825,7 +835,7 @@ export function ProfileView({
                           <button
                             key={`${item.majorCode}-${item.name}`}
                             type="button"
-                            title={`${item.college} · 对应考研 ${item.majorCode} ${item.postgradName}${item.isFeatured ? " · 国家一流/特色专业" : ""}`}
+                            title={`${item.college} ${item.majorCode ? `· 参考方向 ${item.majorCode} ${item.postgradName}` : ""}${item.isFeatured ? " · 国家一流/特色专业" : ""}`}
                             onClick={() => applyStep1Change({ undergradMajor: item.name })}
                             className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap transition ${
                               active
@@ -1032,6 +1042,8 @@ export function ProfileView({
                     <button type="button" onClick={() => setStep2Failed(false)}>专业方向建议加载失败，点击重试</button>
                   ) : "正在匹配专业方向…"}
                 </div>
+              ) : !step2Suggestion.suggestedGroups.length ? (
+                <p role="status" className="text-xs leading-5 text-amber-700">{step2Suggestion.summaryHint}</p>
               ) : (
                 <>
                   <p role="status" className="text-xs leading-5 text-slate-600">

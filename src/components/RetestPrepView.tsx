@@ -2,7 +2,7 @@ import { getLatestValidRetestScore } from "../db/studySeed";
 import { searchAdjustmentCandidates } from "../utils/retestAdjustment";
 import { errorMessage, redactCredentialText } from "../utils/errorMessage";
 import { getConfirmedRetestScoreRows, getRetestScoreRows, latestRetestExamScores, saveRetestScoreSource, summarizeRetestScores, type ExamScoreRecord } from "../utils/examScoreLedger";
-import { examSubjectKey } from "../utils/examScheme";
+import { examSubjectKey, examSubjectName } from "../utils/examScheme";
 import {
   AlertTriangle,
   Award,
@@ -475,14 +475,14 @@ export function RetestPrepView({
                 </select>
               </div>
 
-              <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="mt-4 grid grid-cols-2 items-end gap-3 sm:grid-cols-4">
                 {scoreRows.map((paper) => {
                   const key = examSubjectKey(paper);
                   const threshold = selectedLine && getSingleSubjectThreshold(selectedLine, paper.fullScore, "A");
                   return (
                     <div key={key}>
                       <label htmlFor={`retest-${key}`} className="block text-[11px] font-medium text-slate-600">
-                        {paper.name}（满分 {paper.fullScore}）
+                        {examSubjectName(paper)}（满分 {paper.fullScore}）
                       </label>
                       <input
                         id={`retest-${key}`}

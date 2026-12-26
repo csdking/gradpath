@@ -25,7 +25,6 @@ interface TopBarProps {
   onChangeExamTarget: (next: ExamTarget) => void;
   activeGoalSummary?: ActiveGoalSummary | null;
   aiEnabled: boolean;
-  guideIncomplete: boolean;
   settingsNotice?: string;
   onOpenSettings: () => void;
   copilotOpen: boolean;
@@ -60,7 +59,6 @@ export function TopBar({
   onChangeExamTarget,
   activeGoalSummary,
   aiEnabled,
-  guideIncomplete,
   settingsNotice,
   onOpenSettings,
   copilotOpen,
@@ -297,7 +295,6 @@ export function TopBar({
           </kbd>
         </button>
 
-        {guideIncomplete && (
         <button
           type="button"
           onClick={onOpenBeginnerGuide}
@@ -308,7 +305,6 @@ export function TopBar({
           <HelpCircle className="h-3.5 w-3.5 shrink-0" />
           <span className="hidden @[700px]:inline">新手村</span>
         </button>
-        )}
         <button
           type="button"
           data-settings-trigger

@@ -1,5 +1,5 @@
 import { StudyBanner } from "./StudyBanner";
-import { calcDaysUntilExam } from "../utils/examMilestones";
+import { calcDaysUntilExam, milestoneCountdown } from "../utils/examMilestones";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { examSubjectLabel, examGoalScore, examSubjectKey, resolveRetestExamScheme, type ExamSubject } from "../utils/examScheme";
 import { getRetestScoreRows, summarizeRetestScores, type ExamScoreRecord } from "../utils/examScoreLedger";
@@ -235,6 +235,7 @@ export function DashboardView({
     () => todayBlocks.filter((b) => b.completed).length,
     [todayBlocks],
   );
+  const showRetestCard = (calcDaysUntilExam(examTarget.date) ?? 0) <= 180 || hasRetestScores || Boolean(retestSummary?.done);
   const now = new Date();
   const currentMinute = now.getHours() * 60 + now.getMinutes();
   const nextPendingBlock = todayBlocks.find(b => !b.completed && b.subjectCategory !== "休息"
@@ -495,7 +496,7 @@ export function DashboardView({
       </div>
 
       {/* 下一官方时间节点 & 复试冲刺联动横条 */}
-      <div className="study-row mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <div className={`study-row mt-3 grid grid-cols-1 gap-3 ${showRetestCard ? "lg:grid-cols-2" : ""}`}>
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-xs">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <CalendarClock className="h-4 w-4 shrink-0 text-indigo-600" />
@@ -503,8 +504,7 @@ export function DashboardView({
               <span className="leading-5 text-slate-700">
                 下一节点 · <strong className="text-slate-900">{nextMilestone.title}</strong>
                 <span className="block text-slate-500">
-                  {nextMilestone.date} · 还有{" "}
-                  <strong className="text-indigo-600">{Math.max(0, calcDaysUntilExam(nextMilestone.date) ?? 0)}</strong> 天
+                  {nextMilestone.date} · <strong className="text-indigo-600">{milestoneCountdown(calcDaysUntilExam(nextMilestone.date))}</strong>
                 </span>
               </span>
             ) : (
@@ -536,7 +536,7 @@ export function DashboardView({
           )}
         </div>
 
-        <div ref={retestCardRef} className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-xs">
+        {showRetestCard && <div ref={retestCardRef} className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-2.5 text-xs shadow-xs">
           <div className="flex items-center gap-2.5">
             <Award className="h-4 w-4 shrink-0 text-emerald-600" />
             <span className="text-slate-700">
@@ -560,7 +560,7 @@ export function DashboardView({
             进入复试与调剂
             <ArrowRight className="h-3 w-3" />
           </button>
-        </div>
+        </div>}
       </div>
 
       {/* 首屏优先区：左今日安排速览 + 右今日待办快捷打卡 */}

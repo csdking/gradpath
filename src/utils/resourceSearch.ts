@@ -101,12 +101,19 @@ export function resolveSearchSchool(explicit: string | undefined, includeGoal: b
   return explicit === undefined ? (includeGoal ? goalName?.trim() ?? "" : "") : explicit.trim();
 }
 
+// 复合科目通常是多选一。GitHub 将空格视作同时满足，多门课连搜很难命中。
+function githubSubjectTerms(subject: string) {
+  const parts = subject.split(/[/／]|或者?/).map(part => part.trim().replace(/^[1-9]\d{2}\s*(?=\p{Script=Han})/u, ""));
+  return [...new Set(parts.filter(part => /\p{Script=Han}/u.test(part)))].slice(0, 2);
+}
+
 export function buildExamSearchQuery(
   params: SearchResourceParams,
   provider: SearchProviderId,
 ): string {
   const parts: string[] = [];
-  const subjectClean = params.subject.trim();
+  const terms = provider === "github" ? githubSubjectTerms(params.subject) : [];
+  const subjectClean = terms.length > 1 ? terms[0] : params.subject.trim();
   const schoolClean = (params.schoolName ?? "").trim();
 
   if (schoolClean) {
@@ -121,6 +128,7 @@ export function buildExamSearchQuery(
     if (!/考研/.test(subjectClean)) {
       parts.push("考研");
     }
+    if (terms.length > 1) return parts.join(" ");
     if (params.category === "past_paper") parts.push("真题");
     else if (params.category === "syllabus") parts.push("大纲");
     else if (params.category === "notes") parts.push("笔记");
@@ -732,12 +740,20 @@ export async function executeResourceSearch(
     );
   }
 
-  const effectiveQuery = buildExamSearchQuery(params, config.provider);
+  let effectiveQuery = buildExamSearchQuery(params, config.provider);
   if (!effectiveQuery) {
     throw new Error("请输入需要检索的考试科目或关键词");
   }
 
-  const rawHits = await dispatchProviderSearch(config, effectiveQuery, params.yearRange, signal);
+  let rawHits = await dispatchProviderSearch(config, effectiveQuery, params.yearRange, signal);
+  if (!rawHits.length && config.provider === "github") {
+    const [, alternate] = githubSubjectTerms(params.subject);
+    if (alternate) {
+      signal?.throwIfAborted();
+      effectiveQuery = [params.schoolName?.trim(), alternate, "考研"].filter(Boolean).join(" ");
+      rawHits = await dispatchProviderSearch(config, effectiveQuery, params.yearRange, signal);
+    }
+  }
   signal?.throwIfAborted();
   const dedupMap = new Map<string, SearchResourceResult>();
 

@@ -1,4 +1,4 @@
-import { calcDaysUntilExam } from "../utils/examMilestones";
+import { calcDaysUntilExam, milestoneCountdown } from "../utils/examMilestones";
 import {
   Bell,
   BellOff,
@@ -200,7 +200,8 @@ export function ScheduleView({
       const message = created.length
         ? `已生成 ${created.length} 条本周待办${current.overdueTasks.length ? `，另有 ${current.overdueTasks.length} 条逾期可顺延` : ""}`
         : current.bySubject.length || current.dueMistakes.length
-          ? "本周建议已在待办清单中" : "添加考试科目后即可生成本周任务";
+          ? current.daysLeft === 1 ? "初试前没有可新增的周任务，请核对已有安排" : "本周建议已在待办清单中"
+          : "添加考试科目后即可生成本周任务";
       return { state: created.length ? { ...state, tasks: [...created, ...state.tasks] } : state, message };
     });
   };
@@ -928,8 +929,7 @@ export function ScheduleView({
             <h2 className="text-base font-bold text-slate-900">考研全年关键时间轴</h2>
             {nextUpcomingMilestone && (
               <span className="rounded-full bg-indigo-50 px-3 py-0.5 text-xs font-semibold text-indigo-700">
-                下一节点：{nextUpcomingMilestone.title}（还有{" "}
-                {calcDaysUntilExam(nextUpcomingMilestone.date)} 天）
+                下一节点：{nextUpcomingMilestone.title}（{milestoneCountdown(calcDaysUntilExam(nextUpcomingMilestone.date))}）
               </span>
             )}
           </div>
@@ -946,8 +946,7 @@ export function ScheduleView({
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
           {sortedMilestones.map((ms) => {
             const diff = calcDaysUntilExam(ms.date);
-            const diffText =
-              diff === null ? "日期无效" : diff > 0 ? `还有 ${diff} 天` : diff === 0 ? "就是今天" : `已过 ${Math.abs(diff)} 天`;
+            const diffText = milestoneCountdown(diff);
             return (
               <div
                 key={ms.id}

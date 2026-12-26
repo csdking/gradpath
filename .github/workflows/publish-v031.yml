@@ -1,0 +1,115 @@
+name: Verify and publish GradPath v0.3.1
+on:
+  push:
+    branches: [codex/publish-v0.3.1]
+permissions:
+  contents: write
+  actions: write
+concurrency: publish-gradpath-v031
+jobs:
+  publish:
+    if: github.repository == 'csdking/gradpath'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check release tag, CI results and Windows installation test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$repo/commits/v0.3.1" --jq .sha)" = "8281b86a2ebda0c256bf52034d10b4cc137cbe57"
+          test "$(gh api "$repo/releases/latest" --jq .tag_name)" = "v0.3.0"
+          gh api "$repo/actions/runs/51960058380" | jq -e '.head_sha=="8281b86a2ebda0c256bf52034d10b4cc137cbe57"'
+          gh api "$repo/actions/runs/51960058380/jobs" | jq -e '[.jobs[]|select((.id==160651102884 or .id==160651102933) and .conclusion=="success")]|length==2'
+          gh api "$repo/actions/runs/51960058420" | jq -e '.head_sha=="c0fa886c00e92aef8057a08544ec4b822431039a" and .conclusion=="success"'
+          cd release-bundles
+          sha256sum -c <<'SHAS'
+          433a151012789024aa7e6fbf1a7286c1f11a4d8b34bd747ada40119f2b16c4b3  GradPath_0.3.1_aarch64.app.tar.gz
+          32c638237c50e554cbeda47ceb81b46ba0c1df6ac4b8ee2f1812ed773790cda5  GradPath_0.3.1_aarch64.app.tar.gz.sig
+          e56cd91dfa57b0bf887fac1beee42cf4432acf38a61a391d26e1ea80a64f35d4  GradPath_0.3.1_aarch64.dmg
+          694c5bbc9304a37e7b27f45578d2c57344da80dc356564df1c00c07640991970  GradPath_0.3.1_x64.app.tar.gz
+          7d8fee0c6b23db2a9ecda17a53bfdb210e8773abdc110fd14cdcd2b70e7e473b  GradPath_0.3.1_x64.app.tar.gz.sig
+          536c23c3e7f95edba6892140b84b0c3c6c9dbd3c21aa2b18753b52aa02f5624e  GradPath_0.3.1_x64.dmg
+          SHAS
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-nsis
+          run-id: 51960058420
+          github-token: ${{ github.token }}
+          path: release-bundles
+      - name: Verify Tauri signatures and generate updater manifest
+        run: |
+          set -euo pipefail
+          if ! command -v minisign >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y minisign
+          fi
+          jq -r .plugins.updater.pubkey src-tauri/tauri.conf.json | base64 -d > "$RUNNER_TEMP/updater.pub"
+          cd release-bundles
+          for name in GradPath_0.3.1_{aarch64,x64}.app.tar.gz GradPath_0.3.1_x64-setup.exe; do
+            base64 -d "$name.sig" > "$RUNNER_TEMP/signature"
+            minisign -Vm "$name" -p "$RUNNER_TEMP/updater.pub" -x "$RUNNER_TEMP/signature"
+          done
+          cat > ../changes.txt <<'NOTES'
+          研路 v0.3.1
+          • 修正本科专业与考研方向错配，未识别输入不再自动拼接代码。
+          • 按意向地区筛选院校，完善报名与录取人数展示。
+          • 深夜可改排明天，优化基础阶段周任务和薄弱科目判断。
+          • 复合科目支持拆词检索，新增 5 道英语体验题及小题量模考提醒。
+          升级前建议先导出 JSON 备份。
+          NOTES
+          python3 - <<'PY'
+          import json, datetime, pathlib
+          platforms = {}
+          for key, suffix in [('darwin-aarch64','aarch64.app.tar.gz'), ('darwin-x86_64','x64.app.tar.gz'), ('windows-x86_64','x64-setup.exe')]:
+              name = 'GradPath_0.3.1_' + suffix
+              platforms[key] = {'url':'https://github.com/csdking/gradpath/releases/download/v0.3.1/'+name, 'signature':pathlib.Path(name+'.sig').read_text().strip()}
+          now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+          pathlib.Path('latest.json').write_text(json.dumps({'version':'0.3.1','notes':pathlib.Path('../changes.txt').read_text().strip(),'pub_date':now,'platforms':platforms}, ensure_ascii=False,indent=2)+'\n')
+          PY
+          cat > ../notes.md <<'NOTES'
+          ## 下载与升级
+
+          - Windows 64 位请下载 `GradPath_0.3.1_x64-setup.exe`。
+          - Apple Silicon Mac 请下载 `GradPath_0.3.1_aarch64.dmg`。
+          - Intel Mac 请下载 `GradPath_0.3.1_x64.dmg`。
+
+          旧版可在「设置」的「外观与更新」里检查更新。建议先导出 JSON 备份。macOS 安装包未经 Apple 公证，首次打开可能出现系统提示。
+
+          ## 本次修复
+
+          - **建档与专业联动**　本科联想与考研目录分开。修正电子科学与技术、广播电视工程、应用物理学、信息与计算科学等专业的参考方向。无法识别时提示手选，避免用输入内容拼接专业代码。首次填写时保留引导栏，载入示范档案前提示覆盖风险。
+          - **择校与招录**　有地区限制时，默认聚焦区内候选，取消「仅看意向区域内」可查看跨区学校。补充稳妥档空缺说明。志愿池优先展示已知报名和录取数据，不用总录取人数推算统考报录比。
+          - **复习日程**　当天时间不足时可将作息模板改排明天，保留明天已有安排。周计划跳过来不及完成的当天任务。基础阶段优先安排英语、数学和专业课，零进度不再直接认定为薄弱科目。
+          - **资料与刷题**　GitHub 搜索会拆分复合科目，首个关键词无结果时尝试另一门。空题库可单独加载 5 道英语体验题。小题量练习交卷后提醒谨慎计入模考台账。
+          - **页面与操作**　保留顶栏新手村入口，精简错题导出工具栏，优化复试估分对齐、专业课代码显示、倒计时文案和本地副驾的页面引导。
+
+          专业方向和科目仅供备考参考，请核对报考院校当年发布的招生目录。已保存的个人目标不会被批量改写，若曾收到异常推荐，请重新选择本科专业并核对目标。
+
+          [查看 v0.3.0 更新说明](https://github.com/csdking/gradpath/blob/v0.3.0/docs/v0.3.0.md)
+          NOTES
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 9
+          sha256sum GradPath_* latest.json > ../checksums.txt
+      - name: Publish only verified v0.3.1 assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          status=$(gh api "$repo/actions/runs/51960058380" --jq '.status')
+          if [ "$status" != completed ]; then
+            gh api "$repo/actions/runs/51960058380/jobs" | jq -e '[.jobs[] | select(.status=="queued" and (.name|startswith("quality / rust (macos-")))]|length==2'
+            gh run cancel 51960058380
+          fi
+          test "$(gh api "$repo/commits/v0.3.1" --jq .sha)" = "8281b86a2ebda0c256bf52034d10b4cc137cbe57"
+          gh release create v0.3.1 --verify-tag --draft --title "研路 GradPath v0.3.1" --notes-file notes.md release-bundles/GradPath_* release-bundles/latest.json
+          mkdir readback
+          gh release download v0.3.1 --dir readback
+          test "$(find readback -maxdepth 1 -type f | wc -l)" = 9
+          (cd readback && sha256sum -c ../checksums.txt)
+          gh release edit v0.3.1 --draft=false --latest
+          gh release view v0.3.1 --json tagName,url,isDraft,isPrerelease
